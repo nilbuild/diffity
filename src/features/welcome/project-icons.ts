@@ -13,6 +13,35 @@ function readHidden(): string[] {
   }
 }
 
+const KNOWN_KEY = 'diffity-project-logos-known';
+
+function readKnown(): Set<string> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(KNOWN_KEY) ?? '[]');
+    return new Set(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+const knownLogos = readKnown();
+
+function rememberLogo(path: string, has: boolean) {
+  if (knownLogos.has(path) === has) {
+    return;
+  }
+  if (has) {
+    knownLogos.add(path);
+  } else {
+    knownLogos.delete(path);
+  }
+  try {
+    localStorage.setItem(KNOWN_KEY, JSON.stringify([...knownLogos]));
+  } catch {
+    return;
+  }
+}
+
 /** Projects whose logo the user turned off, shown with initials instead. */
 const useHiddenLogos = create<{ paths: string[] }>(() => ({ paths: readHidden() }));
 
@@ -159,10 +188,15 @@ export function useProjectLogo(path: string | undefined) {
   const hidden = useHiddenLogos((state) => !!path && state.paths.includes(path));
   const query = useQuery({
     queryKey: ['project-logo', path],
-    queryFn: () => loadLogo(path ?? ''),
+    queryFn: async () => {
+      const loaded = await loadLogo(path ?? '');
+      rememberLogo(path ?? '', !!loaded);
+      return loaded;
+    },
     enabled: !!path,
     staleTime: Infinity,
   });
   const logo = query.data?.url ?? null;
-  return { logo, fill: !!query.data?.fill, shown: !!logo && !hidden };
+  const pending = !!path && !hidden && query.isPending && knownLogos.has(path);
+  return { logo, fill: !!query.data?.fill, shown: !!logo && !hidden, pending };
 }

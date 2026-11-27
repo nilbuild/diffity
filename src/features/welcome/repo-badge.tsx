@@ -1,4 +1,5 @@
 import { cn } from '../../lib/cn';
+import { Skeleton } from '../../components/ui/skeleton';
 import { useProjectDirectory } from '../groups/project-directory';
 import { colorStyle, projectColor, useProjectColors } from './project-colors';
 import { useProjectLogo } from './project-icons';
@@ -35,8 +36,12 @@ export function RepoBadge(props: { name: string; path?: string; solid?: boolean;
   const { name, path, solid, className } = props;
   const initials = useProjectInitials(name);
   const color = useProjectColors((state) => (path ? projectColor(path, state.byPath) : null));
-  const { logo, fill, shown } = useProjectLogo(path);
+  const { logo, fill, shown, pending } = useProjectLogo(path);
   const emoji = useProjectEmoji(path);
+
+  if (pending && !emoji) {
+    return <Skeleton className={cn('shrink-0', className)} />;
+  }
 
   if (logo && shown && !emoji) {
     return <img aria-hidden alt="" src={logo} decoding="sync" draggable={false} className={cn('shrink-0', fill ? 'object-cover' : 'object-contain', className)} />;

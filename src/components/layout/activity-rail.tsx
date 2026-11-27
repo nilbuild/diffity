@@ -12,6 +12,7 @@ import { ColorSwatches } from '../../features/welcome/color-swatches';
 import { groupColor, groupEmoji, styleGroup } from '../../features/groups/group-look';
 import { useProjectLogo } from '../../features/welcome/project-icons';
 import { useProjectEmoji } from '../../features/welcome/project-emojis';
+import { Skeleton } from '../ui/skeleton';
 import { openProjectEditorAt, ProjectEditorHost, useProjectEditorPath } from '../../features/welcome/project-editor';
 import { useBusyRepoPaths, useClaude } from '../../features/claude/claude-runner';
 import { parentPathOf, useAllTasks } from '../../features/tasks/tasks';
@@ -181,8 +182,8 @@ function ProjectTile(props: ProjectTileProps) {
   const initials = useProjectInitials(name);
   const color = useProjectColor(path);
   const emoji = useProjectEmoji(path);
-  const { logo, fill, shown: logoShown } = useProjectLogo(path);
-  const showLogo = logoShown && !emoji;
+  const { logo, fill, shown: logoShown, pending: logoPending } = useProjectLogo(path);
+  const showLogo = (logoShown || logoPending) && !emoji;
   const filled = showLogo && fill;
   const shortcut = index < 9 ? `${modKey}${index + 1}` : null;
 
@@ -223,8 +224,9 @@ function ProjectTile(props: ProjectTileProps) {
         )}
       >
         {showLogo && logo && <img alt="" src={logo} decoding="sync" draggable={false} className={cn('pointer-events-none transition-opacity', filled ? 'absolute inset-0 w-full h-full rounded-[inherit] object-cover' : 'w-6 h-6 object-contain', spinning && 'opacity-30')} />}
+        {logoPending && !logo && !emoji && !spinning && <Skeleton className="w-6 h-6 rounded-md" />}
         {emoji && <span className={cn('text-[18px] leading-none transition-opacity', spinning && 'opacity-30')}>{emoji}</span>}
-        {!(showLogo && logo) && !emoji && !spinning && initials}
+        {!showLogo && !emoji && !spinning && initials}
         {spinning && <Spinner className={cn('w-3.5 h-3.5 text-current', ((showLogo && logo) || emoji) && 'absolute')} label="Opening" />}
         {waiting && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-modified ring-2 ring-frame" title="Waiting for your approval" />}
         {busy && !waiting && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-claude ring-2 ring-frame" title="An agent is working here" />}
