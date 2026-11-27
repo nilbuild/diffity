@@ -9,6 +9,7 @@ pub mod quick_open;
 pub mod scan;
 pub mod search;
 pub mod repo_threads;
+pub mod review_copy;
 pub mod store;
 pub mod suggestion;
 pub mod task;

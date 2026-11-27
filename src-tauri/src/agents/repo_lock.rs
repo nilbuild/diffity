@@ -22,6 +22,15 @@ pub enum RepoTurn {
     Write { _guard: OwnedRwLockWriteGuard<()> },
 }
 
+impl RepoTurn {
+    pub fn downgrade(self) -> RepoTurn {
+        match self {
+            RepoTurn::Write { _guard } => RepoTurn::Read { _guard: _guard.downgrade() },
+            read => read,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct RepoLocks {
     locks: Mutex<HashMap<String, Arc<RwLock<()>>>>,
@@ -65,6 +74,10 @@ impl RepoLocks {
         turn
     }
 
+    pub fn try_write(&self, repo: &str) -> Option<RepoTurn> {
+        self.lock_for(repo).try_write_owned().ok().map(|guard| RepoTurn::Write { _guard: guard })
+    }
+
     /// False when `chat_id` isn't waiting.
     pub fn cancel_wait(&self, chat_id: &str) -> bool {
         let waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
@@ -89,6 +102,15 @@ mod tests {
         let task = tokio::spawn(async move { locks.acquire(repo, chat, access, move || flag.store(true, Ordering::SeqCst)).await });
         tokio::time::sleep(Duration::from_millis(50)).await;
         (waited, task)
+    }
+
+    #[tokio::test]
+    async fn closing_a_copy_is_refused_while_a_review_reads_it() {
+        let locks = Arc::new(RepoLocks::default());
+        let review = locks.acquire("/copy", "r1", Access::Read, || {}).await.unwrap();
+        assert!(locks.try_write("/copy").is_none());
+        drop(review);
+        assert!(locks.try_write("/copy").is_some());
     }
 
     #[tokio::test]

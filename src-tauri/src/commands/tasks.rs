@@ -305,6 +305,9 @@ pub async fn refresh_task_prs(app: AppHandle, state: State<'_, AppState>, repo_p
 
 #[tauri::command]
 pub async fn adopt_worktree(app: AppHandle, state: State<'_, AppState>, path: String, base_ref: String) -> Result<Task, AppError> {
+    if crate::core::review_copy::is_copy(&state.review_copies_root, std::path::Path::new(&path)) {
+        return Err(AppError::invalid("this folder is Diffity's read-only copy of a pull request, not a task"));
+    }
     let store = state.store.clone();
     let task = blocking(move || task::adopt(&store, &path, &base_ref)).await?;
     emit_tasks_changed(&app, &task.repo_path);

@@ -133,8 +133,13 @@ pub async fn parent_branch(repo_path: String, trunk: String) -> Result<Option<St
 }
 
 #[tauri::command]
-pub async fn list_worktrees(repo_path: String) -> Result<Vec<Worktree>, AppError> {
-    blocking(move || git::list_worktrees(Path::new(&repo_path))).await
+pub async fn list_worktrees(state: State<'_, AppState>, repo_path: String) -> Result<Vec<Worktree>, AppError> {
+    let copies = state.review_copies_root.clone();
+    blocking(move || {
+        let trees = git::list_worktrees(Path::new(&repo_path))?;
+        Ok(trees.into_iter().filter(|tree| !crate::core::review_copy::is_copy(&copies, Path::new(&tree.path))).collect())
+    })
+    .await
 }
 
 #[tauri::command]

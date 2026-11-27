@@ -117,6 +117,27 @@ pub async fn github_pr_inbox(state: State<'_, AppState>) -> Result<PrInbox, AppE
 }
 
 #[tauri::command]
+pub async fn view_pr(state: State<'_, AppState>, repo_path: String, url_or_number: String) -> Result<PullRequest, AppError> {
+    state.github.view_pr(&repo_path, url_or_number).await
+}
+
+#[tauri::command]
+pub async fn list_viewed_prs(state: State<'_, AppState>, repo_path: String) -> Result<Vec<crate::github::types::ViewedPr>, AppError> {
+    state.github.viewed_prs(&repo_path).await
+}
+
+#[tauri::command]
+pub async fn close_viewed_pr(state: State<'_, AppState>, repo_path: String, number: u64) -> Result<(), AppError> {
+    let _held = state.agents.close_review_copy(&repo_path, number).await?;
+    state.github.forget_viewed_pr(&repo_path, number).await
+}
+
+#[tauri::command]
+pub async fn get_pr(state: State<'_, AppState>, repo_path: String, number: u64) -> Result<PullRequest, AppError> {
+    state.github.get_pr(&repo_path, number).await
+}
+
+#[tauri::command]
 pub async fn checkout_pr(
     app: AppHandle,
     state: State<'_, AppState>,

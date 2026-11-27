@@ -134,6 +134,7 @@ async fn mcp_tool_call_reaches_bridge_and_creates_thread() {
         agent_name: "Claude".into(),
         edit_rejected: Default::default(),
         paths: Vec::new(),
+        work_dir: None,
     };
     let token = bridge.register(binding.clone());
     let (_child, mut client) = start_client(&socket, &token).await;

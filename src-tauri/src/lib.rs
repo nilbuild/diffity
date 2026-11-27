@@ -66,7 +66,15 @@ fn init_state(app: &tauri::App) -> anyhow::Result<AppState> {
         }
     });
     let worktrees_root = crate::core::task::default_root(dev_build());
-    Ok(AppState { store, agents, github, worktrees_root })
+    let review_copies_root = crate::core::review_copy::root(&data_dir);
+    let prune_root = review_copies_root.clone();
+    std::thread::spawn(move || {
+        let removed = crate::core::review_copy::prune_unused(&prune_root, std::time::Duration::from_secs(24 * 60 * 60));
+        if removed > 0 {
+            tracing::info!("removed {removed} unused review copies");
+        }
+    });
+    Ok(AppState { store, agents, github, worktrees_root, review_copies_root })
 }
 
 /// Asks before quitting while agents are working, since quitting stops them. Returns true when it asked:
@@ -397,6 +405,10 @@ pub fn run() {
             commands::github::find_pr,
             commands::github::list_prs,
             commands::github::github_pr_inbox,
+            commands::github::view_pr,
+            commands::github::get_pr,
+            commands::github::list_viewed_prs,
+            commands::github::close_viewed_pr,
             commands::github::checkout_pr,
             commands::github::update_pr_branch,
             commands::github::git_stash_push,

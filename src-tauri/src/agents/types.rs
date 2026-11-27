@@ -292,6 +292,7 @@ pub enum AgentEvent {
     },
     /// The project's working tree is busy with another turn (started in another window); this one starts after it.
     Waiting,
+    Preparing,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

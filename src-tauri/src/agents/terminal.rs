@@ -132,6 +132,7 @@ pub async fn resolve(backend: &dyn ReviewBackend, client: &TerminalClient, args:
             agent_name: display_name(&client.client),
             edit_rejected: Arc::new(AtomicBool::new(false)),
             paths: Vec::new(),
+            work_dir: None,
         },
         header,
     })

@@ -32,6 +32,13 @@ struct Runtime {
     edit_rejected: Arc<std::sync::atomic::AtomicBool>,
     /// The other projects the session was started with; a run asking for different ones restarts it.
     dirs: Vec<PathBuf>,
+    cwd: PathBuf,
+    project_settings: bool,
+}
+
+struct ReviewCopy {
+    dir: PathBuf,
+    fork: bool,
 }
 
 type Slot = Arc<Mutex<Option<Arc<Runtime>>>>;
@@ -404,11 +411,11 @@ impl AgentManager {
         }))
     }
 
-    async fn runtime(&self, rec: &chats::ChatRecord, mut binding: Binding, dirs: Vec<PathBuf>) -> Result<Arc<Runtime>> {
+    async fn runtime(&self, rec: &chats::ChatRecord, mut binding: Binding, dirs: Vec<PathBuf>, cwd: PathBuf, project_settings: bool) -> Result<Arc<Runtime>> {
         let slot = self.slot(&rec.chat.id);
         let mut guard = slot.lock().await;
         if let Some(rt) = guard.as_ref() {
-            if rt.session.is_alive() && rt.dirs == dirs {
+            if rt.session.is_alive() && rt.dirs == dirs && rt.cwd == cwd && rt.project_settings == project_settings {
                 binding.edit_rejected = rt.edit_rejected.clone();
                 self.bridge.update(&rt.token, |b| *b = binding);
                 return Ok(rt.clone());
@@ -459,7 +466,8 @@ impl AgentManager {
         let started = AgentSession::start(SessionConfig {
             agent: kind,
             launch,
-            cwd: PathBuf::from(&rec.chat.repo_path),
+            project_settings,
+            cwd: cwd.clone(),
             mode: rec.chat.mode,
             mcp_command: self.mcp_binary.clone(),
             mcp_args: vec![
@@ -498,6 +506,8 @@ impl AgentManager {
             token,
             edit_rejected,
             dirs,
+            cwd,
+            project_settings,
         });
         *guard = Some(rt.clone());
         Ok(rt)
@@ -515,6 +525,99 @@ impl AgentManager {
         let (repo, r) = (rec.chat.repo_path.clone(), session_ref.to_string());
         let checked_out = blocking(move || crate::core::diff::in_checkout(Path::new(&repo), &r)).await.unwrap_or(true);
         checked_out.then_some(Access::Read)
+    }
+
+    async fn review_copy(&self, rec: &chats::ChatRecord, session_ref: &str) -> Option<ReviewCopy> {
+        if crate::agents::policy::can_write_files(rec.chat.mode) {
+            return None;
+        }
+        let number = crate::core::review_copy::viewed_pr_number(session_ref)?;
+        let (repo, r) = (rec.chat.repo_path.clone(), session_ref.to_string());
+        let checked_out = blocking(move || crate::core::diff::in_checkout(Path::new(&repo), &r)).await.unwrap_or(false);
+        if checked_out {
+            return None;
+        }
+        let root = crate::core::review_copy::root(&self.data_dir);
+        let dir = crate::core::review_copy::path_for(&root, Path::new(&rec.chat.repo_path), number);
+        let key = crate::github::service::pr_fork_key(&rec.chat.repo_path, number);
+        let fork = self.store.get_setting(&key).ok().flatten().as_deref() != Some("0");
+        Some(ReviewCopy { dir, fork })
+    }
+
+    async fn prepare_copy(
+        &self,
+        rec: &chats::ChatRecord,
+        chat_id: &str,
+        session_ref: &str,
+        copy: &ReviewCopy,
+        on_event: &(dyn Fn(AgentEvent) + Send + Sync),
+    ) -> Result<Option<crate::agents::repo_lock::RepoTurn>> {
+        let number = crate::core::review_copy::viewed_pr_number(session_ref).unwrap_or_default();
+        let repo = PathBuf::from(&rec.chat.repo_path);
+        let sha = {
+            let repo = repo.clone();
+            blocking(move || crate::core::review_copy::pr_sha(&repo, number)).await?
+        };
+        let key = copy.dir.to_string_lossy().into_owned();
+        let Some(read) = self.repo_locks.acquire(&key, chat_id, Access::Read, || on_event(AgentEvent::Waiting)).await else {
+            return Ok(None);
+        };
+        let current = {
+            let dir = copy.dir.clone();
+            blocking(move || Ok(crate::core::review_copy::copy_sha(&dir))).await?
+        };
+        if current.as_deref() == Some(sha.as_str()) {
+            crate::core::review_copy::mark_used(&copy.dir);
+            return Ok(Some(read));
+        }
+        drop(read);
+        let Some(write) = self.repo_locks.acquire(&key, chat_id, Access::Write, || on_event(AgentEvent::Waiting)).await else {
+            return Ok(None);
+        };
+        on_event(AgentEvent::Preparing);
+        let root = crate::core::review_copy::root(&self.data_dir);
+        let dir = copy.dir.clone();
+        blocking(move || crate::core::review_copy::ensure(&repo, &root, &dir, &sha)).await?;
+        crate::core::review_copy::mark_used(&copy.dir);
+        Ok(Some(write.downgrade()))
+    }
+
+    async fn stop_runtimes_in(&self, dir: &Path) {
+        let slots: Vec<(String, Slot)> = match self.runtimes.lock() {
+            Ok(map) => map.iter().map(|(id, slot)| (id.clone(), slot.clone())).collect(),
+            Err(_) => return,
+        };
+        for (_, slot) in slots {
+            let rt = {
+                let mut guard = slot.lock().await;
+                match guard.as_ref() {
+                    Some(rt) if rt.cwd == dir => guard.take(),
+                    _ => None,
+                }
+            };
+            if let Some(rt) = rt {
+                self.bridge.unregister(&rt.token);
+                rt.session.close().await;
+            }
+        }
+    }
+
+    pub async fn close_review_copy(&self, repo_path: &str, number: u64) -> Result<crate::agents::repo_lock::RepoTurn> {
+        let root = crate::core::review_copy::root(&self.data_dir);
+        let dir = crate::core::review_copy::path_for(&root, Path::new(repo_path), number);
+        let key = dir.to_string_lossy().into_owned();
+        let Some(turn) = self.repo_locks.try_write(&key) else {
+            return Err(AppError::new("busy", "An agent is still reviewing this pull request. Stop it first, then close the review."));
+        };
+        self.stop_runtimes_in(&dir).await;
+        let repo = PathBuf::from(repo_path);
+        blocking(move || {
+            crate::core::review_copy::remove(&repo, &root, &dir)?;
+            let _ = std::fs::remove_file(dir.with_extension("used"));
+            Ok(())
+        })
+        .await?;
+        Ok(turn)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -541,6 +644,24 @@ impl AgentManager {
             ));
         }
         let (session_id, session_ref) = self.binding_session(&rec, &action).await?;
+        let copy = self.review_copy(&rec, &session_ref).await;
+        if copy.as_ref().is_some_and(|c| c.fork) && !matches!(kind, Some(AgentKind::Claude | AgentKind::OpenCode)) {
+            let name = kind.map(|k| k.display_name()).unwrap_or("This agent");
+            return Err(AppError::invalid(format!(
+                "{name} would load this fork's own project settings, which can run commands on your computer. Review pull requests from forks with Claude or OpenCode."
+            )));
+        }
+        let _copy_turn = match &copy {
+            Some(copy) => match self.prepare_copy(&rec, chat_id, &session_ref, copy, &on_event).await {
+                Ok(Some(turn)) => Some(turn),
+                Ok(None) => {
+                    on_event(AgentEvent::Done { stop_reason: "cancelled".into() });
+                    return Ok(());
+                }
+                Err(e) => return Err(AppError::new(e.code.clone(), format!("Could not prepare a copy of the pull request for the agent: {}", e.message))),
+            },
+            None => None,
+        };
         let _turn = match self.turn_access(&rec, &session_ref).await {
             Some(access) => {
                 let Some(turn) = self.repo_locks.acquire(&rec.chat.repo_path, chat_id, access, || on_event(AgentEvent::Waiting)).await else {
@@ -574,6 +695,7 @@ impl AgentManager {
                 .to_string(),
             edit_rejected: Default::default(),
             paths,
+            work_dir: copy.as_ref().map(|c| c.dir.to_string_lossy().into_owned()),
         };
 
         // The agent's session hasn't started yet, so it hasn't been told what it is here.
@@ -612,8 +734,21 @@ impl AgentManager {
             prompt
         };
 
-        let dirs = projects.iter().map(|project| PathBuf::from(&project.path)).collect();
-        let rt = self.runtime(&rec, binding, dirs).await?;
+        let prompt = match &copy {
+            Some(copy) => {
+                let dir = copy.dir.clone();
+                let instructions = blocking(move || Ok(crate::core::review_copy::project_instructions(&dir))).await?;
+                format!("{prompt}{}{}", prompts::REVIEW_COPY_NOTE, prompts::review_copy_instructions(&instructions))
+            }
+            None => prompt,
+        };
+        let dirs: Vec<PathBuf> = match &copy {
+            Some(copy) if copy.fork => Vec::new(),
+            _ => projects.iter().map(|project| PathBuf::from(&project.path)).collect(),
+        };
+        let cwd = copy.as_ref().map(|c| c.dir.clone()).unwrap_or_else(|| PathBuf::from(&rec.chat.repo_path));
+        let project_settings = copy.is_none() && !crate::github::service::untrusted_checkout(&self.store, &rec.chat.repo_path).await;
+        let rt = self.runtime(&rec, binding, dirs, cwd, project_settings).await?;
 
         let user = ChatMessageContent::User(UserMessageContent {
             text: text.clone(),
@@ -627,6 +762,10 @@ impl AgentManager {
         let sink: EventSink = Arc::from(on_event);
         let setting = self.permission_setting().await;
         let run = crate::agents::policy::run_permissions(rec.chat.mode, &action, setting);
+        let run = match &copy {
+            Some(copy) if copy.fork => crate::agents::policy::RunPermissions::ReadOnly,
+            _ => run,
+        };
         let events = {
             let _working = Working::start(self.working.clone());
             rt.session.prompt(prompt, run, model, sink).await?

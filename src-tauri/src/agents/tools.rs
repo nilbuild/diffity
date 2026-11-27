@@ -28,6 +28,18 @@ pub struct Binding {
     pub edit_rejected: Arc<AtomicBool>,
     /// When non-empty, `get_diff` returns only these files and comments elsewhere are rejected.
     pub paths: Vec<String>,
+    pub work_dir: Option<String>,
+}
+
+fn repo_relative(b: &Binding, file: &str) -> String {
+    let file = file.trim();
+    for root in std::iter::once(b.repo_path.as_str()).chain(b.work_dir.as_deref()) {
+        let root = root.trim_end_matches('/');
+        if let Some(rest) = file.strip_prefix(root).and_then(|rest| rest.strip_prefix('/')) {
+            return rest.to_string();
+        }
+    }
+    file.trim_start_matches("./").to_string()
 }
 
 /// Keeps the per-file sections of a unified diff whose path is in `paths`.
@@ -341,7 +353,7 @@ async fn add_comment(backend: &dyn ReviewBackend, b: &Binding, a: CommentArgs) -
             "a ```suggestion block replaces new-side lines; put it on `side: \"new\"` lines, or describe the fix in words",
         ));
     }
-    let file = a.file.trim().trim_start_matches("./").to_string();
+    let file = repo_relative(b, &a.file);
     if !in_scope(b, &file) {
         return Err(AppError::invalid(format!(
             "`{file}` is outside the files the user asked you to review ({}); comment only on those",
@@ -1243,6 +1255,16 @@ mod tests {
     }
 
     #[test]
+    fn paths_inside_the_project_or_its_review_copy_become_repo_relative() {
+        let (_store, _backend, mut binding) = setup();
+        binding.work_dir = Some("/copies/app-1/pr-7".into());
+        assert_eq!(repo_relative(&binding, "/copies/app-1/pr-7/src/a.ts"), "src/a.ts");
+        assert_eq!(repo_relative(&binding, "/repo/src/a.ts"), "src/a.ts");
+        assert_eq!(repo_relative(&binding, "./src/a.ts"), "src/a.ts");
+        assert_eq!(repo_relative(&binding, "/copies/app-1/pr-70/src/a.ts"), "/copies/app-1/pr-70/src/a.ts");
+    }
+
+    #[test]
     fn side_parsing() {
         assert_eq!(parse_side(None).ok(), Some(Side::New));
         assert_eq!(parse_side(Some("old")).ok(), Some(Side::Old));
@@ -1261,6 +1283,7 @@ mod tests {
             agent_name: "Claude Code".into(),
             edit_rejected: Default::default(),
             paths: Vec::new(),
+            work_dir: None,
         };
         (store, backend, binding)
     }

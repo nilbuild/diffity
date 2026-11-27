@@ -72,6 +72,25 @@ pub struct PullRequest {
     pub base_remote: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewedPr {
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    pub url: String,
+    #[serde(default)]
+    pub base_ref: String,
+    #[serde(default)]
+    pub base_remote: Option<String>,
+    #[serde(default)]
+    pub additions: u32,
+    #[serde(default)]
+    pub deletions: u32,
+    #[serde(default)]
+    pub opened_at: String,
+}
+
 /// A pull request in the inbox, with the repository it lives in.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]

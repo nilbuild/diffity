@@ -458,6 +458,7 @@ impl AcpSession {
         let cwd = config.cwd.clone();
         let extra_dirs = config.additional_dirs.clone();
         let resume = config.resume_session_id.clone();
+        let meta = session_meta(config.agent, config.project_settings);
 
         let task = tokio::spawn(async move {
             let result = agent_client_protocol::Client
@@ -506,7 +507,8 @@ impl AcpSession {
                         let load = cx
                             .send_request(LoadSessionRequest::new(prev.clone(), cwd.clone())
                                     .additional_directories(extra_dirs.clone())
-                                    .mcp_servers(vec![mcp.clone()]))
+                                    .mcp_servers(vec![mcp.clone()])
+                                    .meta(meta.clone()))
                             .block_task()
                             .await;
                         match load {
@@ -524,7 +526,8 @@ impl AcpSession {
                             let created = cx
                                 .send_request(NewSessionRequest::new(cwd.clone())
                                     .additional_directories(extra_dirs.clone())
-                                    .mcp_servers(vec![mcp.clone()]))
+                                    .mcp_servers(vec![mcp.clone()])
+                                    .meta(meta.clone()))
                                 .block_task()
                                 .await?;
                             tracing::debug!("session/new modes={:?}", created.modes);
@@ -781,6 +784,14 @@ async fn apply_run_model(
 
 /// Starts a throwaway session to read the models the agent offers and each model's effort levels.
 /// Nothing is prompted, so it costs no tokens.
+fn session_meta(agent: AgentKind, project_settings: bool) -> Option<serde_json::Map<String, serde_json::Value>> {
+    if project_settings || agent != AgentKind::Claude {
+        return None;
+    }
+    let value = serde_json::json!({ "claudeCode": { "options": { "settingSources": ["user"] } } });
+    value.as_object().cloned()
+}
+
 pub async fn probe_models(launch: LaunchSpec, cwd: PathBuf) -> Result<Option<ModelCatalog>> {
     let stderr: Arc<Mutex<VecDeque<String>>> = Arc::default();
     let stderr_sink = stderr.clone();
@@ -917,6 +928,14 @@ impl Drop for AcpSession {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn review_copies_load_only_the_users_claude_settings() {
+        let meta = session_meta(AgentKind::Claude, false).unwrap();
+        assert_eq!(meta["claudeCode"]["options"]["settingSources"], serde_json::json!(["user"]));
+        assert!(session_meta(AgentKind::Claude, true).is_none());
+        assert!(session_meta(AgentKind::Codex, false).is_none());
+    }
     use super::*;
 
     #[test]

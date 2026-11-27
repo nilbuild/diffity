@@ -28,6 +28,7 @@ pub struct SessionConfig {
     pub additional_dirs: Vec<PathBuf>,
     /// The app's data folder, for files an agent needs on disk (pi's Diffity extension).
     pub data_dir: PathBuf,
+    pub project_settings: bool,
 }
 
 pub enum AgentSession {

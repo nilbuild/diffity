@@ -11,4 +11,5 @@ pub struct AppState {
     pub github: Arc<GithubService>,
     /// Where task worktrees are created (`~/.diffity/worktrees`).
     pub worktrees_root: PathBuf,
+    pub review_copies_root: PathBuf,
 }
