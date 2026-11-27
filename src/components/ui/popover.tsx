@@ -20,7 +20,8 @@ interface PopoverProps {
 }
 
 interface Position {
-  top: number;
+  top?: number;
+  bottom?: number;
   left: number;
   maxHeight: number;
 }
@@ -38,8 +39,7 @@ function computePosition(anchor: DOMRect, panel: HTMLElement, align: 'start' | '
   if (height <= below || below >= above) {
     return { top: anchor.bottom + GAP, left, maxHeight: below };
   }
-  const fitted = Math.min(height, above);
-  return { top: anchor.top - GAP - fitted, left, maxHeight: above };
+  return { bottom: viewportHeight - anchor.top + GAP, left, maxHeight: above };
 }
 
 export function Popover(props: PopoverProps) {
@@ -128,7 +128,8 @@ export function Popover(props: PopoverProps) {
       role="menu"
       className={cn('fixed z-[60] p-1 overflow-y-auto bg-overlay rounded-lg border border-overlay-border font-sans text-[13px] text-text', className)}
       style={{
-        top: position?.top ?? -9999,
+        top: position ? position.top : -9999,
+        bottom: position?.bottom,
         left: position?.left ?? -9999,
         maxHeight: position?.maxHeight,
         width,

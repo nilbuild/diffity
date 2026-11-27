@@ -99,7 +99,8 @@ function ClaudePanelBody() {
   const viewRef = useCurrentViewRef();
   const history = usePanel((state) => state.history);
   const details = useOpenPickedChat(repoPath, viewRef);
-  const { data: chats = [] } = useViewChats(repoPath, viewRef);
+  const chatsQuery = useViewChats(repoPath, viewRef);
+  const chats = chatsQuery.data ?? [];
   const agent = agentMeta(useRunPick('fix', repoPath).agent);
   const showDetails = !history && !!details;
   const showChat = !history && !details;
@@ -150,7 +151,7 @@ function ClaudePanelBody() {
       {showChat && viewRef && (
         <>
           <ElsewhereBanner repoPath={repoPath} viewRef={viewRef} />
-          <ChatStream repoPath={repoPath} viewRef={viewRef} chats={chats} agentName={agent.short} />
+          <ChatStream repoPath={repoPath} viewRef={viewRef} chats={chats} loading={chatsQuery.isPending && !!viewRef} agentName={agent.short} />
           <ChatComposer repoPath={repoPath} viewRef={viewRef} />
         </>
       )}

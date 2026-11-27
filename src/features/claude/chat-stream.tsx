@@ -13,7 +13,8 @@ import { blockerOf, cancelQueuedRun, isCommentChat, openRunResult, useClaude, wa
 import { defaultSince, isConversation, sameView, useConversation } from './conversation';
 import { setLastSent, useEditing } from './composer-state';
 import { useEditTarget, whereEditsShow } from './edit-target';
-import { Timeline, ToolRow, actionTitle, useNow } from './run-details';
+import { ChatSkeleton, Timeline, ToolRow, actionTitle, useNow } from './run-details';
+import { Skeleton } from '../../components/ui/skeleton';
 import { applyEvents, logFromMessages, projectActivities, toolCount, useRunActivity, wrapUp, type ActivityLog, type RunActivity } from './run-activity';
 import { chipLabel } from './selection-chip';
 import { describeTool } from './tool-label';
@@ -72,8 +73,8 @@ const SAVE_SLACK_MS = 2000;
 
 /** Where the panel starts for a view with no chat picked: the latest conversation, or the latest run. */
 /** Everything the agent did in the view since the chat started, oldest first: your messages and its replies, and runs. */
-export function ChatStream(props: { repoPath: string; viewRef: string; chats: Chat[]; agentName: string }) {
-  const { repoPath, viewRef, chats, agentName } = props;
+export function ChatStream(props: { repoPath: string; viewRef: string; chats: Chat[]; loading: boolean; agentName: string }) {
+  const { repoPath, viewRef, chats, loading, agentName } = props;
   const conversation = useConversation(repoPath, viewRef);
   const byRun = useRunActivity((state) => state.byRun);
   const runs = useClaude((state) => state.runs);
@@ -136,16 +137,37 @@ export function ChatStream(props: { repoPath: string; viewRef: string; chats: Ch
   }, [entries, repoPath, viewRef]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [follow, setFollow] = useState(true);
-  const liveItems = lives.map((activity) => activity.items.length).join(',');
+  const follow = useRef(true);
+  const settling = loading || messages.some((list) => list === undefined);
+  const empty = entries.length === 0 && queued.length === 0;
+  const showing = !settling && !empty;
 
   useLayoutEffect(() => {
-    if (follow && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    const el = scrollRef.current;
+    if (!showing || !el) {
+      return;
     }
-  }, [entries, liveItems, queued.length, follow]);
+    const pin = () => {
+      if (follow.current) {
+        el.scrollTop = el.scrollHeight;
+      }
+    };
+    pin();
+    const mutations = new MutationObserver(pin);
+    mutations.observe(el, { childList: true, subtree: true, characterData: true, attributes: true });
+    const resize = new ResizeObserver(pin);
+    resize.observe(el);
+    return () => {
+      mutations.disconnect();
+      resize.disconnect();
+    };
+  }, [showing]);
 
-  if (entries.length === 0 && queued.length === 0) {
+  if (settling) {
+    return <ChatSkeleton />;
+  }
+
+  if (empty) {
     return (
       <div className="flex-1 flex flex-col justify-end gap-1 px-5 pb-5 text-[13px] leading-5">
         <span className="text-text-secondary">Ask about {viewRef === TREE_REF ? 'this code' : 'these changes'}, or tell {agentName} what to change.</span>
@@ -161,7 +183,7 @@ export function ChatStream(props: { repoPath: string; viewRef: string; chats: Ch
       ref={scrollRef}
       onScroll={(event) => {
         const el = event.currentTarget;
-        setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
       }}
       className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col gap-4 px-3.5 py-4"
     >
@@ -417,8 +439,14 @@ function RunTurn(props: { repoPath: string; viewRef: string; chat: Chat | null; 
   const running = live?.outcome === 'running';
   const commentIds = !live || running ? [] : live.items.filter((item) => item.kind === 'comment').map((item) => item.id);
   const ref = live?.ref ?? chat?.ref ?? null;
+  const loadingReply = !live && !!chat && messages === undefined;
   const reply = live ? (
     <LiveReply repoPath={repoPath} viewRef={viewRef} live={live} editsElsewhere={editsElsewhere} />
+  ) : loadingReply ? (
+    <div aria-busy className="flex flex-col gap-2">
+      <Skeleton className="w-4/5 h-3" />
+      <Skeleton className="w-3/5 h-3" />
+    </div>
   ) : (
     <SavedReply repoPath={repoPath} viewRef={viewRef} log={saved} stopped={false} editsElsewhere={editsElsewhere} />
   );

@@ -24,6 +24,10 @@ export function showApprovals(repoPath: string) {
   useLaterApprovals.setState((state) => ({ ids: state.ids.filter((id) => !asked.has(id)) }));
 }
 
+export function showApproval(requestId: string) {
+  useLaterApprovals.setState((state) => ({ ids: state.ids.filter((id) => id !== requestId) }));
+}
+
 /** How many of a project's requests wait behind "Later". */
 export function useWaitingApprovals(repoPath: string): number {
   const later = useLaterApprovals((state) => state.ids);
@@ -121,7 +125,7 @@ export function ClaudeApprovalModal() {
   }, [requestId]);
 
   if (!permission) {
-    return null;
+    return <div aria-hidden className="fixed inset-0 z-50 bg-black/40 opacity-0 pointer-events-none transition-opacity duration-150" />;
   }
 
   const diff = permission.diff;
@@ -131,7 +135,7 @@ export function ClaudeApprovalModal() {
   const otherProject = permission.repoPath !== repoPath ? askingTask?.title ?? permission.repoPath.split('/').filter(Boolean).pop() : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 transition-opacity duration-150">
       <div className="bg-overlay ring-1 ring-overlay-border rounded-xl w-full max-w-2xl mx-4 overflow-hidden font-sans">
         <div className="flex items-start gap-2.5 px-4 pt-4 pb-3">
           <SparkleIcon className="w-4 h-4 mt-0.5 text-claude shrink-0" />
@@ -156,7 +160,7 @@ export function ClaudeApprovalModal() {
           <button
             onClick={() => hideApproval(permission.requestId)}
             className={buttonGhost}
-            title={`Esc. ${name} keeps waiting; answer from its status in the title bar.`}
+            title={`Esc. ${name} keeps waiting; answer from Agent activity in the left bar.`}
           >
             Later
           </button>

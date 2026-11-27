@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Skeleton } from '../../components/ui/skeleton';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as tauri from '../../lib/tauri';
 import { cn } from '../../lib/cn';
@@ -463,19 +464,21 @@ export function useRepoChats(repoPath: string) {
   });
 }
 
-function useShownRun(repoPath: string, selected: string | null): ShownRun | null {
+function useShownRun(repoPath: string, selected: string | null): ShownRun | null | 'loading' {
   const live = useRunActivity((state) =>
     selected ? Object.values(state.byRun).find((activity) => activity.chatId === selected) ?? null : latestActivity(state.byRun, repoPath),
   );
   const viewRef = useCurrentViewRef();
   const ref = live?.ref ?? viewRef;
   const queryClient = useQueryClient();
-  const { data: refChats = [] } = useQuery({
+  const refChatsQuery = useQuery({
     queryKey: ['chats', repoPath, ref],
     queryFn: () => tauri.listChats(repoPath, ref ?? undefined),
     enabled: !!ref,
   });
-  const { data: allChats = [] } = useRepoChats(repoPath);
+  const refChats = refChatsQuery.data ?? [];
+  const allChatsQuery = useRepoChats(repoPath);
+  const allChats = allChatsQuery.data ?? [];
 
   const outcome = live?.outcome;
   useEffect(() => {
@@ -499,6 +502,9 @@ function useShownRun(repoPath: string, selected: string | null): ShownRun | null
     const title = liveChat ? chatTitle(liveChat, repoPath) : null;
     return { key: live.chatId ?? live.runId, title, activity: live, live };
   }
+  if ((!!ref && refChatsQuery.isPending) || allChatsQuery.isPending || (!!chat && messages === undefined)) {
+    return 'loading';
+  }
   if (chat && saved) {
     return {
       key: chat.id,
@@ -518,9 +524,26 @@ function useShownRun(repoPath: string, selected: string | null): ShownRun | null
   return null;
 }
 
+export function ChatSkeleton() {
+  return (
+    <div aria-busy className="flex-1 flex flex-col justify-end gap-4 px-3.5 py-4">
+      <Skeleton className="self-end w-2/5 h-8 rounded-lg" />
+      <div className="flex flex-col gap-2">
+        <Skeleton className="w-4/5 h-3" />
+        <Skeleton className="w-3/5 h-3" />
+        <Skeleton className="w-2/3 h-3" />
+      </div>
+    </div>
+  );
+}
+
 export function RunView(props: { repoPath: string; selected: string | null }) {
   const { repoPath, selected } = props;
   const shown = useShownRun(repoPath, selected);
+
+  if (shown === 'loading') {
+    return <ChatSkeleton />;
+  }
   const running = shown?.activity.outcome === 'running';
 
   if (!shown) {
