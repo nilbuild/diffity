@@ -9,7 +9,10 @@ import { treePathsOptions } from '../../queries/tree';
 import { modKey } from '../../lib/platform';
 import { MentionTextarea } from '../../components/comments/mention-textarea';
 import { buttonIcon, buttonOutline } from '../../components/ui/button-styles';
-import { ArrowUpIcon, CommentIcon, GitBranchIcon, HistoryIcon, PencilIcon, StopIcon } from '../../components/ui/icon';
+import { viewedPrNumber } from '../../lib/pr-ref';
+import { useRepoNav } from '../../hooks/use-repo';
+import { checkoutPullRequest } from '../pr/pr-checkout';
+import { ArrowUpIcon, CommentIcon, EyeIcon, HistoryIcon, PencilIcon, StopIcon } from '../../components/ui/icon';
 import { Spinner } from '../../components/icons/spinner';
 import { plural } from '../review/review-candidates';
 import { agentMeta } from './agents';
@@ -146,7 +149,7 @@ export function ChatComposer(props: { repoPath: string; viewRef: string }) {
       <QuickActions viewRef={viewRef} card={card} agent={agent.short} />
       {!card && (
         <div className="flex flex-col">
-          {!editing && <Notices repoPath={repoPath} viewRef={viewRef} agent={agent.short} target={target} waitsFor={waitsFor} steerable={steerable} typing={text.trim().length > 0} />}
+          {!editing && <Notices repoPath={repoPath} viewRef={viewRef} agent={agent.short} target={target} waitsFor={waitsFor} steerable={steerable} />}
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -255,6 +258,7 @@ interface Notice {
   /** The longer explanation, on hover. */
   detail?: string;
   keys?: { key: string; label: string }[];
+  action?: { label: string; run: () => void };
 }
 
 interface NoticesProps {
@@ -264,28 +268,36 @@ interface NoticesProps {
   target: EditTarget;
   waitsFor: ClaudeRun | null;
   steerable: boolean;
-  /** Whether there is a message in the box; how Enter sends only matters then. */
-  typing: boolean;
 }
 
 /** What to know before sending, as a tab on top of the message box: what the agent can't do here, and when the message sends. */
 function Notices(props: NoticesProps) {
-  const { repoPath, viewRef, agent, target, waitsFor, steerable, typing } = props;
+  const { repoPath, viewRef, agent, target, waitsFor, steerable } = props;
+  const nav = useRepoNav();
   const notices: Notice[] = [];
+  const viewedPr = viewedPrNumber(viewRef);
 
   if (target === 'none') {
     notices.push({
       key: 'where',
-      icon: <GitBranchIcon size="xs" />,
-      text: `Not checked out: ${agent} can answer and comment`,
-      detail: `${agent} can’t edit this code because it isn’t checked out. Check out the branch to let it edit.`,
+      icon: <EyeIcon size="xs" />,
+      text: `Read-only: ${agent} can review, not edit`,
+      action: viewedPr !== null ? { label: 'Check out', run: () => void checkoutPullRequest(repoPath, `#${viewedPr}`, nav, viewRef) } : undefined,
+      detail: viewedPr !== null
+        ? `This pull request isn’t checked out, so ${agent} reads it from a private copy. Check it out to let ${agent} edit.`
+        : `${agent} can’t edit this code because it isn’t checked out. Check out the branch to let it edit.`,
     });
   }
-  if (waitsFor && typing) {
+  if (waitsFor) {
     const where = sameView(waitsFor.ref, viewRef) ? 'here' : `in ${runViewLabel(repoPath, waitsFor.ref ?? 'work')}`;
-    notices.push({ key: 'wait', icon: <HistoryIcon size="xs" />, text: `Sends after ${waitLabel(waitsFor)} ${where}` });
+    notices.push({
+      key: 'wait',
+      icon: <HistoryIcon size="xs" />,
+      text: `Sends after ${waitLabel(waitsFor)} ${where}`,
+      detail: `Waits so ${agent} builds on the current edits. For unrelated work, start a new task (${modKey}N) on its own branch.`,
+    });
   }
-  if (steerable && typing) {
+  if (steerable) {
     notices.push({
       key: 'steer',
       icon: <Spinner className="text-claude" />,
@@ -314,6 +326,11 @@ function Notices(props: NoticesProps) {
               {item.label}
             </span>
           ))}
+          {notice.action && (
+            <button type="button" onClick={notice.action.run} className="shrink-0 h-6 px-2 -mr-1 rounded-md text-[11.5px] font-medium text-claude hover:bg-hover cursor-pointer">
+              {notice.action.label}
+            </button>
+          )}
         </div>
       ))}
     </div>
