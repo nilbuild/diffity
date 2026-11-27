@@ -325,7 +325,7 @@ export function Dashboard(props: DashboardProps) {
   const reviewNumbers = new Set(openReviews.map((pr) => pr.number));
 
   const settled = (query: { isPending: boolean; isError: boolean; fetchStatus: string }) => !query.isPending || query.isError || query.fetchStatus === 'idle';
-  const localSettled = settled(statusQuery) && settled(metaQuery) && settled(branchesQuery) && settled(threadsQuery) && settled(recentQuery) && settled(historyQuery)
+  const localSettled = settled(statusQuery) && settled(metaQuery) && settled(branchesQuery) && settled(threadsQuery) && settled(recentQuery) && settled(historyQuery) && settled(viewedQuery)
     && (localBudgetSpent || (!basePending && !work.loading && !branchDiff.loading));
   const prSettled = settled(metaQuery) && (!hasRemote || (settled(authQuery) && !prLoading));
   const ready = useLatch(localSettled && (prSettled || prBudgetSpent) && (!prsLoading || listBudgetSpent));

@@ -149,8 +149,8 @@ export function WelcomePage() {
           )}
 
           <AgentsCard />
-          <WaitingOnYou />
           <RecentList repos={recent.repos} loading={recent.loading} onOpen={openRepo} onRemove={recent.remove} />
+          <WaitingOnYou />
           <p className="mt-6 text-center text-xs text-text-muted">Or drop a folder anywhere on this window</p>
         </div>
       </div>

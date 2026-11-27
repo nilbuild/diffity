@@ -83,11 +83,23 @@ export function Skeleton(props: SkeletonProps) {
  * placeholder first. Content available at once (from the cache) renders without any animation.
  */
 export function useRevealClass(loading: boolean): string {
-  const waited = useRef(loading);
-  if (loading) {
-    waited.current = true;
-  }
-  return !loading && waited.current ? 'reveal' : '';
+  const since = useRef<number | null>(null);
+  const [revealed, setRevealed] = useState(false);
+
+  useLayoutEffect(() => {
+    if (loading) {
+      if (since.current === null) {
+        since.current = performance.now();
+      }
+      return;
+    }
+    if (since.current !== null && lastVisible !== null && lastVisible.at >= since.current) {
+      setRevealed(true);
+    }
+    since.current = null;
+  }, [loading]);
+
+  return !loading && revealed ? 'reveal' : '';
 }
 
 /** True once `ms` have passed since mount (a budget for slow, optional inputs such as GitHub lookups). */
