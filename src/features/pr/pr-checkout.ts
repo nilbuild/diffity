@@ -10,6 +10,7 @@ import type { GitStatus, PullRequest, PullResult, StashResult, ViewedPr } from '
 import { prBaseFor, prRefFor, prViewRefFor, viewedPrNumber } from '../../lib/pr-ref';
 import { openRepoAt, shortPath } from '../welcome/recent-repos';
 import { runsOnCheckout, useClaude } from '../claude/claude-runner';
+import { laneOf } from '../claude/run-queue';
 
 export interface ReturnPoint {
   branch: string | null;
@@ -21,10 +22,10 @@ export interface ReturnPoint {
 }
 
 export type CheckoutGuard =
-  | { kind: 'checkout'; repoPath: string; input: string; label: string; status: GitStatus }
+  | { kind: 'checkout'; repoPath: string; input: string; label: string; status: GitStatus; viewing: boolean }
   | { kind: 'back'; repoPath: string; point: ReturnPoint; status: GitStatus }
   | { kind: 'branch'; repoPath: string; branch: string; status: GitStatus }
-  | { kind: 'agents'; repoPath: string; target: string; count: number; proceed: () => void };
+  | { kind: 'agents'; repoPath: string; target: string; count: number; queued: number; editing: boolean; proceed: () => void };
 
 /** What opening a pull request is doing, shown in place of the diff of the repository it runs in. */
 export interface CheckoutProgress {
@@ -47,11 +48,15 @@ export function dismissGuard() {
 
 /** Agents read the checkout's files, so switching under them puts their comments on another branch's lines: ask first. */
 function agentsInTheWay(repoPath: string, target: string, proceed: () => void): boolean {
-  const count = runsOnCheckout(repoPath).length;
-  if (count === 0) {
+  const runs = runsOnCheckout(repoPath);
+  if (runs.length === 0) {
     return false;
   }
-  useCheckoutState.setState({ guard: { kind: 'agents', repoPath, target, count, proceed } });
+  const running = runs.filter((run) => run.state === 'running');
+  const count = running.length;
+  const queued = runs.length - running.length;
+  const editing = running.some((run) => laneOf(run.action.kind) === 'edit');
+  useCheckoutState.setState({ guard: { kind: 'agents', repoPath, target, count, queued, editing, proceed } });
   return true;
 }
 
@@ -351,6 +356,11 @@ export async function closeReview(repoPath: string, number: number, onClosed?: (
  */
 export async function checkoutPullRequest(repoPath: string, input: string, nav: PrNav, stayOn?: string) {
   const label = labelFor(input);
+  const before = await tauri.gitStatus(repoPath).catch(() => null);
+  if (before && hasTrackedChanges(before)) {
+    useCheckoutState.setState({ guard: { kind: 'checkout', repoPath, input, label, status: before, viewing: !!stayOn } });
+    return;
+  }
   if (agentsInTheWay(repoPath, `pull request ${label}`, () => void checkoutPullRequest(repoPath, input, nav, stayOn))) {
     return;
   }
@@ -381,7 +391,7 @@ export async function checkoutPullRequest(repoPath: string, input: string, nav: 
     if (tauri.isAppError(error) && error.code === 'dirty') {
       toast.dismiss(id);
       const fresh = await tauri.gitStatus(repoPath);
-      useCheckoutState.setState({ guard: { kind: 'checkout', repoPath, input, label, status: fresh } });
+      useCheckoutState.setState({ guard: { kind: 'checkout', repoPath, input, label, status: fresh, viewing: !!stayOn } });
       return;
     }
     if (tauri.isAppError(error) && error.code === 'in_worktree') {
@@ -422,9 +432,6 @@ export async function returnFromPullRequest(repoPath: string, nav: SwitchNav) {
     return;
   }
   const label = returnLabel(point);
-  if (agentsInTheWay(repoPath, label, () => void returnFromPullRequest(repoPath, nav))) {
-    return;
-  }
   if (point.branch && !(await branchExists(repoPath, point.branch))) {
     await saveReturnPoint(repoPath, null);
     const stashNote = describeStash(point.stash);
@@ -434,6 +441,9 @@ export async function returnFromPullRequest(repoPath: string, nav: SwitchNav) {
   const status = await tauri.gitStatus(repoPath);
   if (hasTrackedChanges(status)) {
     useCheckoutState.setState({ guard: { kind: 'back', repoPath, point, status } });
+    return;
+  }
+  if (agentsInTheWay(repoPath, label, () => void returnFromPullRequest(repoPath, nav))) {
     return;
   }
   useCheckoutState.setState({ guard: null, busy: label });
@@ -472,11 +482,11 @@ export async function switchBranch(repoPath: string, branch: string, nav: Switch
   if (status.branch === branch) {
     return;
   }
-  if (agentsInTheWay(repoPath, branch, () => void switchBranch(repoPath, branch, nav))) {
-    return;
-  }
   if (hasTrackedChanges(status)) {
     useCheckoutState.setState({ guard: { kind: 'branch', repoPath, branch, status } });
+    return;
+  }
+  if (agentsInTheWay(repoPath, branch, () => void switchBranch(repoPath, branch, nav))) {
     return;
   }
   useCheckoutState.setState({ guard: null, busy: branch });

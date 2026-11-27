@@ -27,7 +27,16 @@ function summary(status: GitStatus): string {
 function AgentsGuard(props: { guard: Extract<CheckoutGuard, { kind: 'agents' }> }) {
   const { guard } = props;
   const many = guard.count > 1;
-  const title = many ? `${guard.count} agents are still working here` : 'An agent is still working here';
+  const title = guard.count === 0
+    ? `${guard.queued} message${guard.queued === 1 ? ' is' : 's are'} waiting for an agent here`
+    : many ? `${guard.count} agents are still working here` : 'An agent is still working here';
+  const they = many ? 'they' : 'it';
+  const why = guard.count === 0
+    ? `They were meant for this branch, so switching to ${guard.target} drops them.`
+    : guard.editing
+      ? `${many ? 'They are' : 'It is'} changing files here. Switching to ${guard.target} now would mix ${many ? 'their' : 'its'} edits into the other branch. Stop ${many ? 'them' : 'it'} first, or wait until ${they} finish${many ? '' : 'es'}.`
+      : `Switching to ${guard.target} changes the files ${many ? 'they are' : 'it is'} reading, so ${many ? 'their' : 'its'} comments would land on the wrong lines. Stop ${many ? 'them' : 'it'} first, or wait until ${they} finish${many ? '' : 'es'}.`;
+  const dropped = guard.count > 0 && guard.queued > 0 ? ` Stopping also drops ${guard.queued} queued message${guard.queued === 1 ? '' : 's'}.` : '';
   const stopAndSwitch = () => {
     dismissGuard();
     void stopRunsOnCheckout(guard.repoPath).then(guard.proceed);
@@ -49,8 +58,7 @@ function AgentsGuard(props: { guard: Extract<CheckoutGuard, { kind: 'agents' }> 
           <div className="min-w-0">
             <h3 className="text-sm font-semibold text-text">{title}</h3>
             <p className="mt-1 text-xs leading-relaxed text-text-secondary">
-              Switching to {guard.target} changes the files {many ? 'they are' : 'it is'} reading, so {many ? 'their' : 'its'} comments
-              would land on the wrong lines. Stop {many ? 'them' : 'it'} first, or wait until {many ? 'they finish' : 'it finishes'}.
+              {why}{dropped}
             </p>
           </div>
         </div>
@@ -59,7 +67,7 @@ function AgentsGuard(props: { guard: Extract<CheckoutGuard, { kind: 'agents' }> 
             Cancel
           </button>
           <button onClick={stopAndSwitch} className={buttonPrimary} autoFocus>
-            Stop and switch
+            {guard.count === 0 ? 'Drop and switch' : 'Stop and switch'}
           </button>
         </div>
       </div>
@@ -129,7 +137,7 @@ export function CheckoutGuardDialog() {
           </div>
         </div>
         <div className="mt-5 flex justify-end gap-2">
-          {guard.kind === 'checkout' ? (
+          {guard.kind === 'checkout' && !guard.viewing ? (
             <>
               <button onClick={dismissGuard} className={buttonOutline}>
                 Cancel
