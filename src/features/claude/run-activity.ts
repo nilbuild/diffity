@@ -30,6 +30,7 @@ export interface RunActivity extends ActivityLog {
   outcome: RunOutcome;
   /** Held back by a run in the same project from another window. */
   waiting: boolean;
+  preparing: boolean;
   /** What was typed, for a message sent from the Claude panel. */
   prompt: { text: string; chips: ContextChip[]; sentAs: SentAs | null } | null;
 }
@@ -244,12 +245,12 @@ export function flushActivity() {
   }
   const now = Date.now();
   for (const [runId, events] of buffers) {
-    patch(runId, (activity) => ({ ...activity, ...applyEvents(activity, events, now), waiting: false }));
+    patch(runId, (activity) => ({ ...activity, ...applyEvents(activity, events, now), waiting: false, preparing: false }));
   }
   buffers.clear();
 }
 
-export function startActivity(activity: Omit<RunActivity, 'items' | 'plan' | 'endedAt' | 'outcome' | 'waiting'>) {
+export function startActivity(activity: Omit<RunActivity, 'items' | 'plan' | 'endedAt' | 'outcome' | 'waiting' | 'preparing'>) {
   useRunActivity.setState((state) => {
     const dropped = Object.values(state.byRun)
       .filter((item) => item.outcome !== 'running')
@@ -259,7 +260,7 @@ export function startActivity(activity: Omit<RunActivity, 'items' | 'plan' | 'en
     for (const old of dropped) {
       delete byRun[old.runId];
     }
-    byRun[activity.runId] = { ...activity, items: [], plan: [], endedAt: null, outcome: 'running', waiting: false };
+    byRun[activity.runId] = { ...activity, items: [], plan: [], endedAt: null, outcome: 'running', waiting: false, preparing: false };
     return { byRun };
   });
 }
@@ -267,6 +268,10 @@ export function startActivity(activity: Omit<RunActivity, 'items' | 'plan' | 'en
 export function recordEvent(runId: string, event: AgentEvent) {
   if (event.type === 'waiting') {
     patch(runId, (activity) => ({ ...activity, waiting: true }));
+    return;
+  }
+  if (event.type === 'preparing') {
+    patch(runId, (activity) => ({ ...activity, waiting: false, preparing: true }));
     return;
   }
   buffers.set(runId, [...(buffers.get(runId) ?? []), event]);

@@ -62,6 +62,7 @@ const INDEX: { label: string; section: SettingsSection; keywords?: string }[] = 
   { label: 'GitHub account', section: 'github', keywords: 'sign in sign out login' },
   { label: 'Import from GitHub CLI', section: 'github', keywords: 'gh token' },
   { label: 'Personal access token', section: 'github', keywords: 'pat token keychain' },
+  { label: 'Opening a pull request', section: 'github', keywords: 'view check out checkout branch pr worktree' },
   { label: 'Agents at once', section: 'tasks', keywords: 'parallel limit queue concurrent tasks worktrees' },
   { label: 'Task notifications', section: 'tasks', keywords: 'notify alert dock badge ready approval' },
   { label: 'Task folders', section: 'tasks', keywords: 'worktrees storage disk space clean up merged archive' },

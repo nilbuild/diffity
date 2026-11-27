@@ -10,7 +10,7 @@ import { useGitHubPr, useGitHubRemote, useGitHubSignIn } from '../../hooks/use-r
 import { Spinner } from '../../components/icons/spinner';
 import { Skeleton } from '../../components/ui/skeleton';
 import { ChecksStatus, PrStateIcon, ReviewDecision, headLabel, relative } from './pr-meta';
-import { checkoutPullRequest, parsePrInput, prRefFor, useCheckoutState } from './pr-checkout';
+import { openPullRequestIn, parsePrInput, prRefFor, useCheckoutState } from './pr-checkout';
 import { GitHubIcon, GitPullRequestIcon, RefreshIcon, SearchIcon, XIcon } from '../../components/ui/icon';
 
 export function usePullRequests(enabled: boolean) {
@@ -161,7 +161,7 @@ function PullRequestsBody() {
       nav.toDiff(prRefFor(pr));
       return;
     }
-    void checkoutPullRequest(nav.repoPath, input, nav);
+    void openPullRequestIn(nav.repoPath, input, nav);
   };
 
   const handleKey = (event: ReactKeyboardEvent) => {
@@ -204,7 +204,7 @@ function PullRequestsBody() {
       return (
         <EmptyState
           title="Sign in to GitHub"
-          detail="Diffity needs your GitHub account to list and check out pull requests. It only reads unless you post a review."
+          detail="Diffity needs your GitHub account to list and open pull requests. It only reads unless you post a review."
           action={{
             label: 'Sign in',
             onClick: () => {
@@ -233,7 +233,7 @@ function PullRequestsBody() {
       if (query.trim()) {
         return <EmptyState title="No matching pull requests" detail="Paste a pull request URL or type its number to open one that is not listed." />;
       }
-      return <EmptyState title="No open pull requests" detail="Paste a pull request URL or type a number to check out a closed or merged one." />;
+      return <EmptyState title="No open pull requests" detail="Paste a pull request URL or type a number to open a closed or merged one." />;
     }
     return (
       <div ref={listRef} className="py-1">
@@ -250,7 +250,7 @@ function PullRequestsBody() {
               >
                 <GitPullRequestIcon className="h-3.5 w-3.5 shrink-0 text-text-muted" />
                 <span className="text-[13px] text-text">
-                  Check out pull request <span className="font-medium">#{row.input.replace(/.*\/pull\/(\d+).*/, '$1')}</span>
+                  Open pull request <span className="font-medium">#{row.input.replace(/.*\/pull\/(\d+).*/, '$1')}</span>
                 </span>
                 <span className="ml-auto text-[11px] text-text-muted">Enter</span>
               </button>
@@ -316,7 +316,7 @@ function PullRequestsBody() {
           <span>
             {prs ? `${prs.length} open pull request${prs.length === 1 ? '' : 's'}` : 'Pull requests'}
           </span>
-          <span>↑↓ to move · Enter to check out · Esc to close</span>
+          <span>↑↓ to move · Enter to open · Esc to close</span>
         </div>
       </div>
     </div>

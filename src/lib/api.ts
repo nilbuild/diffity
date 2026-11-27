@@ -52,6 +52,7 @@ export interface GitHubDetails {
   baseRef: string;
   headRef: string;
   pr: PullRequest;
+  viewing?: boolean;
 }
 
 export interface RepoInfo {

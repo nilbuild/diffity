@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import { useRepoNav, useRepoPath } from '../../hooks/use-repo';
-import { useBaseBranchState, useBranches, useGitHubPr, useGitStatus, useHasGitHubRemote, usePrLookupExpected } from '../../hooks/use-repo-state';
+import { useBaseBranchState, useBranches, useDiffPr, useGitHubPr, useGitStatus, useHasGitHubRemote, usePrLookupExpected } from '../../hooks/use-repo-state';
 import { openPullRequests } from '../../lib/ui-store';
 import { commitRef, descriptionForRef, fetchBranchCommits, fetchCommits, isWorkingTreeRef, parseCommitRef, type Commit, type CommitsPage, type GitHubDetails } from '../../lib/api';
 import { cn } from '../../lib/cn';
@@ -15,7 +15,8 @@ import { Popover } from '../ui/popover';
 import { Skeleton, useElapsed, useRevealClass } from '../ui/skeleton';
 import { PrRefChip } from '../../features/pr/pr-chip';
 import { useCurrentPr } from '../../features/pr/pr-session';
-import { prRefFor } from '../../lib/pr-ref';
+import { prReviewRef, prViewRefFor } from '../../lib/pr-ref';
+import { useViewedPrs } from '../../features/pr/pr-checkout';
 import { useTaskForPath } from '../../features/tasks/tasks';
 
 interface RefMenuProps {
@@ -31,7 +32,7 @@ export const HOME_REF = '__home__';
 export const PR_LOOKUP_BUDGET = 5000;
 
 export function prDiffRef(details: GitHubDetails): string {
-  return prRefFor(details.pr);
+  return prReviewRef(details.pr, !!details.viewing);
 }
 
 /** A remote-base range such as `origin/main...HEAD` (or `upstream/…` in a fork): the ref a checked-out pull request is reviewed with. */
@@ -76,6 +77,7 @@ export function rangeParts(diffRef: string): { base: string; head: string } {
  */
 export function useTargetLabel(diffRef: string, branch: string | null): { label: string; icon: ReactNode; pending: boolean } {
   const { details, loading: prLoading } = useGitHubPr();
+  const viewed = useDiffPr(diffRef);
   const { isPending: branchesPending, isError: branchesFailed } = useBranches();
   // A PR range on a branch that probably has a PR waits for GitHub, so the label doesn't go "branch vs main" → PR.
   const prExpected = usePrLookupExpected();
@@ -93,6 +95,10 @@ export function useTargetLabel(diffRef: string, branch: string | null): { label:
   }
   if (task && diffRef === task.baseRef) {
     return { label: `All changes vs ${shortBase(task.baseRef)}`, icon: <GitCompareIcon className="w-3.5 h-3.5" />, pending: false };
+  }
+  if (viewed.viewing) {
+    const pr = viewed.details;
+    return { label: pr ? `PR #${pr.prNumber} · ${pr.prTitle}` : '', icon: <GitPullRequestIcon className="w-3.5 h-3.5" />, pending: !pr && viewed.loading };
   }
   if (details && diffRef === prDiffRef(details)) {
     return { label: `PR #${details.prNumber} · ${details.prTitle}`, icon: <GitPullRequestIcon className="w-3.5 h-3.5" />, pending: false };
@@ -301,8 +307,11 @@ export function RefMenu(props: RefMenuProps) {
 function RefMenuPanel(props: { diffRef: string; branch: string | null; onPick: (ref: string) => void; onOverview: () => void; onPullRequests: () => void }) {
   const { diffRef, branch, onPick, onOverview, onPullRequests } = props;
   const hasGitHubRemote = useHasGitHubRemote();
+  const repoPath = useRepoPath();
   const { data: status } = useGitStatus();
   const { details, loading: prLoading } = useGitHubPr();
+  const viewedQuery = useViewedPrs(repoPath, hasGitHubRemote);
+  const openReviews = (viewedQuery.data ?? []).filter((pr) => pr.baseRef && pr.number !== details?.prNumber);
   const { base, trunk } = useBaseBranchState(details?.pr ?? null, branch);
   const [search, setSearch] = useState('');
   const [term, setTerm] = useState('');
@@ -470,6 +479,18 @@ function RefMenuPanel(props: { diffRef: string; branch: string | null; onPick: (
             onClick={() => onPick(trunk)}
           />
         )}
+        {showWork && openReviews.length > 0 && <div className={sectionClass}>Open reviews</div>}
+        {showWork && openReviews.map((pr) => (
+          <Item
+            key={pr.number}
+            selected={diffRef === prViewRefFor(pr)}
+            icon={<GitPullRequestIcon className="w-3.5 h-3.5" />}
+            title={`#${pr.number} ${pr.title}`}
+            meta={`into ${pr.baseRef}`}
+            tooltip="Viewed, not checked out"
+            onClick={() => onPick(prViewRefFor(pr))}
+          />
+        ))}
         {showWork && hasGitHubRemote && (
           <Item
             selected={false}

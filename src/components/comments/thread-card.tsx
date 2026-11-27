@@ -11,7 +11,7 @@ import { useReviewState } from '../../features/review/review-state';
 import { EllipsisVerticalIcon, GitHubIcon, GitPullRequestIcon, SparkleIcon } from '../ui/icon';
 import { Popover, useMenu } from '../ui/popover';
 import * as api from '../../lib/api';
-import { useGitHubPr } from '../../hooks/use-repo-state';
+import { useDiffPr } from '../../hooks/use-repo-state';
 import { hasDraft } from './comment-form';
 import { useViewState } from '../../lib/view-state';
 import { Spinner } from '../icons/spinner';
@@ -183,7 +183,7 @@ export function ThreadCard(props: ThreadCardProps) {
   const showAskClaude = canAskClaude && !lastByClaude;
   const addressedBy = !resolved && thread.addressedBy ? agentByName(thread.addressedBy)?.short ?? thread.addressedBy : null;
 
-  const { details } = useGitHubPr();
+  const { details } = useDiffPr();
   const { data: sessionThreads } = useReviewThreads(review.sessionId);
   const promotedDraft = claudeThread ? sessionThreads?.find((item) => item.promotedFrom === thread.id) : undefined;
   const [composingPromote, setComposingPromote] = useState(false);

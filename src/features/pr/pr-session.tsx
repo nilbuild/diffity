@@ -7,7 +7,8 @@ import * as tauri from '../../lib/tauri';
 import { cn } from '../../lib/cn';
 import type { PullRequest } from '../../lib/types';
 import { useRepoNav } from '../../hooks/use-repo';
-import { useGitHubAuth, useGitHubPr, useGitStatus, useOwnPr } from '../../hooks/use-repo-state';
+import { useDiffPr, useGitHubAuth, useGitHubPr, useGitStatus, useOwnPr } from '../../hooks/use-repo-state';
+import { prReviewRef } from '../../lib/pr-ref';
 import { openCommitDialog } from './commit-dialog';
 import { MarkdownContent } from '../../components/layout/markdown-content';
 import { Spinner } from '../../components/icons/spinner';
@@ -43,11 +44,11 @@ function closePrDetails() {
   usePrDetails.setState({ open: false });
 }
 
-/** The checked-out pull request, when the diff that is showing is its diff. */
+/** The pull request whose diff is showing: viewed (`refs/diffity/pr/<n>`) or the checked-out branch's. */
 export function useCurrentPr(diffRef: string | null | undefined): PullRequest | null {
-  const { details } = useGitHubPr();
+  const { details } = useDiffPr(diffRef ?? null);
   const pr = details?.pr ?? null;
-  if (!pr || !diffRef || diffRef !== prRefFor(pr)) {
+  if (!pr || !diffRef || diffRef !== prReviewRef(pr, !!details?.viewing)) {
     return null;
   }
   return pr;
@@ -190,14 +191,15 @@ function SideSection(props: { label: string; children: ReactNode }) {
 
 interface DetailsDialogProps {
   pr: PullRequest;
+  diffRef: string;
   threads: CommentThread[];
   onClose: () => void;
 }
 
 function PrDetailsDialog(props: DetailsDialogProps) {
-  const { pr, threads, onClose } = props;
+  const { pr, diffRef, threads, onClose } = props;
   const nav = useRepoNav();
-  const prRef = prRefFor(pr);
+  const prRef = diffRef;
   const body = pr.body.trim();
   const role = useReviewRole(pr);
   const ownPr = useOwnPr();
@@ -302,7 +304,7 @@ function PrDetailsDialog(props: DetailsDialogProps) {
             ) : (
               <span className="text-text-muted" title="Syncs on its own when you open the PR and when you come back to the app">{syncedWhen ? `Synced ${syncedWhen}` : 'Not synced yet'}</span>
             )}
-            <button onClick={() => void syncPrCommentsNow(nav.repoPath, pr)} disabled={syncing} className={cn(buttonOutline, 'self-start')}>
+            <button onClick={() => void syncPrCommentsNow(nav.repoPath, pr, prRef)} disabled={syncing} className={cn(buttonOutline, 'self-start')}>
               {syncing ? <Spinner className="h-3.5 w-3.5" /> : <RefreshIcon size="sm" className="text-text-secondary" />}
               {syncing ? 'Syncing…' : syncFailed ? 'Retry' : 'Sync comments now'}
             </button>
@@ -347,20 +349,20 @@ export function PrSession(props: { diffRef: string; threads: CommentThread[] }) 
       return;
     }
     const target = { number, baseRef };
-    void autoSyncPrComments(nav.repoPath, target);
+    void autoSyncPrComments(nav.repoPath, target, diffRef);
     const onFocus = () => {
-      void autoSyncPrComments(nav.repoPath, target);
+      void autoSyncPrComments(nav.repoPath, target, diffRef);
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [nav.repoPath, number, baseRef]);
+  }, [nav.repoPath, number, baseRef, diffRef]);
 
   useEffect(() => () => closePrDetails(), []);
 
   if (!pr || !open) {
     return null;
   }
-  return <PrDetailsDialog pr={pr} threads={threads} onClose={closePrDetails} />;
+  return <PrDetailsDialog pr={pr} diffRef={diffRef} threads={threads} onClose={closePrDetails} />;
 }
 
 /**
@@ -443,7 +445,7 @@ export function PrMenuItems(props: { diffRef: string | null; close: () => void }
         <GitHubIcon className="w-3.5 h-3.5" />
         Open on GitHub
       </button>
-      <button className={menuItemClass} disabled={syncing} onClick={run(() => void syncPrCommentsNow(nav.repoPath, pr))} title={failed ? `Last sync failed: ${failed}` : when ? `Last synced ${when}` : 'Not synced yet'}>
+      <button className={menuItemClass} disabled={syncing} onClick={run(() => void syncPrCommentsNow(nav.repoPath, pr, diffRef ?? undefined))} title={failed ? `Last sync failed: ${failed}` : when ? `Last synced ${when}` : 'Not synced yet'}>
         {syncing ? <Spinner className="w-3.5 h-3.5" /> : <RefreshIcon className="w-3.5 h-3.5" />}
         <span className="whitespace-nowrap">{syncing ? 'Syncing comments…' : 'Sync comments now'}</span>
         {!syncing && failed && <span className="ml-auto pl-2 text-[11px]"><SyncFailed reason={failed} label="Failed" /></span>}
@@ -476,8 +478,9 @@ function shortAgo(at: number): string {
 export function PrSyncRow(props: { prNumber: number; className?: string }) {
   const { prNumber, className } = props;
   const nav = useRepoNav();
-  const { details } = useGitHubPr();
+  const { details } = useDiffPr();
   const pr = details?.pr && details.pr.number === prNumber ? details.pr : null;
+  const reviewRef = pr ? prReviewRef(pr, !!details?.viewing) : undefined;
   const { syncing, when, failed } = useLastSynced(pr);
 
   if (!pr) {
@@ -492,7 +495,7 @@ export function PrSyncRow(props: { prNumber: number; className?: string }) {
         <span className="min-w-0 truncate">{syncing ? 'Syncing comments from GitHub…' : when ? `Comments synced ${when}` : 'Comments not synced yet'}</span>
       )}
       <button
-        onClick={() => void syncPrCommentsNow(nav.repoPath, pr)}
+        onClick={() => void syncPrCommentsNow(nav.repoPath, pr, reviewRef)}
         disabled={syncing}
         className="shrink-0 inline-flex items-center gap-1 text-text-secondary hover:text-text underline-offset-2 hover:underline cursor-pointer disabled:opacity-45 disabled:cursor-default"
       >

@@ -9,7 +9,7 @@ import type { Branch, PullRequest } from '../../lib/types';
 import { PopoverSearch } from '../../components/ui/popover-search';
 import { Spinner } from '../../components/icons/spinner';
 import { ChecksStatus, PrStateIcon } from './pr-meta';
-import { checkoutPullRequest, labelFor, localNameFor, parsePrInput, switchBranch, useCheckoutState } from './pr-checkout';
+import { labelFor, openPullRequestIn, localNameFor, parsePrInput, switchBranch, useCheckoutState } from './pr-checkout';
 import { usePullRequests } from './pull-requests-dialog';
 import { CheckIcon, ChevronUpDownIcon, GitBranchIcon, GitPullRequestIcon } from '../../components/ui/icon';
 import { Popover } from '../../components/ui/popover';
@@ -109,7 +109,7 @@ function BranchSwitcherPanel(props: { current: string | null; onDone: () => void
 
   const pickPr = (input: string) => {
     onDone();
-    void checkoutPullRequest(nav.repoPath, input, nav);
+    void openPullRequestIn(nav.repoPath, input, nav);
   };
 
   useEffect(() => {
@@ -178,7 +178,7 @@ function BranchSwitcherPanel(props: { current: string | null; onDone: () => void
           <Row
             {...rowProps()}
             icon={<GitPullRequestIcon className="w-3.5 h-3.5" />}
-            title={`Check out pull request ${labelFor(prInput)}`}
+            title={`Open pull request ${labelFor(prInput)}`}
             onClick={() => pickPr(prInput)}
           />
         )}

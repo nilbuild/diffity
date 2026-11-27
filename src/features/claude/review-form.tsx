@@ -16,7 +16,8 @@ import { useEditTarget } from './edit-target';
 import { ModelPicker } from './model-picker';
 import { useRunPick, writeRepoPick, type RunPick } from './model-setting';
 import { agentMeta } from './agents';
-import { useGitHubPr } from '../../hooks/use-repo-state';
+import { useDiffPr } from '../../hooks/use-repo-state';
+import { prReviewRef } from '../../lib/pr-ref';
 import { useRepoNav } from '../../hooks/use-repo';
 import { prBaseFor, prRefFor } from '../../lib/pr-ref';
 import { useCommitDetails } from '../../components/layout/diff-context-bar';
@@ -96,11 +97,12 @@ export function requestAskClaude(ref: string) {
 function ReviewTarget(props: { diffRef: string; onClose: () => void }) {
   const { diffRef, onClose } = props;
   const nav = useRepoNav();
-  const { details } = useGitHubPr();
+  const { details } = useDiffPr(diffRef);
   const commitSha = parseCommitRef(diffRef);
   const { data: commit } = useCommitDetails(commitSha);
   const pr = details?.pr ?? null;
-  const isPr = !!pr && (diffRef === prRefFor(pr) || diffRef === prBaseFor(pr));
+  const prRef = pr ? prReviewRef(pr, !!details?.viewing) : null;
+  const isPr = !!pr && (diffRef === prRef || diffRef === prBaseFor(pr));
   let label = viewLabel(diffRef);
   if (isPr && pr) {
     label = `Pull request #${pr.number} · ${pr.title}`;
@@ -110,8 +112,8 @@ function ReviewTarget(props: { diffRef: string; onClose: () => void }) {
   }
   const reviewPr = pr && !isPr ? () => {
     onClose();
-    nav.toDiff(prRefFor(pr));
-    requestAskClaude(prRefFor(pr));
+    nav.toDiff(prRef ?? prRefFor(pr));
+    requestAskClaude(prRef ?? prRefFor(pr));
   } : null;
 
   return (

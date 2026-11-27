@@ -524,7 +524,8 @@ export type AgentEvent =
   | { type: 'done'; stopReason: string }
   | { type: 'error'; code?: string; message: string }
   /** Another turn holds the project's working tree (from another window); this one starts after it. */
-  | { type: 'waiting' };
+  | { type: 'waiting' }
+  | { type: 'preparing' };
 
 export interface UserMessageContent {
   text: string;
@@ -560,6 +561,18 @@ export interface DeviceCode {
 export interface GitOpResult {
   ok: boolean;
   output: string;
+}
+
+export interface ViewedPr {
+  number: number;
+  title: string;
+  author: string;
+  url: string;
+  baseRef: string;
+  baseRemote: string | null;
+  additions: number;
+  deletions: number;
+  openedAt: string;
 }
 
 export interface PullRequest {

@@ -5,10 +5,10 @@ import { create } from 'zustand';
 import * as tauri from '../../lib/tauri';
 import { queryClient } from '../../lib/query-client';
 import { openSettingsAt } from '../../lib/ui-store';
-import type { GitStatus, PullRequest, PullResult, StashResult } from '../../lib/types';
-import { prBaseFor, prRefFor } from '../../lib/pr-ref';
+import type { GitStatus, PullRequest, PullResult, StashResult, ViewedPr } from '../../lib/types';
+import { prBaseFor, prRefFor, prViewRefFor, viewedPrNumber } from '../../lib/pr-ref';
 import { openRepoAt, shortPath } from '../welcome/recent-repos';
-import { runsOnCheckout } from '../claude/claude-runner';
+import { runsOnCheckout, useClaude } from '../claude/claude-runner';
 
 export interface ReturnPoint {
   branch: string | null;
@@ -166,11 +166,13 @@ function summarize(result: PullResult): string | null {
   return `Pulled ${result.pulled} review thread${result.pulled === 1 ? '' : 's'}${result.updated ? `, updated ${result.updated}` : ''}`;
 }
 
-async function pullReviewThreads(repoPath: string, pr: Pick<PullRequest, 'number' | 'baseRef'>): Promise<PullResult> {
+type PrTarget = Pick<PullRequest, 'number' | 'baseRef'> & { baseRemote?: string | null };
+
+async function pullReviewThreads(repoPath: string, pr: PrTarget, ref: string = prRefFor(pr)): Promise<PullResult> {
   const key = syncKey(repoPath, pr.number);
   useCommentSync.setState((state) => ({ syncing: { ...state.syncing, [key]: true } }));
   try {
-    const session = await tauri.getSession(repoPath, prRefFor(pr));
+    const session = await tauri.getSession(repoPath, ref);
     const result = await tauri.pullReview(repoPath, session.id, pr.number);
     useCommentSync.setState((state) => {
       const failed = { ...state.failed };
@@ -189,17 +191,17 @@ async function pullReviewThreads(repoPath: string, pr: Pick<PullRequest, 'number
 }
 
 /** Pulls the PR's review threads into its session; returns a short summary, or null when nothing came in. */
-export async function pullPrComments(repoPath: string, pr: Pick<PullRequest, 'number' | 'baseRef'>): Promise<string | null> {
-  return summarize(await pullReviewThreads(repoPath, pr));
+export async function pullPrComments(repoPath: string, pr: PrTarget, ref?: string): Promise<string | null> {
+  return summarize(await pullReviewThreads(repoPath, pr, ref));
 }
 
 /** Manual sync ("Sync comments now"): always runs and reports the outcome in a toast. */
-export async function syncPrCommentsNow(repoPath: string, pr: Pick<PullRequest, 'number' | 'baseRef'>) {
+export async function syncPrCommentsNow(repoPath: string, pr: PrTarget, ref?: string) {
   if (useCommentSync.getState().syncing[syncKey(repoPath, pr.number)]) {
     return;
   }
   try {
-    const summary = await pullPrComments(repoPath, pr);
+    const summary = await pullPrComments(repoPath, pr, ref);
     toast.success(summary ?? 'No review comments on this pull request yet');
   } catch (error) {
     toast.error('Could not pull review comments', { description: tauri.errorMessage(error) });
@@ -210,30 +212,124 @@ export async function syncPrCommentsNow(repoPath: string, pr: Pick<PullRequest, 
  * Quiet background sync (opening the PR view, window focus): at most once a minute, new threads light the Comments
  * button. A failure shows on the sync rows ("Sync failed · Retry") rather than in a toast.
  */
-export async function autoSyncPrComments(repoPath: string, pr: Pick<PullRequest, 'number' | 'baseRef'>) {
+export async function autoSyncPrComments(repoPath: string, pr: PrTarget, ref?: string) {
   const key = syncKey(repoPath, pr.number);
   const { syncing, syncedAt, failed } = useCommentSync.getState();
   if (syncing[key] || (!failed[key] && Date.now() - (syncedAt[key] ?? 0) < AUTO_SYNC_INTERVAL)) {
     return;
   }
-  const result = await pullReviewThreads(repoPath, pr).catch(() => null);
+  const result = await pullReviewThreads(repoPath, pr, ref).catch(() => null);
   if (!result || result.pulled === 0) {
     return;
   }
   useCommentSync.setState((state) => ({ fresh: state.fresh + result.pulled }));
 }
 
-/** Checks out a PR in `repoPath`, or opens the worktree that already has its branch checked out. */
-export async function checkoutPullRequest(repoPath: string, input: string, nav: { toDiff: ToDiff; navigate: NavigateFunction }) {
-  const label = labelFor(input);
-  if (agentsInTheWay(repoPath, `pull request ${label}`, () => void checkoutPullRequest(repoPath, input, nav))) {
+export const PR_OPEN_SETTING = 'pr.open';
+export type PrOpenMode = 'view' | 'checkout';
+
+export async function prOpenMode(): Promise<PrOpenMode> {
+  const value = await tauri.getSetting(PR_OPEN_SETTING).catch(() => null);
+  return value === 'checkout' ? 'checkout' : 'view';
+}
+
+type PrNav = { toDiff: ToDiff; navigate: NavigateFunction };
+
+export async function openPullRequestIn(repoPath: string, input: string, nav: PrNav) {
+  if ((await prOpenMode()) === 'checkout') {
+    await checkoutPullRequest(repoPath, input, nav);
     return;
   }
+  await viewPullRequest(repoPath, input, nav);
+}
+
+async function signedIn(action: string): Promise<boolean> {
   const auth = await tauri.githubAuthStatus().catch(() => null);
-  if (!auth?.authenticated) {
-    toast.info('Sign in to GitHub to check out pull requests', {
-      action: { label: 'Sign in to GitHub', onClick: () => openSettingsAt('github') },
-    });
+  if (auth?.authenticated) {
+    return true;
+  }
+  toast.info(`Sign in to GitHub to ${action} pull requests`, {
+    action: { label: 'Sign in to GitHub', onClick: () => openSettingsAt('github') },
+  });
+  return false;
+}
+
+export async function viewPullRequest(repoPath: string, input: string, nav: PrNav) {
+  const label = labelFor(input);
+  if (!(await signedIn('open'))) {
+    return;
+  }
+  const title = `Opening pull request ${label}`;
+  useCheckoutState.setState({ busy: label, progress: { repoPath, title, step: 'Fetching its commits…' } });
+  const id = toast.loading(`Opening pull request ${label}…`);
+  try {
+    const pr = await tauri.viewPr(repoPath, input);
+    const checkedOut = await tauri.findPr(repoPath).catch(() => null);
+    const ref = checkedOut?.number === pr.number ? prRefFor(checkedOut) : prViewRefFor(pr);
+    queryClient.setQueryData(['viewed-pr', pr.number], pr);
+    void queryClient.invalidateQueries();
+    useCheckoutState.setState({ progress: { repoPath, title: `Opening pull request #${pr.number}`, step: 'Pulling review comments…' } });
+    const pulled = await pullPrComments(repoPath, pr, ref).catch((error) => `Could not pull review comments: ${tauri.errorMessage(error)}`);
+    nav.toDiff(ref);
+    toast.success(`Opened #${pr.number}`, { id, description: pulled ? `${pulled}.` : undefined });
+  } catch (error) {
+    toast.error(`Could not open ${label}`, { id, description: tauri.errorMessage(error) });
+  } finally {
+    useCheckoutState.setState({ busy: null, progress: null });
+  }
+}
+
+export function viewedPrsKey(repoPath: string) {
+  return ['viewed-prs', repoPath];
+}
+
+export function useViewedPrs(repoPath: string, enabled = true) {
+  return useQuery({
+    queryKey: viewedPrsKey(repoPath),
+    queryFn: () => tauri.listViewedPrs(repoPath),
+    enabled,
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+export function openViewedReview(repoPath: string, pr: ViewedPr, nav: PrNav) {
+  if (!pr.baseRef) {
+    void viewPullRequest(repoPath, `#${pr.number}`, nav);
+    return;
+  }
+  nav.toDiff(prViewRefFor(pr));
+}
+
+export function reviewRunning(repoPath: string, number: number): boolean {
+  return useClaude.getState().runs.some((run) => run.context.repoPath === repoPath && viewedPrNumber(run.ref) === number);
+}
+
+export async function closeReview(repoPath: string, number: number, onClosed?: () => void) {
+  if (reviewRunning(repoPath, number)) {
+    toast.error(`Claude is still working on #${number}`, { description: 'Stop it first, then close the review.' });
+    return;
+  }
+  try {
+    await tauri.closeViewedPr(repoPath, number);
+    onClosed?.();
+    await queryClient.invalidateQueries();
+    toast.success(`Closed #${number}`, { description: 'Your comments are kept. Open it again any time.' });
+  } catch (error) {
+    toast.error(`Could not close #${number}`, { description: tauri.errorMessage(error) });
+  }
+}
+
+/**
+ * Checks out a PR in `repoPath`, or opens the worktree that already has its branch checked out. `stayOn` keeps the
+ * diff on that view afterwards (a viewed PR keeps its review, now with its files on disk).
+ */
+export async function checkoutPullRequest(repoPath: string, input: string, nav: PrNav, stayOn?: string) {
+  const label = labelFor(input);
+  if (agentsInTheWay(repoPath, `pull request ${label}`, () => void checkoutPullRequest(repoPath, input, nav, stayOn))) {
+    return;
+  }
+  if (!(await signedIn('check out'))) {
     return;
   }
   const title = `Opening pull request ${label}`;
@@ -252,8 +348,9 @@ export async function checkoutPullRequest(repoPath: string, input: string, nav: 
     queryClient.invalidateQueries();
     toast.loading(`Pulling review comments for #${pr.number}…`, { id });
     useCheckoutState.setState({ progress: { repoPath, title: `Opening pull request #${pr.number}`, step: 'Pulling review comments…' } });
-    const pulled = await pullPrComments(repoPath, pr).catch((error) => `Could not pull review comments: ${tauri.errorMessage(error)}`);
-    nav.toDiff(prRefFor(pr));
+    const target = stayOn ?? prRefFor(pr);
+    const pulled = await pullPrComments(repoPath, pr, target).catch((error) => `Could not pull review comments: ${tauri.errorMessage(error)}`);
+    nav.toDiff(target);
     toast.success(`Checked out #${pr.number}`, { id, description: pulled ? `${pulled}.` : undefined });
   } catch (error) {
     if (tauri.isAppError(error) && error.code === 'dirty') {

@@ -11,3 +11,25 @@ export function prBaseFor(pr: PrBase): string {
 export function prRefFor(pr: PrBase): string {
   return `${prBaseFor(pr)}...HEAD`;
 }
+
+export const PR_VIEW_REF_PREFIX = 'refs/diffity/pr/';
+
+export function prViewRefFor(pr: PrBase & Pick<PullRequest, 'number'>): string {
+  return `${prBaseFor(pr)}...${PR_VIEW_REF_PREFIX}${pr.number}`;
+}
+
+export function viewedPrNumber(ref: string | null | undefined): number | null {
+  if (!ref) {
+    return null;
+  }
+  const match = /\.\.\.refs\/diffity\/pr\/(\d+)$/.exec(ref);
+  return match ? Number(match[1]) : null;
+}
+
+export function prReviewRef(pr: PrBase & Pick<PullRequest, 'number'>, viewing: boolean): string {
+  return viewing ? prViewRefFor(pr) : prRefFor(pr);
+}
+
+export function isPrRef(ref: string | null | undefined, pr: PrBase & Pick<PullRequest, 'number'>): boolean {
+  return !!ref && (ref === prRefFor(pr) || ref === prViewRefFor(pr));
+}

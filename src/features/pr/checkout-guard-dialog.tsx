@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useRepoNav } from '../../hooks/use-repo';
 import type { GitStatus } from '../../lib/types';
-import { dismissGuard, returnLabel, useCheckoutState, type CheckoutGuard } from './pr-checkout';
+import { dismissGuard, returnLabel, useCheckoutState, viewPullRequest, type CheckoutGuard } from './pr-checkout';
 import { stopRunsOnCheckout } from '../claude/claude-runner';
 import { buttonOutline, buttonPrimary } from '../../components/ui/button-styles';
 import { AlertCircleIcon } from '../../components/ui/icon';
@@ -99,6 +99,13 @@ export function CheckoutGuardDialog() {
     dismissGuard();
     nav.toDiff('work');
   };
+  const viewInstead = () => {
+    if (guard.kind !== 'checkout') {
+      return;
+    }
+    dismissGuard();
+    void viewPullRequest(guard.repoPath, guard.input, nav);
+  };
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 font-sans" onMouseDown={dismissGuard}>
@@ -122,12 +129,28 @@ export function CheckoutGuardDialog() {
           </div>
         </div>
         <div className="mt-5 flex justify-end gap-2">
-          <button onClick={dismissGuard} className={buttonOutline}>
-            OK
-          </button>
-          <button onClick={viewChanges} className={buttonPrimary}>
-            View changes
-          </button>
+          {guard.kind === 'checkout' ? (
+            <>
+              <button onClick={dismissGuard} className={buttonOutline}>
+                Cancel
+              </button>
+              <button onClick={viewChanges} className={buttonOutline}>
+                View changes
+              </button>
+              <button onClick={viewInstead} className={buttonPrimary} autoFocus title="Read and comment on it without switching your branch">
+                View without checking out
+              </button>
+            </>
+          ) : (
+            <>
+              <button onClick={dismissGuard} className={buttonOutline}>
+                OK
+              </button>
+              <button onClick={viewChanges} className={buttonPrimary}>
+                View changes
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

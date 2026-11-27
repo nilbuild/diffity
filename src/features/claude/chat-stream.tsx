@@ -246,6 +246,7 @@ export function ChipTag(props: { chip: ContextChip; onRemove?: () => void }) {
 }
 
 const WAITING_LABEL = 'Waiting for the run in another window on this project to finish…';
+const PREPARING_LABEL = 'Getting the pull request’s code ready…';
 
 const SENT_AS_LABEL: Record<SentAs, string> = { steer: 'Sent while it was working', edit: 'Edited' };
 
@@ -301,7 +302,7 @@ function LiveReply(props: { repoPath: string; viewRef: string; live: RunActivity
       {live.items.length === 0 && (
         <div className="flex items-center gap-2 text-text-muted">
           <Spinner className="text-claude" />
-          {live.waiting ? WAITING_LABEL : 'Thinking…'}
+          {live.preparing ? PREPARING_LABEL : live.waiting ? WAITING_LABEL : 'Thinking…'}
         </div>
       )}
       <Timeline items={live.items} running startedAt={live.startedAt} now={now} repoPath={repoPath} runRef={live.ref} />

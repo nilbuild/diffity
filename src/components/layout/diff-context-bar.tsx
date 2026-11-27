@@ -14,11 +14,12 @@ import { Spinner } from '../icons/spinner';
 import { cn } from '../../lib/cn';
 import { getFilePath } from '../../lib/diff-utils';
 import { useCopy } from '../../hooks/use-copy';
-import { useRepoNav } from '../../hooks/use-repo';
-import { gitStatusOptions, useGitHubPr, useGitStatus, useRepoMeta } from '../../hooks/use-repo-state';
+import { repoBase, useRepoNav } from '../../hooks/use-repo';
+import { gitStatusOptions, useDiffPr, useGitHubPr, useGitStatus, useRepoMeta } from '../../hooks/use-repo-state';
+import { checkoutPullRequest, closeReview, pullPrComments } from '../../features/pr/pr-checkout';
 import { AuthorAvatar } from './commit-list';
 import { isAllChangesRef, isPrShapedRef, prDiffRef, rangeParts, shortBase, uncommittedTwin } from './ref-menu';
-import { CheckIcon, ChevronDownIcon, CopyIcon, GitCompareIcon } from '../ui/icon';
+import { CheckIcon, ChevronDownIcon, CopyIcon, GitCompareIcon, XIcon } from '../ui/icon';
 import { Popover } from '../ui/popover';
 import { CompareForm } from './compare-form';
 import { TaskRoundBar, useShowsRoundBar } from '../../features/tasks/round-bar';
@@ -222,6 +223,74 @@ function PrBehindNotice(props: { pr: PullRequest }) {
   );
 }
 
+function PrViewNotice(props: { pr: PullRequest; diffRef: string }) {
+  const { pr, diffRef } = props;
+  const nav = useRepoNav();
+  const { details: branchPr } = useGitHubPr();
+  const [busy, setBusy] = useState(false);
+  const { data: viewed } = useQuery({
+    queryKey: ['resolve-ref', diffRef],
+    queryFn: () => tauri.resolveRef(nav.repoPath, diffRef),
+    staleTime: 10_000,
+  });
+  const checkedOut = branchPr?.prNumber === pr.number;
+  const shown = viewed?.headSha ?? null;
+  const behind = !!shown && !!pr.headSha && shown !== pr.headSha;
+
+  const update = async () => {
+    setBusy(true);
+    try {
+      const fresh = await tauri.viewPr(nav.repoPath, `#${pr.number}`);
+      queryClient.setQueryData(['viewed-pr', pr.number], fresh);
+      await pullPrComments(nav.repoPath, fresh, diffRef).catch(() => null);
+      queryClient.invalidateQueries();
+      toast.success(`Showing the latest commit of #${pr.number}`);
+    } catch (error) {
+      toast.error(`Could not update #${pr.number}`, { description: tauri.errorMessage(error) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-2 h-9 px-3 rounded-lg border border-border bg-bg-secondary text-[13px] text-text-secondary">
+      <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', behind ? 'bg-deleted' : 'bg-accent')} aria-hidden />
+      <span className="min-w-0 flex-1 truncate" title="Diffity fetched this pull request's commits without switching your branch. Your uncommitted changes and running agents are untouched.">
+        {behind
+          ? <>#{pr.number} has new commits since you opened it. This diff shows <code className="font-mono text-xs text-text">{shown?.slice(0, 7)}</code>.</>
+          : checkedOut
+            ? <>Also checked out here, on {branchPr?.headRef ?? 'its branch'}.</>
+            : <>Viewing · not checked out. Your branch stays as it is.</>}
+      </span>
+      {behind && (
+        <button onClick={() => void update()} disabled={busy} className={cn(buttonGhost, 'h-6 px-2 text-xs text-text')}>
+          {busy && <Spinner />}
+          Update
+        </button>
+      )}
+      {!checkedOut && (
+        <button
+          onClick={() => void checkoutPullRequest(nav.repoPath, `#${pr.number}`, nav, diffRef)}
+          className={cn(buttonGhost, 'h-6 px-2 text-xs text-text')}
+          title="Check out its branch to run the code, edit it or let Claude fix comments. Asks first if you have uncommitted changes."
+        >
+          Check out
+        </button>
+      )}
+      {!checkedOut && (
+        <button
+          onClick={() => void closeReview(nav.repoPath, pr.number, () => nav.navigate(`${repoBase(nav.repoPath)}/overview`))}
+          className={cn(buttonGhost, 'h-6 w-6 p-0 justify-center')}
+          title="Close this review. Your comments are kept; open it again any time."
+          aria-label={`Close review of #${pr.number}`}
+        >
+          <XIcon size="xs" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 /**
  * Switches a branch view between all changes (`main`) and commits only (`main...HEAD`) while the tree is dirty.
  * Both modes share one review, so comments and Viewed marks carry over.
@@ -309,7 +378,7 @@ function BasePicker(props: { diffRef: string; base: string }) {
 /** A light header at the top of the diff for a commit or a compared range (not a sticky bar). */
 export function DiffContextHeader(props: { diffRef: string }) {
   const { diffRef } = props;
-  const { details, loading: prLoading } = useGitHubPr();
+  const { details, loading: prLoading, viewing } = useDiffPr(diffRef);
   const { data: status } = useGitStatus();
   const commitSha = parseCommitRef(diffRef);
   const isPr = details !== null && diffRef === prDiffRef(details);
@@ -321,6 +390,9 @@ export function DiffContextHeader(props: { diffRef: string }) {
   }
   if (showsRoundBar) {
     return <TaskRoundBar diffRef={diffRef} />;
+  }
+  if (viewing) {
+    return isPr && details ? <PrViewNotice pr={details.pr} diffRef={diffRef} /> : null;
   }
   if (isPr && details) {
     return (

@@ -1,9 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import * as tauri from '../lib/tauri';
-import { fetchCommits, fetchGitHubDetails, getRepoPath, parseGitHubRemote } from '../lib/api';
+import { fetchCommits, fetchGitHubDetails, getRepoPath, parseGitHubRemote, toGitHubDetails, type GitHubDetails } from '../lib/api';
 import type { Branch, PullRequest } from '../lib/types';
-import { prBaseFor } from '../lib/pr-ref';
+import { prBaseFor, viewedPrNumber } from '../lib/pr-ref';
+import { useCurrentViewRef } from './use-current-view';
 
 export function gitStatusOptions() {
   return {
@@ -65,6 +66,28 @@ export function useGitHubPr() {
     retry: false,
   });
   return { details: query.data ?? null, loading: remotePending || (hasRemote && (status.isPending || query.isLoading)), hasRemote };
+}
+
+export function useViewedPr(number: number | null) {
+  return useQuery({
+    queryKey: ['viewed-pr', number],
+    queryFn: () => tauri.getPr(getRepoPath(), number ?? 0),
+    enabled: number !== null,
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export function useDiffPr(diffRef?: string | null): { details: GitHubDetails | null; loading: boolean; viewing: boolean } {
+  const routeRef = useCurrentViewRef();
+  const number = viewedPrNumber(diffRef === undefined ? routeRef : diffRef);
+  const branchPr = useGitHubPr();
+  const viewed = useViewedPr(number);
+  const viewedDetails = useMemo(() => (viewed.data ? { ...toGitHubDetails(viewed.data), viewing: true } : null), [viewed.data]);
+  if (number === null) {
+    return { details: branchPr.details, loading: branchPr.loading, viewing: false };
+  }
+  return { details: viewedDetails, loading: viewed.isLoading, viewing: true };
 }
 
 const BRANCH_PR_KEY = 'diffity-branch-pr';
@@ -136,9 +159,10 @@ export function usePrLookupExpected(): boolean {
 }
 
 /** The checked-out PR is yours (you authored it), so review comments are notes for Claude rather than a GitHub review. */
-export function useOwnPr(): boolean {
-  const { details } = useGitHubPr();
+export function useOwnPr(of?: GitHubDetails | null): boolean {
+  const branchPr = useGitHubPr();
   const { data: auth } = useGitHubAuth();
+  const details = of === undefined ? branchPr.details : of;
   const author = details?.pr?.author?.toLowerCase();
   const login = auth?.login?.toLowerCase();
   return !!author && !!login && author === login;

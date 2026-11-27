@@ -6,7 +6,7 @@ import { cn } from '../../lib/cn';
 import * as tauri from '../../lib/tauri';
 import type { GithubPendingAction, Review, ReviewVerdict } from '../../lib/types';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { prRefFor } from '../pr/pr-checkout';
+import { prReviewRef } from '../../lib/pr-ref';
 import {
   disabledReason,
   excludedItems,
@@ -264,7 +264,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
   const checkingCandidates = candidatesQuery.isLoading || (open && candidatesQuery.isFetching && candidatesQuery.dataUpdatedAt < openedAt);
 
   const candidateItems = useMemo(
-    () => toCandidateItems(candidatesQuery.data?.candidates ?? [], prRefFor(pr.pr)),
+    () => toCandidateItems(candidatesQuery.data?.candidates ?? [], prReviewRef(pr.pr, !!pr.viewing)),
     [candidatesQuery.data, pr.baseRef],
   );
   const excluded = useMemo(() => excludedItems(candidateItems, toggled), [candidateItems, toggled]);

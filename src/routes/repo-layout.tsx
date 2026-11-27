@@ -26,7 +26,7 @@ import { StarPrompt } from '../features/feedback/star-prompt';
 import { CommitDialog } from '../features/pr/commit-dialog';
 import { CommandPalette } from '../features/palette/command-palette';
 import { openPalette } from '../features/palette/palette-store';
-import { checkoutPullRequest } from '../features/pr/pr-checkout';
+import { openPullRequestIn } from '../features/pr/pr-checkout';
 import { RailFrame } from '../components/layout/activity-rail';
 import { activateRepoCache, rememberLocation, rememberTaskLocation } from '../lib/repo-locations';
 import { useBranches, useGitHubPr, useGitStatus, useRememberBranchPr } from '../hooks/use-repo-state';
@@ -64,7 +64,7 @@ function usePrCheckout() {
     const next = new URLSearchParams(params);
     next.delete('pr');
     setParams(next, { replace: true });
-    void checkoutPullRequest(nav.repoPath, pr, nav);
+    void openPullRequestIn(nav.repoPath, pr, nav);
   }, [pr, params, setParams, nav, location.key]);
 }
 

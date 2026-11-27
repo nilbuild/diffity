@@ -53,7 +53,7 @@ import { Workspace } from '../layout/title-bar';
 import { ReviewStateProvider } from '../../features/review/review-state';
 import { useViewedFiles } from '../../hooks/use-viewed-files';
 import type { SinceViewedInfo } from './since-viewed';
-import { useGitHubPr, useOwnPr } from '../../hooks/use-repo-state';
+import { useDiffPr, useOwnPr } from '../../hooks/use-repo-state';
 import { prDiffRef, uncommittedTwin } from '../layout/ref-menu';
 import { openCommitDialog } from '../../features/pr/commit-dialog';
 import { BookIcon, ChangesIcon, ChevronDownIcon, ChevronUpIcon, CollapseAllIcon, CopyIcon, ExpandAllIcon, EyeOffIcon, GitCommitIcon, GitHubIcon, GitPullRequestIcon, PushIcon, RefreshIcon, SendIcon, SparkleIcon, SplitViewIcon, UnifiedViewIcon } from '../ui/icon';
@@ -141,8 +141,8 @@ export function DiffPage(props: DiffPageProps) {
   const canEdit = !!info?.capabilities?.edit;
   const suggestionTarget = useMemo(() => ({ canEdit }), [canEdit]);
   const { isStale, resetStaleness } = useDiffStaleness(rawDiff?.fingerprint, refParam, showIgnored, !!info?.capabilities?.staleness);
-  const { details: githubDetails } = useGitHubPr();
-  const ownPr = useOwnPr();
+  const { details: githubDetails, viewing: viewingPr } = useDiffPr(refParam);
+  const ownPr = useOwnPr(githubDetails);
   const sinceViewedFiles = useMemo(() => {
     const map = new Map<string, SinceViewedInfo>();
     if (!sessionId) {
@@ -601,16 +601,16 @@ export function DiffPage(props: DiffPageProps) {
       list.push(
         { id: 'pr-details', title: `Pull request #${pr.number} details`, group: 'Actions', keywords: 'pr description checks branches', icon: <GitPullRequestIcon size="sm" />, run: openPrDetails },
         { id: 'pr-github', title: `Open PR #${pr.number} on GitHub`, group: 'Actions', keywords: 'pull request browser', icon: <GitHubIcon size="sm" />, run: () => openPrOnGitHub(pr) },
-        { id: 'pr-sync', title: 'Sync PR comments now', group: 'Actions', keywords: 'pull github review threads refresh', icon: <RefreshIcon size="sm" />, run: () => void syncPrCommentsNow(getRepoPath(), pr) },
+        { id: 'pr-sync', title: 'Sync PR comments now', group: 'Actions', keywords: 'pull github review threads refresh', icon: <RefreshIcon size="sm" />, run: () => void syncPrCommentsNow(getRepoPath(), pr, refParam) },
       );
     }
-    if (ownPr && githubDetails) {
+    if (ownPr && githubDetails && !viewingPr) {
       list.push({ id: 'commit-push', title: `Commit & push to PR #${githubDetails.prNumber}`, group: 'Actions', icon: <PushIcon size="sm" />, run: () => openCommitDialog(githubDetails.prNumber) });
     } else if (canRevert && (diff?.files.length ?? 0) > 0) {
       list.push({ id: 'commit', title: 'Commit changes…', group: 'Actions', keywords: 'git commit stage', icon: <GitCommitIcon size="sm" />, run: () => openCommitDialog(null) });
     }
     return list;
-  }, [hideWhitespace, diff, navigateFile, refParam, ownPr, githubDetails, activeFile, reviewsEnabled, guideMode, guide, setMode, setShownViewMode, canRevert]);
+  }, [hideWhitespace, diff, navigateFile, refParam, ownPr, viewingPr, githubDetails, activeFile, reviewsEnabled, guideMode, guide, setMode, setShownViewMode, canRevert]);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {

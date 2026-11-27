@@ -25,7 +25,7 @@ import { treePathsOptions } from '../../queries/tree';
 import { shortPath, useRecentRepos } from '../welcome/recent-repos';
 import { switchToProject } from '../welcome/resume';
 import { usePullRequests } from '../pr/pull-requests-dialog';
-import { checkoutPullRequest } from '../pr/pr-checkout';
+import { openPullRequestIn } from '../pr/pr-checkout';
 import { prDiffRef } from '../../components/layout/ref-menu';
 import {
   AlertCircleIcon, ChangesIcon, CommentIcon, EditorIcon, FetchIcon, FileIcon, FilesIcon, GitCommitIcon, GitPullRequestIcon,
@@ -223,8 +223,8 @@ function PaletteBody(props: { mode: PaletteMode }) {
           title: `#${pr.number} · ${pr.title}`,
           group: 'Pull requests',
           icon: <GitPullRequestIcon size="sm" className={pr.isDraft ? 'text-text-muted' : 'text-added'} />,
-          detail: <span className="text-[11px] text-text-muted">check out · {pr.author}</span>,
-          run: () => void checkoutPullRequest(nav.repoPath, `#${pr.number}`, nav),
+          detail: <span className="text-[11px] text-text-muted">{pr.author}</span>,
+          run: () => void openPullRequestIn(nav.repoPath, `#${pr.number}`, nav),
         }, `pr ${pr.number} ${pr.title} ${pr.author}`);
       }
       for (const commit of commits?.commits ?? []) {

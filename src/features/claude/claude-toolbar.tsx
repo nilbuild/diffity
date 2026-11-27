@@ -49,6 +49,7 @@ export function ClaudeStatus() {
   const currentRef = useCurrentViewRef();
   const panelOpen = usePanel((state) => state.open);
   const heldBack = useRunActivity((state) => !!run && !!state.byRun[run.id]?.waiting);
+  const preparing = useRunActivity((state) => !!run && !!state.byRun[run.id]?.preparing);
   const pillRef = useRef<HTMLDivElement>(null);
   const [peek, setPeek] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -74,7 +75,7 @@ export function ClaudeStatus() {
   const onComment = !!commentOf(run.action);
   const elsewhere = !several && !!run.ref && !sameView(run.ref, currentRef);
   const where = run.ref ? runViewLabel(run.context.repoPath, run.ref) : null;
-  const label = several ? `${name} · ${runs.length} running` : heldBack ? `${name} is waiting for another window` : runLabel(run.action, name, !!run.context.conversation);
+  const label = several ? `${name} · ${runs.length} running` : preparing ? `${name} is getting the PR’s code ready` : heldBack ? `${name} is waiting for another window` : runLabel(run.action, name, !!run.context.conversation);
 
   return (
     <div ref={pillRef} className="flex items-stretch h-7 rounded-md border border-control-border bg-raised overflow-hidden text-xs min-w-0">

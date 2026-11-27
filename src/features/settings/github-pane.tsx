@@ -15,6 +15,8 @@ import {
 import { CheckIcon, GitHubIcon, KeyIcon } from '../../components/ui/icon';
 import { Skeleton } from '../../components/ui/skeleton';
 import { keychainName } from '../../lib/platform';
+import { SegmentedToggle } from '../../components/ui/segmented-toggle';
+import { PR_OPEN_SETTING, type PrOpenMode } from '../pr/pr-checkout';
 
 function useAuthChanged() {
   const queryClient = useQueryClient();
@@ -173,6 +175,37 @@ function AccountCard(props: { status: GithubAuthStatus; onSwitch: () => void }) 
   );
 }
 
+function PrOpenRow() {
+  const client = useQueryClient();
+  const { data, isPending } = useQuery({ queryKey: ['setting', PR_OPEN_SETTING], queryFn: () => tauri.getSetting(PR_OPEN_SETTING) });
+  const mode: PrOpenMode = data === 'checkout' ? 'checkout' : 'view';
+  const save = (value: PrOpenMode) => {
+    client.setQueryData(['setting', PR_OPEN_SETTING], value);
+    void tauri.setSetting(PR_OPEN_SETTING, value).catch(() => undefined);
+  };
+
+  return (
+    <PreferencesRow
+      label="Opening a pull request"
+      hint={mode === 'view'
+        ? 'Shows it without switching your branch, so your changes and running agents are left alone. Check out is one click away.'
+        : 'Checks out its branch in this folder, as git would. Asks first if you have uncommitted changes.'}
+    >
+      {isPending ? <Skeleton className="w-[150px] h-7 rounded-md" /> : (
+        <SegmentedToggle
+          value={mode}
+          onChange={save}
+          labelClassName="text-xs"
+          options={[
+            { value: 'view', label: 'View it' },
+            { value: 'checkout', label: 'Check it out' },
+          ]}
+        />
+      )}
+    </PreferencesRow>
+  );
+}
+
 export function GitHubPane() {
   const { data: status, isLoading } = useQuery({ queryKey: ['github-auth'], queryFn: tauri.githubAuthStatus, retry: false });
   const [switching, setSwitching] = useState(false);
@@ -219,9 +252,12 @@ export function GitHubPane() {
         {signedIn && !switching && status && <AccountCard status={status} onSwitch={() => setSwitching(true)} />}
         {(!signedIn || switching) && <SignInRows onSignedIn={() => setSwitching(false)} />}
       </PreferencesGroup>
+      <PreferencesGroup label="Pull requests">
+        <PrOpenRow />
+      </PreferencesGroup>
       <PreferencesGroup label="What it is used for">
         <ul className="flex flex-col gap-1.5 pt-1.5 text-[12px] text-text-secondary">
-          <li>Listing and checking out pull requests of the open repository.</li>
+          <li>Listing and opening pull requests of the open repository.</li>
           <li>Pulling review comments from a pull request into the diff.</li>
           <li>Posting your review to a pull request, only when you choose to.</li>
         </ul>

@@ -6,7 +6,7 @@ import { modKey } from '../../lib/platform';
 import { getRepoPathOrNull } from '../../lib/api';
 import { mentionedAgent, mentionsAgent } from '../../lib/mentions';
 import { agentMeta } from '../../features/claude/agents';
-import { useGitHubPr } from '../../hooks/use-repo-state';
+import { useDiffPr } from '../../hooks/use-repo-state';
 import { buttonGhost, buttonIconSmall, buttonOutline, buttonPrimary } from '../ui/button-styles';
 import { insertSuggestion } from '../../features/suggestions/suggestion';
 import { cn } from '../../lib/cn';
@@ -102,7 +102,7 @@ export function CommentForm(props: CommentFormProps) {
     setBodyState(value);
     writeDraft(storageKey, value);
   };
-  const { details } = useGitHubPr();
+  const { details } = useDiffPr();
   const prNumber = details?.prNumber ?? null;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const review = reviewState;

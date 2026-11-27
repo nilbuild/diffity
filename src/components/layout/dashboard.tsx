@@ -9,7 +9,8 @@ import { ReviewPopover, requestAskClaude } from '../../features/claude/review-fo
 import { useRunPick } from '../../features/claude/model-setting';
 import { agentMeta } from '../../features/claude/agents';
 import { usePullRequests } from '../../features/pr/pull-requests-dialog';
-import { checkoutPullRequest } from '../../features/pr/pr-checkout';
+import { checkoutPullRequest, closeReview, openPullRequestIn, openViewedReview, useViewedPrs } from '../../features/pr/pr-checkout';
+import { prViewRefFor } from '../../lib/pr-ref';
 import { BranchSwitcher } from '../../features/pr/branch-switcher';
 import { useEditorNameState } from '../../hooks/use-editor-name';
 import { TREE_REF } from '../../lib/types';
@@ -324,6 +325,11 @@ export function Dashboard(props: DashboardProps) {
   const branchDiff = useDiffSummary(branchRef);
   const prs = usePullRequests(hasRemote && !!auth?.authenticated);
   const prsLoading = hasRemote && !!auth?.authenticated && prs.isPending && !prs.isError;
+  const viewedQuery = useViewedPrs(nav.repoPath, hasRemote);
+  const openReviews = (viewedQuery.data ?? []).filter((pr) => pr.number !== details?.prNumber);
+  const reviewRef = (pr: { number: number; baseRef: string; baseRemote: string | null }) => (pr.baseRef ? prViewRefFor(pr) : null);
+  const reviewRefs = new Set(openReviews.map(reviewRef).filter((ref): ref is string => !!ref));
+  const reviewNumbers = new Set(openReviews.map((pr) => pr.number));
 
   const settled = (query: { isPending: boolean; isError: boolean; fetchStatus: string }) => !query.isPending || query.isError || query.fetchStatus === 'idle';
   const localSettled = settled(statusQuery) && settled(metaQuery) && settled(branchesQuery) && settled(threadsQuery) && settled(recentQuery) && settled(historyQuery)
@@ -407,14 +413,14 @@ export function Dashboard(props: DashboardProps) {
     }
   }
   const candidateRefs = new Set(candidates.map((candidate) => candidate.ref));
-  const otherCommentGroups = [...threadGroups.entries()].filter(([ref]) => !candidateRefs.has(ref));
+  const otherCommentGroups = [...threadGroups.entries()].filter(([ref]) => !candidateRefs.has(ref) && !reviewRefs.has(ref));
   const [hero, ...queue] = candidates;
   const firstHeroKey = useRef<string | null | undefined>(undefined);
   if (ready && firstHeroKey.current === undefined) {
     firstHeroKey.current = hero?.key ?? null;
   }
   const heroUpgraded = ready && firstHeroKey.current !== (hero?.key ?? null);
-  const otherPrs = signedOutEarly ? [] : (prs.data ?? []).filter((pr) => pr.number !== details?.prNumber).slice(0, 5);
+  const otherPrs = signedOutEarly ? [] : (prs.data ?? []).filter((pr) => pr.number !== details?.prNumber && !reviewNumbers.has(pr.number)).slice(0, 5);
   const prPlaceholderRows = prsLoading ? readPrRows(nav.repoPath) : 0;
 
   useEffect(() => {
@@ -556,6 +562,60 @@ export function Dashboard(props: DashboardProps) {
                   </Panel>
                 )}
 
+                {openReviews.length > 0 && (
+                  <Panel title="Open reviews" icon={<GitPullRequestIcon size="sm" />} count={`${openReviews.length}`} right={<span className="text-xs text-text-muted">not checked out</span>}>
+                    <ul>
+                      {openReviews.map((pr) => {
+                        const ref = reviewRef(pr);
+                        const comments = ref ? threadGroups.get(ref)?.count ?? 0 : 0;
+                        const working = ref ? workingOn(ref) : null;
+                        return (
+                          <ListRow
+                            key={`review-${pr.number}`}
+                            icon={<GitPullRequestIcon size="sm" className="text-added" />}
+                            title={pr.title}
+                            meta={
+                              working ? (
+                                <Working label={working} />
+                              ) : (
+                                <>
+                                  <span className="tabular-nums">#{pr.number}</span>
+                                  {pr.author && <><span aria-hidden>·</span><span className="truncate">{pr.author}</span></>}
+                                  {comments > 0 && <><span aria-hidden>·</span><span className="shrink-0">{comments} open comment{comments === 1 ? '' : 's'}</span></>}
+                                </>
+                              )
+                            }
+                            stats={
+                              <span className="flex items-center gap-2">
+                                {(pr.additions > 0 || pr.deletions > 0) && <StatCell additions={pr.additions} deletions={pr.deletions} bar={<DiffStatBar additions={pr.additions} deletions={pr.deletions} />} />}
+                                <button
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void closeReview(nav.repoPath, pr.number);
+                                  }}
+                                  className={cn(buttonGhost, 'h-6 w-6 p-0 justify-center text-text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
+                                  title="Close review"
+                                  aria-label={`Close review of #${pr.number}`}
+                                >
+                                  <XIcon size="xs" />
+                                </button>
+                              </span>
+                            }
+                            tooltip="Continue reviewing"
+                            onClick={() => openViewedReview(nav.repoPath, pr, nav)}
+                            actions={[
+                              ...(ref ? [{ label: `Review changes with ${reviewAgent}`, icon: <SparkleIcon size="sm" className="text-claude" />, onSelect: () => askClaudeFor(ref) }] : []),
+                              { label: 'Check out', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${pr.number}`, nav, ref ?? undefined) },
+                              ...(pr.url ? [{ label: 'Open on GitHub', icon: <GitHubIcon size="sm" />, onSelect: () => void openUrl(pr.url) }] : []),
+                              { label: 'Close review', icon: <XIcon size="sm" />, onSelect: () => void closeReview(nav.repoPath, pr.number) },
+                            ]}
+                          />
+                        );
+                      })}
+                    </ul>
+                  </Panel>
+                )}
+
                 {(otherPrs.length > 0 || signedOut || prPlaceholderRows > 0) && (
                   <Panel title="Pull requests" icon={<GitPullRequestIcon size="sm" />} count={otherPrs.length > 0 ? `${otherPrs.length} open` : undefined} right={<span className="text-xs text-text-muted">from GitHub</span>}>
                     <ul>
@@ -585,10 +645,10 @@ export function Dashboard(props: DashboardProps) {
                             </>
                           }
                           stats={<StatCell additions={pr.additions} deletions={pr.deletions} bar={<DiffStatBar additions={pr.additions} deletions={pr.deletions} />} />}
-                          tooltip="Check out this pull request (asks first if you have uncommitted changes)"
-                          onClick={() => void checkoutPullRequest(nav.repoPath, `#${pr.number}`, nav)}
+                          tooltip="Review this pull request"
+                          onClick={() => void openPullRequestIn(nav.repoPath, `#${pr.number}`, nav)}
                           actions={[
-                            { label: 'Check out and review', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${pr.number}`, nav) },
+                            { label: 'Check out', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${pr.number}`, nav) },
                             { label: 'Open on GitHub', icon: <GitHubIcon size="sm" />, onSelect: () => void openUrl(pr.url) },
                           ]}
                         />

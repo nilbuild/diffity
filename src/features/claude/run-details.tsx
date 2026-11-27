@@ -397,7 +397,7 @@ function PlanCard(props: { plan: ActivityLog['plan'] }) {
 interface ShownRun {
   key: string;
   title: string | null;
-  activity: Pick<RunActivity, 'items' | 'plan' | 'agentId' | 'model' | 'actionKind' | 'startedAt' | 'endedAt' | 'outcome' | 'ref'> & { waiting?: boolean };
+  activity: Pick<RunActivity, 'items' | 'plan' | 'agentId' | 'model' | 'actionKind' | 'startedAt' | 'endedAt' | 'outcome' | 'ref'> & { waiting?: boolean; preparing?: boolean };
   /** Comments are only tracked for runs this window watched. */
   live: RunActivity | null;
 }
@@ -570,7 +570,7 @@ function LiveRun(props: { shown: ShownRun; repoPath: string }) {
         {activity.items.length === 0 && (
           <div className="flex items-center gap-2 text-text-muted">
             <Spinner className="text-claude" />
-            {activity.waiting ? 'Waiting for the run in another window on this project to finish…' : 'Starting…'}
+            {activity.preparing ? 'Getting the pull request’s code ready…' : activity.waiting ? 'Waiting for the run in another window on this project to finish…' : 'Starting…'}
           </div>
         )}
         <Timeline items={activity.items} running startedAt={activity.startedAt} now={now} repoPath={repoPath} runRef={activity.ref} />
