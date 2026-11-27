@@ -5,7 +5,7 @@ import * as tauri from '../../lib/tauri';
 import { queryClient } from '../../lib/query-client';
 import { openComments, openSettingsAt } from '../../lib/ui-store';
 import type { AgentAction, AgentInfo, AgentMode, ContextChip, EarlierRun, LinkedProject, SentAs, PermissionDiff, PermissionOption, RepoThread, RunModel, Thread } from '../../lib/types';
-import { refForSession } from '../../lib/api';
+import { getRepoPathOrNull, refForSession } from '../../lib/api';
 import { TREE_REF } from '../../lib/types';
 import { goToGuide, goToThread, viewLabel } from '../../lib/thread-location';
 import type { CommentThread } from '../../components/comments/types';
@@ -673,6 +673,13 @@ function viewOnScreen(repoPath: string, ref: string): boolean {
   return diffOnScreen(repoPath, ref);
 }
 
+function projectPrefix(repoPath: string): string {
+  if (getRepoPathOrNull() === repoPath) {
+    return '';
+  }
+  return `${repoPath.split('/').filter(Boolean).pop() ?? repoPath} · `;
+}
+
 function finishedMessage(run: ClaudeRun, added: number, name: string): string {
   const where = run.ref && !diffOnScreen(run.context.repoPath, run.ref) ? ` on ${runViewLabel(run.context.repoPath, run.ref)}` : '';
   if (run.action.kind === 'review') {
@@ -785,7 +792,7 @@ async function execute(run: ClaudeRun) {
     patchRun(run.id, { outcome: 'stopped' });
     finishActivity(run.id, 'stopped');
     if (!useClaude.getState().runs.find((item) => item.id === run.id)?.interrupted) {
-      toast.info(`${meta.short} was stopped`, { action: againAction(run.id) });
+      toast.info(`${projectPrefix(repoPath)}${meta.short} was stopped`, { action: againAction(run.id) });
     }
     return;
   }
@@ -875,7 +882,7 @@ async function execute(run: ClaudeRun) {
       return;
     }
     const where = ref && !viewOnScreen(repoPath, ref) ? runViewLabel(repoPath, ref) : undefined;
-    toast.success(`${meta.short} replied`, {
+    toast.success(`${projectPrefix(repoPath)}${meta.short} replied`, {
       description: where,
       action: { label: 'Open', onClick: () => openReply(repoPath, ref) },
     });
@@ -883,14 +890,14 @@ async function execute(run: ClaudeRun) {
 
   async function announceRun() {
     if (failed) {
-      showFailure(`${meta.short} stopped with an error`, failed, meta, againAction(run.id));
+      showFailure(`${projectPrefix(repoPath)}${meta.short} stopped with an error`, failed, meta, againAction(run.id));
       return;
     }
     if (cancelled && useClaude.getState().runs.find((item) => item.id === run.id)?.interrupted) {
       return;
     }
     if (cancelled) {
-      toast.info(`${meta.short} was stopped`, { action: againAction(run.id) });
+      toast.info(`${projectPrefix(repoPath)}${meta.short} was stopped`, { action: againAction(run.id) });
       return;
     }
     if (inTask && run.action.kind === 'chat') {
@@ -903,12 +910,12 @@ async function execute(run: ClaudeRun) {
     if (run.action.kind === 'guide') {
       const guide = await tauri.getGuide(sessionId).catch(() => null);
       if (!guide || Date.parse(guide.createdAt) < startedAt) {
-        toast.error(`${meta.short} finished without saving a guide`, { description: 'Open the activity to see what it did, then try again.' });
+        toast.error(`${projectPrefix(repoPath)}${meta.short} finished without saving a guide`, { description: 'Open the activity to see what it did, then try again.' });
         return;
       }
       const chapters = `${guide.chapters.length} chapter${guide.chapters.length === 1 ? '' : 's'}`;
       const elsewhere = !!ref && !isGuideOnScreen(run.context.repoPath, ref);
-      toast.success(`${meta.short} wrote a guide · ${chapters}`, {
+      toast.success(`${projectPrefix(repoPath)}${meta.short} wrote a guide · ${chapters}`, {
         description: elsewhere && ref ? runViewLabel(run.context.repoPath, ref) : undefined,
         action: elsewhere && ref ? { label: 'Open guide', onClick: () => goToGuide(run.context.repoPath, ref) } : undefined,
       });
@@ -932,7 +939,7 @@ async function execute(run: ClaudeRun) {
       return;
     }
     const showAction = hasTarget ? { label: needsYou.length === 1 ? 'Show comment' : `Show ${needsYou.length} open`, onClick: () => openRunResult(run.context.repoPath, ref, needsYou) } : undefined;
-    toast.success(batch?.title ?? finishedMessage(finished, added, meta.short), {
+    toast.success(`${projectPrefix(repoPath)}${batch?.title ?? finishedMessage(finished, added, meta.short)}`, {
       description,
       duration: hasTarget ? 12_000 : undefined,
       action: ref && addressed.length > 0 ? { label: reviewFixesLabel(addressed.length), onClick: () => reviewAddressed(run.context.repoPath, ref, addressed) } : showAction,
