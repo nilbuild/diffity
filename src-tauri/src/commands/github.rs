@@ -127,6 +127,29 @@ pub async fn list_viewed_prs(state: State<'_, AppState>, repo_path: String) -> R
 }
 
 #[tauri::command]
+pub async fn refresh_viewed_prs(state: State<'_, AppState>, repo_path: String) -> Result<Vec<crate::github::types::ViewedPr>, AppError> {
+    let prs = state.github.refresh_viewed_states(&repo_path).await?;
+    let cutoff = chrono::Utc::now() - chrono::Duration::days(7);
+    let mut kept = Vec::with_capacity(prs.len());
+    for pr in prs {
+        let ended = pr
+            .ended_at
+            .as_deref()
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .is_some_and(|at| at < cutoff);
+        if ended {
+            if let Ok(_held) = state.agents.close_review_copy(&repo_path, pr.number).await {
+                if state.github.forget_viewed_pr(&repo_path, pr.number).await.is_ok() {
+                    continue;
+                }
+            }
+        }
+        kept.push(pr);
+    }
+    Ok(kept)
+}
+
+#[tauri::command]
 pub async fn close_viewed_pr(state: State<'_, AppState>, repo_path: String, number: u64) -> Result<(), AppError> {
     let _held = state.agents.close_review_copy(&repo_path, number).await?;
     state.github.forget_viewed_pr(&repo_path, number).await

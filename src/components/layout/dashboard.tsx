@@ -9,7 +9,7 @@ import { ReviewPopover, requestAskClaude } from '../../features/claude/review-fo
 import { useRunPick } from '../../features/claude/model-setting';
 import { agentMeta } from '../../features/claude/agents';
 import { usePullRequests } from '../../features/pr/pull-requests-dialog';
-import { checkoutPullRequest, closeReview, openPullRequestIn, openViewedReview, useViewedPrs } from '../../features/pr/pr-checkout';
+import { checkoutPullRequest, closeReview, openPullRequestIn, openViewedReview, reviewEnded, useViewedPrs } from '../../features/pr/pr-checkout';
 import { prViewRefFor } from '../../lib/pr-ref';
 import { BranchSwitcher } from '../../features/pr/branch-switcher';
 import { useEditorNameState } from '../../hooks/use-editor-name';
@@ -34,7 +34,7 @@ import { isOpenThread, useRepoThreads } from '../../hooks/use-repo-threads';
 import { openSettingsAt } from '../../lib/ui-store';
 import { cn } from '../../lib/cn';
 import { buttonClaude, buttonGhost, buttonOutline, buttonPrimary, inputField } from '../ui/button-styles';
-import { ArrowLeftIcon, ChangesIcon, CheckCircleIcon, ChevronDownIcon, CommentIcon, GitCommitIcon, EditorIcon, FilesIcon, GitCompareIcon, GitHubIcon, GitPullRequestIcon, SearchIcon, SparkleIcon, XIcon } from '../ui/icon';
+import { ArrowLeftIcon, ChangesIcon, CheckCircleIcon, ChevronDownIcon, CommentIcon, GitCommitIcon, EditorIcon, FilesIcon, GitCompareIcon, GitHubIcon, GitMergeIcon, GitPullRequestIcon, SearchIcon, SparkleIcon, XIcon } from '../ui/icon';
 import { Popover } from '../ui/popover';
 import { Panel } from '../ui/panel';
 import { CompareForm } from './compare-form';
@@ -325,8 +325,8 @@ export function Dashboard(props: DashboardProps) {
   const branchDiff = useDiffSummary(branchRef);
   const prs = usePullRequests(hasRemote && !!auth?.authenticated);
   const prsLoading = hasRemote && !!auth?.authenticated && prs.isPending && !prs.isError;
-  const viewedQuery = useViewedPrs(nav.repoPath, hasRemote);
-  const openReviews = (viewedQuery.data ?? []).filter((pr) => pr.number !== details?.prNumber);
+  const viewedQuery = useViewedPrs(nav.repoPath, hasRemote, true);
+  const openReviews = (viewedQuery.data ?? []).filter((pr) => pr.number !== details?.prNumber).sort((a, b) => Number(!!reviewEnded(a)) - Number(!!reviewEnded(b)));
   const reviewRef = (pr: { number: number; baseRef: string; baseRemote: string | null }) => (pr.baseRef ? prViewRefFor(pr) : null);
   const reviewRefs = new Set(openReviews.map(reviewRef).filter((ref): ref is string => !!ref));
   const reviewNumbers = new Set(openReviews.map((pr) => pr.number));
@@ -569,10 +569,11 @@ export function Dashboard(props: DashboardProps) {
                         const ref = reviewRef(pr);
                         const comments = ref ? threadGroups.get(ref)?.count ?? 0 : 0;
                         const working = ref ? workingOn(ref) : null;
+                        const ended = reviewEnded(pr);
                         return (
                           <ListRow
                             key={`review-${pr.number}`}
-                            icon={<GitPullRequestIcon size="sm" className="text-added" />}
+                            icon={ended === 'Merged' ? <GitMergeIcon size="sm" className="text-text-muted" /> : <GitPullRequestIcon size="sm" className={ended ? 'text-text-muted' : 'text-added'} />}
                             title={pr.title}
                             meta={
                               working ? (
@@ -582,6 +583,7 @@ export function Dashboard(props: DashboardProps) {
                                   <span className="tabular-nums">#{pr.number}</span>
                                   {pr.author && <><span aria-hidden>·</span><span className="truncate">{pr.author}</span></>}
                                   {comments > 0 && <><span aria-hidden>·</span><span className="shrink-0">{comments} open comment{comments === 1 ? '' : 's'}</span></>}
+                                  {ended && <span className="shrink-0 px-1.5 rounded-full bg-fill text-[10px] font-medium text-text-secondary" title={`${ended} on GitHub. Diffity closes this review a week later; your comments are kept.`}>{ended}</span>}
                                 </>
                               )
                             }

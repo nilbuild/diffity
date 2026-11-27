@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { labelFor, parsePrInput, prRefFor } from '../src/features/pr/pr-checkout';
+import { labelFor, parsePrInput, prRefFor, reviewEnded } from '../src/features/pr/pr-checkout';
+import { contentsLabel } from '../src/lib/file-copy';
+import type { ViewedPr } from '../src/lib/types';
 import { isPrRef, prReviewRef, prViewRefFor, viewedPrNumber } from '../src/lib/pr-ref';
 import { guessBaseBranch } from '../src/hooks/use-repo-state';
 
@@ -63,5 +65,17 @@ describe('viewed pull requests', () => {
     expect(isPrRef('origin/main...refs/diffity/pr/13', pr)).toBe(false);
     expect(prReviewRef(pr, true)).toBe('origin/main...refs/diffity/pr/12');
     expect(prReviewRef(pr, false)).toBe('origin/main...HEAD');
+  });
+
+  it('names the PR when copying a file from its view', () => {
+    expect(contentsLabel('origin/main...refs/diffity/pr/12')).toBe('Copy contents at PR #12');
+  });
+
+  it('marks merged and closed reviews', () => {
+    const pr = (state: string): ViewedPr => ({ number: 1, title: '', author: '', url: '', baseRef: 'main', baseRemote: null, additions: 0, deletions: 0, openedAt: '', state, endedAt: null });
+    expect(reviewEnded(pr('MERGED'))).toBe('Merged');
+    expect(reviewEnded(pr('CLOSED'))).toBe('Closed');
+    expect(reviewEnded(pr('OPEN'))).toBeNull();
+    expect(reviewEnded(pr(''))).toBeNull();
   });
 });

@@ -476,6 +476,8 @@ impl GithubService {
             additions: pull.additions,
             deletions: pull.deletions,
             opened_at: crate::core::store::now(),
+            state: pull.state.clone(),
+            ended_at: None,
         };
         if let Ok(text) = serde_json::to_string(&meta) {
             let _ = self.store.set_setting(&pr_view_key(repo_path, number), &text);
@@ -498,11 +500,33 @@ impl GithubService {
                 let stored = self.store.get_setting(&pr_view_key(repo_path, number)).ok().flatten();
                 stored
                     .and_then(|text| serde_json::from_str::<ViewedPr>(&text).ok())
-                    .unwrap_or(ViewedPr { number, title: format!("Pull request #{number}"), author: String::new(), url: String::new(), base_ref: String::new(), base_remote: None, additions: 0, deletions: 0, opened_at: String::new() })
+                    .unwrap_or(ViewedPr { number, title: format!("Pull request #{number}"), author: String::new(), url: String::new(), base_ref: String::new(), base_remote: None, additions: 0, deletions: 0, opened_at: String::new(), state: String::new(), ended_at: None })
             })
             .collect();
         prs.sort_by(|a, b| b.opened_at.cmp(&a.opened_at));
         Ok(prs)
+    }
+
+    pub async fn refresh_viewed_states(&self, repo_path: &str) -> Result<Vec<ViewedPr>> {
+        let prs = self.viewed_prs(repo_path).await?;
+        let mut out = Vec::with_capacity(prs.len());
+        for mut pr in prs {
+            if pr.ended_at.is_none() {
+                if let Ok(state) = self.pr_state(repo_path, pr.number as i64).await {
+                    if state != "OPEN" {
+                        pr.ended_at = Some(crate::core::store::now());
+                    }
+                    if state != pr.state {
+                        pr.state = state;
+                        if let Ok(text) = serde_json::to_string(&pr) {
+                            let _ = self.store.set_setting(&pr_view_key(repo_path, pr.number), &text);
+                        }
+                    }
+                }
+            }
+            out.push(pr);
+        }
+        Ok(out)
     }
 
     pub async fn forget_viewed_pr(&self, repo_path: &str, number: u64) -> Result<()> {

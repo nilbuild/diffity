@@ -265,6 +265,7 @@ export const prInbox = () => invoke<PrInbox>('github_pr_inbox');
 export const viewPr = (repoPath: string, urlOrNumber: string) => invoke<PullRequest>('view_pr', { repoPath, urlOrNumber });
 export const getPr = (repoPath: string, number: number) => invoke<PullRequest>('get_pr', { repoPath, number });
 export const listViewedPrs = (repoPath: string) => invoke<ViewedPr[]>('list_viewed_prs', { repoPath });
+export const refreshViewedPrs = (repoPath: string) => invoke<ViewedPr[]>('refresh_viewed_prs', { repoPath });
 export const closeViewedPr = (repoPath: string, number: number) => invoke<void>('close_viewed_pr', { repoPath, number });
 export const checkoutPr = (repoPath: string, urlOrNumber: string) =>
   invoke<PullRequest>('checkout_pr', { repoPath, urlOrNumber });

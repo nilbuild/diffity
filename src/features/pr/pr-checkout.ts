@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import type { NavigateFunction } from 'react-router';
@@ -283,14 +284,38 @@ export function viewedPrsKey(repoPath: string) {
   return ['viewed-prs', repoPath];
 }
 
-export function useViewedPrs(repoPath: string, enabled = true) {
-  return useQuery({
+const statesCheckedAt = new Map<string, number>();
+
+export function useViewedPrs(repoPath: string, enabled = true, checkStates = false) {
+  const query = useQuery({
     queryKey: viewedPrsKey(repoPath),
     queryFn: () => tauri.listViewedPrs(repoPath),
     enabled,
     staleTime: 30_000,
     retry: false,
   });
+
+  useEffect(() => {
+    if (!enabled || !checkStates || Date.now() - (statesCheckedAt.get(repoPath) ?? 0) < 5 * 60_000) {
+      return;
+    }
+    statesCheckedAt.set(repoPath, Date.now());
+    tauri.refreshViewedPrs(repoPath)
+      .then((prs) => queryClient.setQueryData(viewedPrsKey(repoPath), prs))
+      .catch(() => {});
+  }, [repoPath, enabled, checkStates]);
+
+  return query;
+}
+
+export function reviewEnded(pr: ViewedPr): 'Merged' | 'Closed' | null {
+  if (pr.state === 'MERGED') {
+    return 'Merged';
+  }
+  if (pr.state === 'CLOSED') {
+    return 'Closed';
+  }
+  return null;
 }
 
 export function openViewedReview(repoPath: string, pr: ViewedPr, nav: PrNav) {

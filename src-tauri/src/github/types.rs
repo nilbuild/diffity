@@ -89,6 +89,10 @@ pub struct ViewedPr {
     pub deletions: u32,
     #[serde(default)]
     pub opened_at: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub ended_at: Option<String>,
 }
 
 /// A pull request in the inbox, with the repository it lives in.

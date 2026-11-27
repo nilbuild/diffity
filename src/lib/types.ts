@@ -573,6 +573,8 @@ export interface ViewedPr {
   additions: number;
   deletions: number;
   openedAt: string;
+  state: string;
+  endedAt: string | null;
 }
 
 export interface PullRequest {
