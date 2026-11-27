@@ -37,17 +37,24 @@ export async function openRepoInNewWindow(path: string, extra?: Record<string, s
     hiddenTitle: true,
     decorations: !isLinux,
     backgroundColor: currentBackground(),
+    visible: false,
   });
 }
 
 const WINDOW_BACKGROUNDS = {
-  light: '#ffffff',
-  dark: '#171717',
+  light: '#eaecef',
+  dark: '#0e0e10',
 } as const;
 
 function currentBackground() {
   const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
   return isDark ? WINDOW_BACKGROUNDS.dark : WINDOW_BACKGROUNDS.light;
+}
+
+export async function showWindow() {
+  const current = getCurrentWindow();
+  await current.setBackgroundColor(currentBackground()).catch(() => {});
+  await current.show().catch(() => {});
 }
 
 export function syncWindowBackground(theme: keyof typeof WINDOW_BACKGROUNDS) {

@@ -4,12 +4,16 @@ import { App } from './App';
 import { isTauri, shouldUseMockApi } from './lib/platform';
 import { blockNativeContextMenu } from './lib/native-context-menu';
 import { countLaunch } from './features/feedback/star';
+import { showWindow } from './lib/window';
 import '@fontsource-variable/inter';
 import './styles/app.css';
 import './lib/diff-palette';
 import './lib/typography';
 
 async function bootstrap() {
+  if (isTauri) {
+    void showWindow();
+  }
   if (shouldUseMockApi) {
     const { installMockApi } = await import('./lib/mock-api');
     installMockApi();

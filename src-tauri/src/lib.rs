@@ -271,9 +271,12 @@ pub fn run() {
         })
         // Covers `repo-*` windows opened from the frontend via `new WebviewWindow`.
         .on_page_load(|webview, payload| {
-            // The main window starts hidden so its white native background doesn't flash before the themed splash.
-            if payload.event() == PageLoadEvent::Finished && webview.label() == "main" {
-                let _ = webview.window().show();
+            if payload.event() == PageLoadEvent::Finished {
+                let window = webview.window();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    let _ = window.show();
+                });
             }
             #[cfg(target_os = "macos")]
             traffic_lights::install(&webview.window());
