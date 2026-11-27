@@ -430,6 +430,7 @@ impl AcpSession {
             AcpAgentConfig::new(config.launch.command.clone())
                 .args(config.launch.args.clone())
                 .envs(config.launch.env.clone())
+                .envs(workspace_env(config.agent, config.project_settings))
                 .env("DIFFITY", "1"),
         )
         .with_debug(move |line, dir| {
@@ -784,6 +785,13 @@ async fn apply_run_model(
 
 /// Starts a throwaway session to read the models the agent offers and each model's effort levels.
 /// Nothing is prompted, so it costs no tokens.
+fn workspace_env(agent: AgentKind, project_settings: bool) -> Vec<(String, String)> {
+    if project_settings || agent != AgentKind::Gemini {
+        return Vec::new();
+    }
+    vec![("GEMINI_CLI_TRUST_WORKSPACE".into(), "false".into())]
+}
+
 fn session_meta(agent: AgentKind, project_settings: bool) -> Option<serde_json::Map<String, serde_json::Value>> {
     if project_settings || agent != AgentKind::Claude {
         return None;
@@ -928,15 +936,18 @@ impl Drop for AcpSession {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
-    fn review_copies_load_only_the_users_claude_settings() {
+    fn untrusted_code_loads_only_the_users_own_agent_settings() {
         let meta = session_meta(AgentKind::Claude, false).unwrap();
         assert_eq!(meta["claudeCode"]["options"]["settingSources"], serde_json::json!(["user"]));
         assert!(session_meta(AgentKind::Claude, true).is_none());
         assert!(session_meta(AgentKind::Codex, false).is_none());
+        assert_eq!(workspace_env(AgentKind::Gemini, false), vec![("GEMINI_CLI_TRUST_WORKSPACE".to_string(), "false".to_string())]);
+        assert!(workspace_env(AgentKind::Gemini, true).is_empty());
+        assert!(workspace_env(AgentKind::Claude, false).is_empty());
     }
-    use super::*;
 
     #[test]
     fn slices_lines() {

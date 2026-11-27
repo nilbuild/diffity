@@ -645,11 +645,11 @@ impl AgentManager {
         }
         let (session_id, session_ref) = self.binding_session(&rec, &action).await?;
         let copy = self.review_copy(&rec, &session_ref).await;
-        if copy.as_ref().is_some_and(|c| c.fork) && !matches!(kind, Some(AgentKind::Claude | AgentKind::OpenCode)) {
-            let name = kind.map(|k| k.display_name()).unwrap_or("This agent");
-            return Err(AppError::invalid(format!(
-                "{name} would load this fork's own project settings, which can run commands on your computer. Review pull requests from forks with Claude or OpenCode."
-            )));
+        let fork_checkout = copy.is_none() && crate::github::service::untrusted_checkout(&self.store, &rec.chat.repo_path).await;
+        if kind == Some(AgentKind::Codex) && (fork_checkout || copy.as_ref().is_some_and(|c| c.fork)) {
+            return Err(AppError::invalid(
+                "Codex can't work on code from a fork: it would load the fork's own .codex/config.toml, which can run commands on your computer. Use Claude, Gemini, OpenCode or Pi for this pull request.",
+            ));
         }
         let _copy_turn = match &copy {
             Some(copy) => match self.prepare_copy(&rec, chat_id, &session_ref, copy, &on_event).await {
@@ -747,7 +747,7 @@ impl AgentManager {
             _ => projects.iter().map(|project| PathBuf::from(&project.path)).collect(),
         };
         let cwd = copy.as_ref().map(|c| c.dir.clone()).unwrap_or_else(|| PathBuf::from(&rec.chat.repo_path));
-        let project_settings = copy.is_none() && !crate::github::service::untrusted_checkout(&self.store, &rec.chat.repo_path).await;
+        let project_settings = copy.is_none() && !fork_checkout;
         let rt = self.runtime(&rec, binding, dirs, cwd, project_settings).await?;
 
         let user = ChatMessageContent::User(UserMessageContent {
