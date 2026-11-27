@@ -332,7 +332,7 @@ export function reviewRunning(repoPath: string, number: number): boolean {
 
 export async function closeReview(repoPath: string, number: number, onClosed?: () => void) {
   if (reviewRunning(repoPath, number)) {
-    toast.error(`Claude is still working on #${number}`, { description: 'Stop it first, then close the review.' });
+    toast.error(`An agent is still working on #${number}`, { description: 'Stop it first, then close the review.' });
     return;
   }
   try {
