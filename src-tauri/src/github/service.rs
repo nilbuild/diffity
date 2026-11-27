@@ -536,6 +536,14 @@ impl GithubService {
         Ok(())
     }
 
+    pub async fn adopt_viewed_pr(&self, repo_path: &str, number: u64) -> Result<()> {
+        self.store.move_viewed_review(repo_path, number, &pr_view_key(repo_path, number))?;
+        if let Err(error) = gitcli::run_ok(repo_path, &["update-ref", "-d", &pr_view_ref(number)]).await {
+            tracing::warn!("could not remove the view ref of PR #{number}: {}", error.message);
+        }
+        Ok(())
+    }
+
     pub async fn get_pr(&self, repo_path: &str, number: u64) -> Result<PullRequest> {
         let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
         let token = self.require_token().await?;

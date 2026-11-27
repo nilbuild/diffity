@@ -267,6 +267,7 @@ export const getPr = (repoPath: string, number: number) => invoke<PullRequest>('
 export const listViewedPrs = (repoPath: string) => invoke<ViewedPr[]>('list_viewed_prs', { repoPath });
 export const refreshViewedPrs = (repoPath: string) => invoke<ViewedPr[]>('refresh_viewed_prs', { repoPath });
 export const closeViewedPr = (repoPath: string, number: number) => invoke<void>('close_viewed_pr', { repoPath, number });
+export const adoptViewedPr = (repoPath: string, number: number) => invoke<boolean>('adopt_viewed_pr', { repoPath, number });
 export const checkoutPr = (repoPath: string, urlOrNumber: string) =>
   invoke<PullRequest>('checkout_pr', { repoPath, urlOrNumber });
 export const updatePrBranch = (repoPath: string, prNumber: number, reset: boolean) =>

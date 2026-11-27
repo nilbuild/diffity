@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useRef } from 'react';
 import { Outlet, useLocation, useSearchParams } from 'react-router';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useQueryClient } from '@tanstack/react-query';
@@ -26,7 +26,7 @@ import { StarPrompt } from '../features/feedback/star-prompt';
 import { CommitDialog } from '../features/pr/commit-dialog';
 import { CommandPalette } from '../features/palette/command-palette';
 import { openPalette } from '../features/palette/palette-store';
-import { openPullRequestIn } from '../features/pr/pr-checkout';
+import { openPullRequestIn, settleOpening } from '../features/pr/pr-checkout';
 import { RailFrame } from '../components/layout/activity-rail';
 import { activateRepoCache, rememberLocation, rememberTaskLocation } from '../lib/repo-locations';
 import { useBranches, useGitHubPr, useGitStatus, useRememberBranchPr } from '../hooks/use-repo-state';
@@ -163,6 +163,10 @@ export function RepoLayout() {
   useEffect(() => {
     rememberLocation(repoPath, location.pathname + location.search);
   }, [repoPath, location.pathname, location.search]);
+
+  useLayoutEffect(() => {
+    settleOpening(location.pathname, location.search);
+  }, [location.pathname, location.search]);
 
   useTheme();
   useWindowTitle(repoPath);

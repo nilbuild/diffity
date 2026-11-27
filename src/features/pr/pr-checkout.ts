@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import type { NavigateFunction } from 'react-router';
 import { create } from 'zustand';
 import * as tauri from '../../lib/tauri';
+import { toGitHubDetails } from '../../lib/api';
 import { queryClient } from '../../lib/query-client';
 import { openSettingsAt } from '../../lib/ui-store';
 import type { GitStatus, PullRequest, PullResult, StashResult, ViewedPr } from '../../lib/types';
@@ -32,6 +33,8 @@ export interface CheckoutProgress {
   repoPath: string;
   title: string;
   step: string;
+  target?: string;
+  from?: string | null;
 }
 
 interface CheckoutState {
@@ -41,6 +44,43 @@ interface CheckoutState {
 }
 
 export const useCheckoutState = create<CheckoutState>(() => ({ guard: null, busy: null, progress: null }));
+
+function shownRef(pathname: string, search: string): string | null {
+  if (!pathname.endsWith('/diff')) {
+    return null;
+  }
+  return new URLSearchParams(search).get('ref') || 'work';
+}
+
+function openWhenShown(target: string) {
+  const progress = useCheckoutState.getState().progress;
+  if (!progress) {
+    return;
+  }
+  const [pathname, search = ''] = window.location.hash.slice(1).split('?');
+  const from = shownRef(pathname, search);
+  if (from === target) {
+    useCheckoutState.setState({ progress: null });
+    return;
+  }
+  useCheckoutState.setState({ progress: { ...progress, target, from } });
+}
+
+function stopOpening() {
+  useCheckoutState.setState((state) => ({ busy: null, progress: state.progress?.target ? state.progress : null }));
+}
+
+export function settleOpening(pathname: string, search: string) {
+  const progress = useCheckoutState.getState().progress;
+  if (!progress?.target) {
+    return;
+  }
+  const ref = shownRef(pathname, search);
+  if (ref !== null && ref === progress.from) {
+    return;
+  }
+  useCheckoutState.setState({ progress: null });
+}
 
 export function dismissGuard() {
   useCheckoutState.setState({ guard: null });
@@ -276,12 +316,13 @@ export async function viewPullRequest(repoPath: string, input: string, nav: PrNa
     void queryClient.invalidateQueries();
     useCheckoutState.setState({ progress: { repoPath, title: `Opening pull request #${pr.number}`, step: 'Pulling review comments…' } });
     const pulled = await pullPrComments(repoPath, pr, ref).catch((error) => `Could not pull review comments: ${tauri.errorMessage(error)}`);
+    openWhenShown(ref);
     nav.toDiff(ref);
     toast.success(`Opened #${pr.number}`, { id, description: pulled ? `${pulled}.` : undefined });
   } catch (error) {
     toast.error(`Could not open ${label}`, { id, description: tauri.errorMessage(error) });
   } finally {
-    useCheckoutState.setState({ busy: null, progress: null });
+    stopOpening();
   }
 }
 
@@ -352,7 +393,7 @@ export async function closeReview(repoPath: string, number: number, onClosed?: (
 
 /**
  * Checks out a PR in `repoPath`, or opens the worktree that already has its branch checked out. `stayOn` keeps the
- * diff on that view afterwards (a viewed PR keeps its review, now with its files on disk).
+ * diff on that view afterwards; a viewed PR's review moves onto the branch and opens there.
  */
 export async function checkoutPullRequest(repoPath: string, input: string, nav: PrNav, stayOn?: string) {
   const label = labelFor(input);
@@ -374,17 +415,20 @@ export async function checkoutPullRequest(repoPath: string, input: string, nav: 
     const existing = await loadReturnPoint(repoPath);
     const repo = await tauri.openRepo(repoPath);
     const pr = await tauri.checkoutPr(repoPath, input);
+    const adopted = !reviewRunning(repoPath, pr.number) && (await tauri.adoptViewedPr(repoPath, pr.number).catch(() => false));
     const landed = await tauri.gitStatus(repoPath).catch(() => null);
     const keep = existing?.prBranch && existing.prBranch === repo.branch ? existing : null;
     const point: ReturnPoint = keep ?? { branch: repo.branch, sha: repo.headSha, stash: null, prNumber: pr.number };
     point.prNumber = pr.number;
     point.prBranch = landed?.branch ?? null;
     await saveReturnPoint(repoPath, point);
+    queryClient.setQueryData(['github-details', landed?.branch ?? null], toGitHubDetails(pr));
     queryClient.invalidateQueries();
     toast.loading(`Pulling review comments for #${pr.number}…`, { id });
     useCheckoutState.setState({ progress: { repoPath, title: `Opening pull request #${pr.number}`, step: 'Pulling review comments…' } });
-    const target = stayOn ?? prRefFor(pr);
+    const target = stayOn && !(adopted && viewedPrNumber(stayOn) === pr.number) ? stayOn : prRefFor(pr);
     const pulled = await pullPrComments(repoPath, pr, target).catch((error) => `Could not pull review comments: ${tauri.errorMessage(error)}`);
+    openWhenShown(target);
     nav.toDiff(target);
     toast.success(`Checked out #${pr.number}`, { id, description: pulled ? `${pulled}.` : undefined });
   } catch (error) {
@@ -401,7 +445,7 @@ export async function checkoutPullRequest(repoPath: string, input: string, nav: 
     }
     toast.error(`Could not check out ${label}`, { id, description: tauri.errorMessage(error) });
   } finally {
-    useCheckoutState.setState({ busy: null, progress: null });
+    stopOpening();
   }
 }
 

@@ -409,6 +409,7 @@ pub fn run() {
             commands::github::get_pr,
             commands::github::list_viewed_prs,
             commands::github::close_viewed_pr,
+            commands::github::adopt_viewed_pr,
             commands::github::refresh_viewed_prs,
             commands::github::checkout_pr,
             commands::github::update_pr_branch,

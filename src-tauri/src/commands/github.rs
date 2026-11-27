@@ -156,6 +156,21 @@ pub async fn close_viewed_pr(state: State<'_, AppState>, repo_path: String, numb
 }
 
 #[tauri::command]
+pub async fn adopt_viewed_pr(app: AppHandle, state: State<'_, AppState>, repo_path: String, number: u64) -> Result<bool, AppError> {
+    let _held = match state.agents.close_review_copy(&repo_path, number).await {
+        Ok(turn) => Some(turn),
+        Err(error) if error.code == "busy" => return Ok(false),
+        Err(error) => {
+            tracing::warn!("could not remove the review copy of PR #{number}: {}", error.message);
+            None
+        }
+    };
+    state.github.adopt_viewed_pr(&repo_path, number).await?;
+    let _ = app.emit("repo-changed", json!({ "repoPath": repo_path }));
+    Ok(true)
+}
+
+#[tauri::command]
 pub async fn get_pr(state: State<'_, AppState>, repo_path: String, number: u64) -> Result<PullRequest, AppError> {
     state.github.get_pr(&repo_path, number).await
 }

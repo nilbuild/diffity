@@ -928,6 +928,49 @@ impl Store {
         })
     }
 
+    pub fn move_viewed_review(&self, repo_path: &str, number: u64, view_setting: &str) -> Result<bool> {
+        let from: Vec<(String, String)> = self
+            .conn()?
+            .prepare_cached("SELECT id, ref FROM review_sessions WHERE repo_path = ?1")?
+            .query_map([repo_path], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|(_, r#ref)| crate::core::review_copy::viewed_pr_number(r#ref) == Some(number))
+            .collect();
+        let moved = !from.is_empty();
+        for (id, from_ref) in from {
+            let base = from_ref.split_once("...").map_or(from_ref.as_str(), |(base, _)| base);
+            let into = self.get_or_create_session(repo_path, &format!("{base}...HEAD"))?;
+            let mut conn = self.conn()?;
+            let tx = conn.transaction()?;
+            tx.execute(
+                "UPDATE comments SET thread_id = (SELECT k.id FROM threads k JOIN threads d ON d.github_thread_id = k.github_thread_id \
+                   WHERE d.id = comments.thread_id AND k.session_id = ?2) \
+                 WHERE github_comment_id IS NULL AND thread_id IN (SELECT d.id FROM threads d JOIN threads k \
+                   ON k.github_thread_id = d.github_thread_id WHERE d.session_id = ?1 AND k.session_id = ?2)",
+                params![id, into.id],
+            )?;
+            tx.execute(
+                "DELETE FROM threads WHERE session_id = ?1 AND github_thread_id IN \
+                 (SELECT github_thread_id FROM threads WHERE session_id = ?2 AND github_thread_id IS NOT NULL)",
+                params![id, into.id],
+            )?;
+            tx.execute(
+                "UPDATE threads SET view_ref = ?2 WHERE session_id = ?1 AND (view_ref IS NULL OR view_ref = ?3)",
+                params![id, into.r#ref, from_ref],
+            )?;
+            tx.execute(
+                "UPDATE OR IGNORE guides SET session_id = ?2, ref = ?3 WHERE session_id = ?1",
+                params![id, into.id, into.r#ref],
+            )?;
+            tx.execute("DELETE FROM guides WHERE session_id = ?1", [&id])?;
+            merge_sessions(&tx, &id, &into.id)?;
+            tx.commit()?;
+        }
+        self.conn()?.execute("DELETE FROM settings WHERE key = ?1", [view_setting])?;
+        Ok(moved)
+    }
+
     pub fn get_session_by_id(&self, session_id: &str) -> Result<ReviewSession> {
         self.conn()?
             .query_row(
@@ -1901,6 +1944,71 @@ mod tests {
         assert!(saved.content.chapters.is_empty());
         store.delete_guide(&session.id).unwrap();
         assert!(store.get_guide(&session.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn checking_out_a_viewed_pr_keeps_one_review() {
+        let store = Store::open_in_memory().unwrap();
+        let viewed = store.get_or_create_session("/r", "origin/main...refs/diffity/pr/12").unwrap();
+        let other = store.get_or_create_session("/r", "origin/main...refs/diffity/pr/13").unwrap();
+        store
+            .conn()
+            .unwrap()
+            .execute_batch(&format!(
+                "INSERT INTO threads (id, session_id, file_path, side, start_line, end_line, status, created_at, updated_at, view_ref)
+                   VALUES ('t1', '{v}', 'a.rs', 'new', 1, 1, 'open', 'x', 'x', 'origin/main...refs/diffity/pr/12'),
+                          ('t2', '{o}', 'b.rs', 'new', 1, 1, 'open', 'x', 'x', 'origin/main...refs/diffity/pr/13'),
+                          ('dup', '{v}', 'c.rs', 'new', 1, 1, 'open', 'x', 'x', 'origin/main...refs/diffity/pr/12');
+                 UPDATE threads SET github_thread_id = 'G' WHERE id = 'dup';
+                 INSERT INTO comments (id, thread_id, author_type, author_name, body, github_comment_id, created_at)
+                   VALUES ('c1', 'dup', 'user', 'me', 'synced', 7, 'x'), ('c2', 'dup', 'user', 'me', 'draft reply', NULL, 'z');
+                 INSERT INTO viewed_files (session_id, file_path, content_hash) VALUES ('{v}', 'a.rs', 'h');
+                 INSERT INTO guides (session_id, ref, fingerprint, agent_name, content_json, created_at)
+                   VALUES ('{v}', 'origin/main...refs/diffity/pr/12', 'f', 'Claude', '{{}}', 'x');",
+                v = viewed.id,
+                o = other.id
+            ))
+            .unwrap();
+
+        let branch = store.get_or_create_session("/r", "origin/main...HEAD").unwrap();
+        store
+            .conn()
+            .unwrap()
+            .execute_batch(&format!(
+                "INSERT INTO threads (id, session_id, file_path, side, start_line, end_line, status, created_at, updated_at, github_thread_id)
+                   VALUES ('kept', '{b}', 'c.rs', 'new', 1, 1, 'open', 'x', 'x', 'G');
+                 INSERT INTO comments (id, thread_id, author_type, author_name, body, github_comment_id, created_at)
+                   VALUES ('c0', 'kept', 'user', 'me', 'synced', 7, 'a');",
+                b = branch.id
+            ))
+            .unwrap();
+
+        store.set_setting("pr.view:/r#12", "{}").unwrap();
+        assert!(store.move_viewed_review("/r", 12, "pr.view:/r#12").unwrap());
+        assert!(store.get_setting("pr.view:/r#12").unwrap().is_none());
+
+        let threads = store.list_threads(&branch.id, None).unwrap();
+        assert_eq!(threads.len(), 2);
+        let moved = threads.iter().find(|t| t.id == "t1").unwrap();
+        assert_eq!(moved.view_ref.as_deref(), Some("origin/main...HEAD"));
+        let kept = threads.iter().find(|t| t.id == "kept").unwrap();
+        let bodies: Vec<_> = kept.comments.iter().map(|c| c.body.as_str()).collect();
+        assert_eq!(bodies, vec!["synced", "draft reply"]);
+        assert!(store.get_session_by_id(&viewed.id).is_err());
+        assert_eq!(store.list_threads(&other.id, None).unwrap().len(), 1);
+        let marks: i64 = store
+            .conn()
+            .unwrap()
+            .query_row("SELECT count(*) FROM viewed_files WHERE session_id = ?1", [&branch.id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(marks, 1);
+        let guide: String = store
+            .conn()
+            .unwrap()
+            .query_row("SELECT ref FROM guides WHERE session_id = ?1", [&branch.id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(guide, "origin/main...HEAD");
+        assert!(!store.move_viewed_review("/r", 12, "pr.view:/r#12").unwrap());
     }
 
     #[test]
