@@ -309,6 +309,7 @@ fn render_chip(chip: &ContextChip) -> String {
     )
 }
 
+const KEEP_USER_CHANGES: &str = "## The user's own changes\n\nThe working copy may already hold uncommitted changes the user made. They are the user's work: keep them and build on them, and don't revert, reformat or rewrite them unless you're asked to.";
 const EDITS_FROM_COMMIT: &str = "## Where your edits go\n\nThis view (`{{ref}}`) compares commits (or shows what is staged), not your working copy. Your file edits change the current code on disk and show up as uncommitted changes, not in this view; say so when you finish. The code may differ from what the view shows, so read the current file and apply the change there; line numbers in the diff and in comments refer to this view.";
 
 /// What else ran in the view since the last message (reviews, fixes), which happened outside this chat's session.
@@ -352,6 +353,9 @@ pub fn build_prompt(
         parts.push(template.trim_end().to_string());
         if policy::can_write_files(mode) && policy::action_edits(action) && !shows_working_copy(session_ref) {
             parts.push(render(EDITS_FROM_COMMIT, &[("ref", session_ref)]));
+        }
+        if policy::can_write_files(mode) && policy::action_edits(action) && mode != AgentMode::Task {
+            parts.push(KEEP_USER_CHANGES.to_string());
         }
     }
     if !context.is_empty() {
@@ -671,6 +675,16 @@ mod tests {
         assert!(!files.contains("## Where your edits go"));
         let diff = build_prompt(AgentMode::Resolve, &AgentAction::Chat, "work", true, "explain this", &[], None);
         assert!(!diff.contains(FILES_VIEW_NOTE));
+    }
+
+    #[test]
+    fn edits_in_the_checkout_keep_the_users_changes() {
+        let fix = build_prompt(AgentMode::Resolve, &AgentAction::Chat, "work", true, "fix it", &[], None);
+        assert!(fix.contains("## The user's own changes"));
+        let task = build_prompt(AgentMode::Task, &AgentAction::Chat, "work", true, "fix it", &[], None);
+        assert!(!task.contains("## The user's own changes"));
+        let review = build_prompt(AgentMode::Review, &AgentAction::Chat, "work", true, "look", &[], None);
+        assert!(!review.contains("## The user's own changes"));
     }
 
     #[test]
