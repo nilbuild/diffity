@@ -102,7 +102,7 @@ export function CommandPalette() {
 function PaletteBody(props: { mode: PaletteMode }) {
   const { mode } = props;
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
@@ -280,11 +280,15 @@ function PaletteBody(props: { mode: PaletteMode }) {
     return groups;
   }, [items, query, mode]);
 
-  const flatItems = grouped.flatMap((group) => group.items);
+  const flatItems = useMemo(() => grouped.flatMap((group) => group.items), [grouped]);
 
   useEffect(() => {
-    setActive(0);
+    setActiveId(null);
   }, [query, mode]);
+
+  const found = activeId === null ? -1 : flatItems.findIndex((item) => item.id === activeId);
+  const active = found >= 0 ? found : 0;
+  const moveTo = (index: number) => setActiveId(flatItems[index]?.id ?? null);
 
   useEffect(() => {
     listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' });
@@ -332,12 +336,12 @@ function PaletteBody(props: { mode: PaletteMode }) {
               }
               if (event.key === 'ArrowDown' || (event.key === 'n' && event.ctrlKey)) {
                 event.preventDefault();
-                setActive((value) => Math.min(value + 1, flatItems.length - 1));
+                moveTo(Math.min(active + 1, flatItems.length - 1));
                 return;
               }
               if (event.key === 'ArrowUp' || (event.key === 'p' && event.ctrlKey)) {
                 event.preventDefault();
-                setActive((value) => Math.max(value - 1, 0));
+                moveTo(Math.max(active - 1, 0));
                 return;
               }
               if (mode === 'files' && flatItems[active]) {
@@ -361,7 +365,7 @@ function PaletteBody(props: { mode: PaletteMode }) {
           <kbd className="text-[11px] text-text-muted">esc</kbd>
         </div>
         <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto p-1.5">
-          {flatItems.length === 0 && <div className="px-3 py-6 text-center text-[13px] text-text-muted">No matches</div>}
+          {flatItems.length === 0 && !(mode === 'files' && tree === undefined) && <div className="px-3 py-6 text-center text-[13px] text-text-muted">No matches</div>}
           {grouped.map((group) => (
             <div key={group.group} className="pb-1">
               <div className="px-2.5 pt-2 pb-1 text-[11px] font-medium text-text-muted">{group.group}</div>
@@ -372,7 +376,7 @@ function PaletteBody(props: { mode: PaletteMode }) {
                   <button
                     key={item.id}
                     data-active={current === active}
-                    onMouseMove={() => setActive(current)}
+                    onMouseMove={() => moveTo(current)}
                     onClick={(event) => choose(item, event.metaKey || event.ctrlKey)}
                     className={cn('flex items-center gap-2.5 w-full h-9 px-2.5 rounded-md text-left cursor-pointer', current === active ? 'bg-selected' : 'hover:bg-hover')}
                   >

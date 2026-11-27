@@ -1,5 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import dayjs from 'dayjs';
+import { cn } from '../../lib/cn';
+import { Skeleton } from '../../components/ui/skeleton';
 import { closeWhatsNew, useUi } from '../../lib/ui-store';
 import { BrandLogo } from '../../components/icons/brand-logo';
 import { XIcon } from '../../components/ui/icon';
@@ -71,7 +73,7 @@ function WhatsNewBody() {
         tabIndex={-1}
         onKeyDown={handleKey}
         onMouseDown={(event) => event.stopPropagation()}
-        className="mx-4 flex max-h-[78vh] w-[600px] max-w-full flex-col overflow-hidden rounded-xl bg-overlay text-text ring-1 ring-overlay-border outline-none"
+        className={cn('mx-4 flex max-h-[78vh] w-[600px] max-w-full flex-col overflow-hidden rounded-xl bg-overlay text-text ring-1 ring-overlay-border outline-none', read.kind === 'loading' && 'h-[78vh]')}
       >
         <div className="flex items-center gap-2.5 border-b border-overlay-border px-4 py-2.5">
           <BrandLogo className="h-5 w-5 shrink-0" />
@@ -86,7 +88,18 @@ function WhatsNewBody() {
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          {read.kind === 'loading' && <p className="py-6 text-center text-[13px] text-text-muted">Loading…</p>}
+          {read.kind === 'loading' && (
+            <div aria-busy className="flex flex-col gap-6 p-2">
+              {[0, 1, 2].map((index) => (
+                <div key={index} className="flex flex-col gap-2">
+                  <Skeleton className="w-24 h-4" />
+                  <Skeleton className="w-4/5 h-3" />
+                  <Skeleton className="w-3/5 h-3" />
+                  <Skeleton className="w-2/3 h-3" />
+                </div>
+              ))}
+            </div>
+          )}
           {read.kind === 'failed' && (
             <p className="py-6 text-center text-[13px] text-text-muted">
               Couldn’t load the release notes. They’re on{' '}
