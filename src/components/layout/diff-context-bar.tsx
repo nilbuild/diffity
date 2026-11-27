@@ -272,7 +272,7 @@ function PrViewNotice(props: { pr: PullRequest; diffRef: string }) {
         <button
           onClick={() => void checkoutPullRequest(nav.repoPath, `#${pr.number}`, nav, diffRef)}
           className={cn(buttonGhost, 'h-6 px-2 text-xs text-text')}
-          title="Check out its branch to run the code, edit it or let Claude fix comments. Asks first if you have uncommitted changes."
+          title="Check out its branch to run the code, edit it or let an agent fix comments. Asks first if you have uncommitted changes."
         >
           Check out
         </button>
