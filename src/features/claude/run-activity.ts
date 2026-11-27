@@ -292,3 +292,28 @@ export function finishActivity(runId: string, outcome: Exclude<RunOutcome, 'runn
   const now = Date.now();
   patch(runId, (activity) => ({ ...activity, ...applyEvents(activity, [{ type: 'done', stopReason: outcome }], now), endedAt: now, outcome }));
 }
+
+const TRANSCRIPT_LIMIT = 4000;
+
+export function transcriptOf(messages: ChatMessage[]): string {
+  const turns: { text: string; replies: ChatMessage[] }[] = [];
+  for (const message of messages) {
+    if (message.role === 'user' && !Array.isArray(message.content)) {
+      turns.push({ text: message.content.text.trim(), replies: [] });
+      continue;
+    }
+    turns[turns.length - 1]?.replies.push(message);
+  }
+  const lines: string[] = [];
+  let length = 0;
+  for (const turn of [...turns].reverse()) {
+    const reply = wrapUp(logFromMessages(turn.replies))?.text.trim();
+    const block = [`You: ${turn.text}`, reply ? `Agent: ${reply}` : null].filter(Boolean).join('\n');
+    if (length + block.length > TRANSCRIPT_LIMIT && lines.length > 0) {
+      break;
+    }
+    lines.unshift(block);
+    length += block.length;
+  }
+  return lines.join('\n\n').slice(-TRANSCRIPT_LIMIT);
+}

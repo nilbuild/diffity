@@ -13,7 +13,7 @@ import { getPermissionSetting, runSkipsPrompts, showBypassNotice } from './permi
 import { getRunPick, pickForAgent, type ModelPurpose, type RunPick } from './model-setting';
 import { agentByName, agentMeta, type AgentMeta } from './agents';
 import { mentionedAgent } from '../../lib/mentions';
-import { finishActivity, recordComments, recordEvent, startActivity } from './run-activity';
+import { finishActivity, recordComments, recordEvent, startActivity, transcriptOf } from './run-activity';
 import { conflicts, laneOf, startable, type Lane, type QueueEntry } from './run-queue';
 import { openClaudePanel, usePanel } from './panel-store';
 import { continueConversation, conversationFor, conversationTitle, defaultSince, sameView } from './conversation';
@@ -826,7 +826,7 @@ async function execute(run: ClaudeRun) {
   let failed: ClaudeFailure | null = null;
   let cancelled = false;
   try {
-    await tauri.sendPrompt(chat.id, run.context.text ?? '', run.context.chips ?? [], run.context.sentAs ?? null, run.context.earlier ?? [], run.action, model, projects, (event) => {
+    await tauri.sendPrompt(chat.id, run.context.text ?? '', run.context.chips ?? [], run.context.sentAs ?? null, [...(chat.carried ? [chat.carried] : []), ...(run.context.earlier ?? [])], run.action, model, projects, (event) => {
       if (event.type === 'permissionRequest') {
         const permission: ClaudePermission = {
           runId: run.id,
@@ -956,7 +956,7 @@ interface ChatSetup {
 }
 
 /** The chat a run talks in: a typed message continues the view's chat when it can, everything else starts its own. */
-async function chatFor(run: ClaudeRun, setup: ChatSetup) {
+async function chatFor(run: ClaudeRun, setup: ChatSetup): Promise<{ id: string; carried?: EarlierRun }> {
   const { agentId, mode, sessionId, ref, editable } = setup;
   const repoPath = run.context.repoPath;
   if (!run.context.conversation) {
@@ -970,9 +970,13 @@ async function chatFor(run: ClaudeRun, setup: ChatSetup) {
     }
   }
   const shownSince = current ? undefined : defaultSince(await tauri.listChats(repoPath, ref ?? undefined).catch(() => []));
+  const before = current?.chatId ? transcriptOf(await tauri.getChatMessages(current.chatId).catch(() => [])) : '';
   const chat = await tauri.startChat({ repoPath, agentId, mode, sessionId, title: conversationTitle(run.context.text ?? ''), kind: 'conversation' });
   continueConversation(repoPath, ref, chat, shownSince);
-  return chat;
+  if (!before) {
+    return chat;
+  }
+  return { id: chat.id, carried: { title: 'Your conversation so far in this view, from an earlier chat', summary: before } };
 }
 
 function threadRef(run: ClaudeRun): string | null {
