@@ -33,7 +33,19 @@ function TruncatedLine(props: { content: string }) {
   );
 }
 
-export function renderContent(line: DiffLine, syntaxTokens?: SyntaxToken[]) {
+function tokensMatch(tokens: SyntaxToken[], content: string): boolean {
+  let length = 0;
+  for (const token of tokens) {
+    length += token.text.length;
+  }
+  if (length !== content.length) {
+    return false;
+  }
+  return tokens.map((token) => token.text).join('') === content;
+}
+
+export function renderContent(line: DiffLine, lineTokens?: SyntaxToken[]) {
+  const syntaxTokens = lineTokens && tokensMatch(lineTokens, line.content) ? lineTokens : undefined;
   if (line.wordDiff && line.wordDiff.length > 0) {
     return <WordDiff line={line} syntaxTokens={syntaxTokens} />;
   }

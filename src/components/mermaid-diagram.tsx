@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { XIcon } from './ui/icon';
 import { useThemeStore } from '../hooks/use-theme';
 
@@ -122,6 +122,18 @@ function applyFocus(root: HTMLElement, focus: DiagramFocus | null) {
   }
 }
 
+const renderedSvgs = new Map<string, string>();
+
+function rememberSvg(key: string, svg: string) {
+  if (renderedSvgs.size >= 50) {
+    const first = renderedSvgs.keys().next().value;
+    if (first !== undefined) {
+      renderedSvgs.delete(first);
+    }
+  }
+  renderedSvgs.set(key, svg);
+}
+
 interface MermaidDiagramProps {
   chart: string;
   /** Sizes the inline preview (200px tall unless set); the full diagram opens in a dialog. */
@@ -143,9 +155,19 @@ export function MermaidDiagram(props: MermaidDiagramProps) {
   const idRef = useRef(`mermaid-${idCounter++}`);
   const theme = useThemeStore((state) => state.theme);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const container = containerRef.current;
     if (!container) {
+      return;
+    }
+
+    const cacheKey = `${theme}\n${props.chart}`;
+    const cached = renderedSvgs.get(cacheKey);
+    if (cached) {
+      container.innerHTML = cached;
+      annotate(container, links ?? new Set());
+      setSvgContent(container.innerHTML);
+      setError(null);
       return;
     }
 
@@ -164,6 +186,7 @@ export function MermaidDiagram(props: MermaidDiagramProps) {
         if (cancelled || !result) {
           return;
         }
+        rememberSvg(cacheKey, result.svg);
         container.innerHTML = result.svg;
         annotate(container, links ?? new Set());
         setSvgContent(container.innerHTML);

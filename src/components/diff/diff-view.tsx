@@ -7,7 +7,7 @@ import type { SinceViewedInfo } from './since-viewed';
 import { ConfirmDialog } from '../ui/confirm-dialog';
 import { buttonGhost } from '../ui/button-styles';
 import { cn } from '../../lib/cn';
-import { deferReason, getRowCount } from '../../lib/diff-utils';
+import { deferReason, getRowCount, sliceRowCount } from '../../lib/diff-utils';
 import { loadAllHeldBackFiles, useLargeDiff } from '../../lib/large-diff';
 import { DiffContextHeader } from '../layout/diff-context-bar';
 import { GeneralComments } from '../comments/general-comments';
@@ -81,7 +81,7 @@ interface DiffViewProps {
   footer?: ReactNode;
 }
 
-function estimateFileHeight(file: DiffFile, collapsed: boolean, heldBack: boolean): number {
+function estimateFileHeight(file: DiffFile, collapsed: boolean, heldBack: boolean, split: boolean): number {
   if (collapsed) {
     return FILE_HEADER_HEIGHT;
   }
@@ -91,7 +91,8 @@ function estimateFileHeight(file: DiffFile, collapsed: boolean, heldBack: boolea
   if (file.isBinary || file.hunks.length === 0) {
     return EMPTY_CONTENT_HEIGHT;
   }
-  return FILE_HEADER_HEIGHT + getRowCount(file) * codeLineHeight() + file.hunks.length * HUNK_HEADER_HEIGHT + FILE_BLOCK_PADDING;
+  const rows = split && !file.patchOmitted ? file.hunks.reduce((sum, hunk) => sum + sliceRowCount(hunk.lines, true), 0) : getRowCount(file);
+  return FILE_HEADER_HEIGHT + rows * codeLineHeight() + file.hunks.length * HUNK_HEADER_HEIGHT + FILE_BLOCK_PADDING;
 }
 
 function LargeDiffNotice(props: { files: DiffFile[] }) {
@@ -195,7 +196,7 @@ export function DiffView(props: DiffViewProps) {
     getScrollElement: () => scrollElementRef.current,
     estimateSize: (index) => {
       const path = getFilePath(diff.files[index]);
-      return estimateFileHeight(diff.files[index], collapsedFiles.has(path), heldBackPaths.has(path) && !loadedAll && !loadedPaths.has(path));
+      return estimateFileHeight(diff.files[index], collapsedFiles.has(path), heldBackPaths.has(path) && !loadedAll && !loadedPaths.has(path), viewMode === 'split');
     },
     overscan: VIRTUALIZER_OVERSCAN,
   });
@@ -409,6 +410,24 @@ export function DiffView(props: DiffViewProps) {
     };
   }, []);
 
+  const collapsedBefore = useRef(collapsedFiles);
+  useLayoutEffect(() => {
+    const before = collapsedBefore.current;
+    collapsedBefore.current = collapsedFiles;
+    if (before === collapsedFiles) {
+      return;
+    }
+    const top = virtualizer.scrollOffset ?? 0;
+    const spanning = virtualizer.getVirtualItems().find((entry) => {
+      const path = getFilePath(diff.files[entry.index]);
+      return entry.start < top && entry.end > top && collapsedFiles.has(path) && !before.has(path);
+    });
+    if (!spanning) {
+      return;
+    }
+    virtualizer.scrollToIndex(spanning.index, { align: 'start' });
+  }, [collapsedFiles]);
+
   // Unified ⇄ split, expanding or collapsing files and resizing move the cards without a scroll event.
   const totalSize = virtualizer.getTotalSize();
   useEffect(() => {
@@ -467,7 +486,7 @@ export function DiffView(props: DiffViewProps) {
           const filePath = getFilePath(file);
           return (
             <div
-              key={filePath + '-' + virtualItem.index}
+              key={filePath}
               data-index={virtualItem.index}
               ref={virtualizer.measureElement}
               className="px-5 pb-4"

@@ -103,7 +103,7 @@ export const MarkdownContent = memo(function MarkdownContent(props: MarkdownCont
             <pre
               className="px-3 py-2 overflow-x-auto bg-bg text-xs leading-5 font-mono"
               style={{ color: highlighted.fg }}
-              dangerouslySetInnerHTML={{ __html: highlighted.lines.map((line) => `<div>${tokensToHtml(line.tokens)}</div>`).join('') }}
+              dangerouslySetInnerHTML={{ __html: highlighted.lines.map((line) => `<div>${tokensToHtml(line.tokens) || ' '}</div>`).join('') }}
             />
           ) : (
             <pre className="px-3 py-2 overflow-x-auto bg-bg text-xs leading-5 font-mono">

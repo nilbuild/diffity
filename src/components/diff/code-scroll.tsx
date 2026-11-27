@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 
 /** Room kept between a revealed find match and the edge of its cell. */
 const REVEAL_MARGIN = 48;
@@ -31,7 +31,7 @@ export function CodeScrollbar(props: { tableRef: RefObject<HTMLTableElement | nu
   const barRef = useRef<HTMLDivElement>(null);
   const spacerRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const table = tableRef.current;
     const bar = barRef.current;
     const spacer = spacerRef.current;
