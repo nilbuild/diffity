@@ -16,9 +16,10 @@ export function useReviewThreads(sessionId: string | null | undefined) {
  * switches views in a transition, so the old screen stays up until the new one is complete instead of a skeleton
  * flashing while these two arrive.
  */
-export function useReviewDataReady(threadsSession: string | null, viewedSession: string | null) {
+export function useReviewDataReady(threadsSession: string | null, viewedSession: string | null, guideSession: string | null) {
   useSuspenseQueries({
     queries: [
+      { queryKey: ['guide', guideSession], queryFn: () => (guideSession ? tauri.getGuide(guideSession) : Promise.resolve(null)) },
       { queryKey: ['threads', threadsSession], queryFn: () => (threadsSession ? fetchThreads(threadsSession) : Promise.resolve([])) },
       { queryKey: ['viewed', viewedSession], queryFn: () => (viewedSession ? tauri.listViewed(viewedSession) : Promise.resolve([])) },
     ],

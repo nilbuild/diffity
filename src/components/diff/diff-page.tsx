@@ -118,7 +118,7 @@ export function DiffPage(props: DiffPageProps) {
 
   const reviewsEnabled = !!info?.capabilities?.reviews;
   const sessionId = info?.sessionId ?? null;
-  useReviewDataReady(reviewsEnabled ? sessionId : null, sessionId);
+  useReviewDataReady(reviewsEnabled ? sessionId : null, sessionId, reviewsEnabled ? sessionId : null);
   useUncommittedPathsReady(!!uncommittedTwin(refParam));
   const { data: serverThreads, isFetched: threadsFetched } = useReviewThreads(reviewsEnabled ? sessionId : null);
   const allThreads = reviewsEnabled && serverThreads ? serverThreads : NO_THREADS;

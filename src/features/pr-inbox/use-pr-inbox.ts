@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import * as tauri from '../../lib/tauri';
 import { parseGitHubRemote } from '../../lib/api';
 import { useGitHubAuth } from '../../hooks/use-repo-state';
@@ -38,6 +38,7 @@ export function useLocalClones(): Map<string, string> {
   const paths = (recent ?? []).map((repo) => repo.path);
   const { data } = useQuery({
     queryKey: ['recent-remotes', paths],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const remotes = await Promise.all(paths.map((path) => tauri.repoRemoteUrls(path).catch(() => [])));
       const clones = new Map<string, string>();

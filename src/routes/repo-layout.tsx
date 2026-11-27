@@ -32,6 +32,7 @@ import { activateRepoCache, rememberLocation, rememberTaskLocation } from '../li
 import { useBranches, useGitHubPr, useGitStatus, useRememberBranchPr } from '../hooks/use-repo-state';
 import { useUncommittedPaths } from '../components/layout/diff-context-bar';
 import { useRepoThreads } from '../hooks/use-repo-threads';
+import { useEditorNameState } from '../hooks/use-editor-name';
 
 function repoName(repoPath: string) {
   return repoPath.split('/').filter(Boolean).pop() ?? 'repository';
@@ -146,6 +147,7 @@ function RepoPrefetch() {
   useGitHubPr();
   useUncommittedPaths();
   useRememberBranchPr();
+  useEditorNameState();
   return null;
 }
 

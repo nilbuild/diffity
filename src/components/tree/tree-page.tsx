@@ -13,7 +13,7 @@ import {
   treeEntriesOptions,
 } from '../../queries/tree';
 import { useTheme } from '../../hooks/use-theme';
-import { useReviewThreads } from '../../hooks/use-review-threads';
+import { useReviewDataReady, useReviewThreads } from '../../hooks/use-review-threads';
 import { useCommentActions } from '../../hooks/use-comment-actions';
 import { isThreadResolved, GENERAL_THREAD_FILE_PATH } from '../comments/types';
 import type { CommentThread } from '../comments/types';
@@ -155,6 +155,7 @@ export function TreePage() {
   const { data: treeData } = useSuspenseQuery(treePathsOptions());
   const { data: info } = useSuspenseQuery(treeInfoOptions());
   const sessionId = info?.sessionId ?? null;
+  useReviewDataReady(sessionId, null, null);
   const { data: threads = [], isFetched: threadsFetched } = useReviewThreads(sessionId);
   const commentActions = useCommentActions(sessionId, !!sessionId);
 
