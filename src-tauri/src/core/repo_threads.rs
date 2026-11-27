@@ -221,6 +221,9 @@ pub fn ref_label(repo: &Path, r: &str) -> String {
             None => format!("Commit {short}"),
         };
     }
+    if let Some(number) = crate::core::review_copy::viewed_pr_number(r) {
+        return format!("Pull request #{number}");
+    }
     if let Some((base, head)) = r.split_once("...").or_else(|| r.split_once("..")) {
         let head = if head.is_empty() { "HEAD" } else { head };
         return format!("{} → {}", short_ref(base), short_ref(head));
@@ -422,6 +425,7 @@ deleted file mode 100644
         assert_eq!(ref_label(repo, "work"), "Uncommitted changes");
         assert_eq!(ref_label(repo, TREE_REF), "Files");
         assert_eq!(ref_label(repo, "main...feature"), "main → feature");
+        assert_eq!(ref_label(repo, "origin/main...refs/diffity/pr/12"), "Pull request #12");
         assert_eq!(
             ref_label(repo, "7081c9ac6589dd4011977f33f19ecd3164871cdf..HEAD"),
             "7081c9a → HEAD"

@@ -5,6 +5,7 @@ import type { CommentThread, CommentAuthor, CommentSide, Comment, SubmitOptions 
 import * as tauri from './tauri';
 import type { BinarySide, DiffFileSummary, PullRequest, Thread, ThreadSnapshot, Comment as BackendComment, TreeEntry } from './types';
 import { TREE_REF } from './types';
+import { viewedPrNumber } from './pr-ref';
 
 dayjs.extend(relativeTime);
 
@@ -120,6 +121,10 @@ export function descriptionForRef(ref: string): string {
   const commit = parseCommitRef(ref);
   if (commit) {
     return `Commit ${commit.slice(0, 7)}`;
+  }
+  const pr = viewedPrNumber(ref);
+  if (pr !== null) {
+    return `Pull request #${pr}`;
   }
   if (ref.includes('..')) {
     const [base, head] = ref.split(/\.{2,3}/);
