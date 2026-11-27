@@ -46,6 +46,7 @@ import { useEditorName } from '../../hooks/use-editor-name';
 import { handleCopyShortcut } from '../../lib/file-copy';
 import { useRestoredScroll, useViewState } from '../../lib/view-state';
 import { useRepoPath } from '../../hooks/use-repo';
+import { ViewedPrFilesNotice } from '../../features/pr/viewed-pr-files-notice';
 import { requestSearchFocus } from '../../features/code-search/code-search';
 import type { SearchTarget } from '../../features/code-search/sidebar-search';
 import { chord } from '../../lib/shortcuts';
@@ -483,6 +484,7 @@ export function TreePage() {
         />
 
         <main ref={mainRef} className='flex-1 min-w-0 overflow-y-auto px-6 pt-4 pb-8'>
+          <ViewedPrFilesNotice />
           <PathComments
             pathKey={pathKey}
             threads={pathThreads}

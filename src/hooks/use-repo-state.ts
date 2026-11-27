@@ -53,6 +53,15 @@ export function useGitHubAuth() {
 }
 
 /** The open pull request for the current branch (null when signed out, no GitHub remote or no PR). */
+export function usePrNotOnDisk(ref: string | null | undefined): number | null {
+  const number = viewedPrNumber(ref);
+  const { details } = useGitHubPr();
+  if (number === null || details?.prNumber === number) {
+    return null;
+  }
+  return number;
+}
+
 export function useGitHubPr() {
   const { hasRemote, pending: remotePending } = useGitHubRemote();
   const status = useGitStatus();

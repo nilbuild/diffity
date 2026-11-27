@@ -53,7 +53,7 @@ import { Workspace } from '../layout/title-bar';
 import { ReviewStateProvider } from '../../features/review/review-state';
 import { useViewedFiles } from '../../hooks/use-viewed-files';
 import type { SinceViewedInfo } from './since-viewed';
-import { useDiffPr, useOwnPr } from '../../hooks/use-repo-state';
+import { useDiffPr, useOwnPr, usePrNotOnDisk } from '../../hooks/use-repo-state';
 import { prDiffRef, uncommittedTwin } from '../layout/ref-menu';
 import { openCommitDialog } from '../../features/pr/commit-dialog';
 import { BookIcon, ChangesIcon, ChevronDownIcon, ChevronUpIcon, CollapseAllIcon, CopyIcon, ExpandAllIcon, EyeOffIcon, GitCommitIcon, GitHubIcon, GitPullRequestIcon, PushIcon, RefreshIcon, SendIcon, SparkleIcon, SplitViewIcon, UnifiedViewIcon } from '../ui/icon';
@@ -143,6 +143,7 @@ export function DiffPage(props: DiffPageProps) {
   const { isStale, resetStaleness } = useDiffStaleness(rawDiff?.fingerprint, refParam, showIgnored, !!info?.capabilities?.staleness);
   const { details: githubDetails, viewing: viewingPr } = useDiffPr(refParam);
   const ownPr = useOwnPr(githubDetails);
+  const prNotOnDisk = usePrNotOnDisk(refParam);
   const sinceViewedFiles = useMemo(() => {
     const map = new Map<string, SinceViewedInfo>();
     if (!sessionId) {
@@ -463,7 +464,8 @@ export function DiffPage(props: DiffPageProps) {
       const params = new URLSearchParams({ path: target.path, type: 'file', line: String(target.line) });
       navigate(`${base}/tree?${params.toString()}`);
       const inDiff = diff?.files.some((file) => getFilePath(file) === target.path);
-      toast(inDiff ? 'That line isn’t part of the diff, so it opened in Files' : 'That file has no changes here, so it opened in Files', {
+      const where = prNotOnDisk !== null ? `Files, which shows your branch, not #${prNotOnDisk}` : 'Files';
+      toast(inDiff ? `That line isn’t part of the diff, so it opened in ${where}` : `That file has no changes here, so it opened in ${where}`, {
         action: { label: 'Back to Diff', onClick: () => navigate(back) },
       });
       return;
@@ -479,7 +481,7 @@ export function DiffPage(props: DiffPageProps) {
     setActiveFile(target.path);
     diffViewRef.current?.revealFile(target.path);
     focusGuideLine({ path: target.path, line: target.line, side: 'new' });
-  }, [diff, location.pathname, location.search, navigate, setActiveFile]);
+  }, [diff, location.pathname, location.search, navigate, setActiveFile, prNotOnDisk]);
 
   const handleScrollToThread = useCallback((threadId: string, filePath: string) => {
     setActiveFile(filePath);

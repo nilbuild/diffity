@@ -58,6 +58,7 @@ import { SinceViewedBadge, SinceViewedDiff, type SinceViewedInfo } from './since
 import { CodeScrollbar } from './code-scroll';
 import { useTypography } from '../../lib/typography';
 import { chord } from '../../lib/shortcuts';
+import { usePrNotOnDisk } from '../../hooks/use-repo-state';
 
 /** Cards that scroll straight past are never highlighted: work starts once a card has stayed mounted this long. */
 const HIGHLIGHT_DELAY_MS = 120;
@@ -312,6 +313,7 @@ function FileCard(props: FileCardProps) {
   }, [file, filePath, onRevert]);
 
   const editorName = useEditorName();
+  const notOnDisk = usePrNotOnDisk(baseRef);
   const handleOpenInEditor = useCallback(() => {
     const firstLine = file.hunks[0]?.newStart;
     openInEditor(filePath, file.status === 'deleted' ? undefined : firstLine).catch((error) => {
@@ -775,7 +777,7 @@ function FileCard(props: FileCardProps) {
               path={filePath}
               viewRef={baseRef ?? 'work'}
               editorName={editorName}
-              onOpenInEditor={file.status !== 'deleted' ? handleOpenInEditor : null}
+              onOpenInEditor={file.status !== 'deleted' && notOnDisk === null ? handleOpenInEditor : null}
               onRevert={canRevert && view !== 'staged' ? () => setConfirmRevertFile(true) : null}
               staging={canRevert ? { view, onStage: () => void handleStageFile(true), onUnstage: () => void handleStageFile(false) } : null}
               onShowFullFile={!heldBack && !loadingPatch && hasHiddenLines ? () => void handleShowFullFile() : null}

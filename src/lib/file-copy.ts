@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import * as tauri from './tauri';
 import { getRepoPath, parseCommitRef } from './api';
 import { queryClient } from './query-client';
+import { viewedPrNumber } from './pr-ref';
 import { filePatchOptions } from '../queries/diff';
 
 const LARGE_BYTES = 1024 * 1024;
@@ -18,6 +19,10 @@ export function contentsLabel(ref: string | null | undefined): string {
     return `Copy contents at ${commit.slice(0, 7)}`;
   }
   const head = ref.split(/\.{2,3}/)[1];
+  const viewed = viewedPrNumber(ref);
+  if (viewed !== null) {
+    return `Copy contents at PR #${viewed}`;
+  }
   if (head && head !== 'HEAD') {
     return `Copy contents at ${/^[0-9a-f]{8,40}$/i.test(head) ? head.slice(0, 7) : head}`;
   }
