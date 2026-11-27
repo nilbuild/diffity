@@ -11,6 +11,7 @@ import { agentMeta } from '../../features/claude/agents';
 import { usePullRequests } from '../../features/pr/pull-requests-dialog';
 import { checkoutPullRequest, closeReview, openPullRequestIn, openViewedReview, reviewEnded, useViewedPrs } from '../../features/pr/pr-checkout';
 import { prViewRefFor } from '../../lib/pr-ref';
+import { WorkingBadge } from '../ui/working-badge';
 import { BranchSwitcher } from '../../features/pr/branch-switcher';
 import { useEditorNameState } from '../../hooks/use-editor-name';
 import { TREE_REF } from '../../lib/types';
@@ -41,7 +42,7 @@ import { CompareForm } from './compare-form';
 import { useRestoredScroll, useViewState } from '../../lib/view-state';
 import { useNavigate } from 'react-router';
 import { clearSkippedView, diffRefOf, useSkippedView } from '../../features/welcome/resume';
-import { commentOf, runLabel, runViewLabel, showRun, useRunningRuns } from '../../features/claude/claude-runner';
+import { commentOf, runLabel, runVerb, runViewLabel, showRun, useRunningRuns } from '../../features/claude/claude-runner';
 import { sameView } from '../../features/claude/conversation';
 
 interface DashboardProps {
@@ -255,18 +256,6 @@ function ContinueView(props: { repoPath: string }) {
   );
 }
 
-/** An agent at work on this item: the same words as the status pill, with its spinner. */
-function Working(props: { label: string }) {
-  const { label } = props;
-
-  return (
-    <span className="inline-flex items-center gap-1.5 text-xs text-claude">
-      <Spinner className="w-3 h-3" />
-      {label}
-    </span>
-  );
-}
-
 export function Dashboard(props: DashboardProps) {
   const { onNavigate } = props;
   const nav = useRepoNav();
@@ -302,6 +291,10 @@ export function Dashboard(props: DashboardProps) {
   const workingOn = (ref: string) => {
     const run = runOn(ref);
     return run ? runLabel(run.action, agentMeta(run.agentId ?? 'claude').short, !!run.context.conversation) : null;
+  };
+  const verbOn = (ref: string) => {
+    const run = runOn(ref);
+    return run ? runVerb(run.action, !!run.context.conversation) : null;
   };
   const heroWorking = (ref: string) => {
     const run = runOn(ref);
@@ -532,15 +525,18 @@ export function Dashboard(props: DashboardProps) {
                           icon={item.icon}
                           title={item.title}
                           meta={
-                            workingOn(item.ref) ? (
-                              <Working label={workingOn(item.ref)!} />
-                            ) : threadGroups.has(item.ref) ? (
+                            threadGroups.has(item.ref) ? (
                               `${item.eyebrow} · ${threadGroups.get(item.ref)?.count} open comment${threadGroups.get(item.ref)?.count === 1 ? '' : 's'}`
                             ) : (
                               item.eyebrow
                             )
                           }
-                          stats={item.summary ? <StatCell additions={item.summary.additions} deletions={item.summary.deletions} bar={<DiffStatBar additions={item.summary.additions} deletions={item.summary.deletions} />} /> : item.summaryLoading && <Skeleton className="w-24 h-3" />}
+                          stats={
+                            <span className="flex items-center gap-3">
+                              {verbOn(item.ref) && <WorkingBadge label={verbOn(item.ref)!} />}
+                              {item.summary ? <StatCell additions={item.summary.additions} deletions={item.summary.deletions} bar={<DiffStatBar additions={item.summary.additions} deletions={item.summary.deletions} />} /> : item.summaryLoading && <Skeleton className="w-24 h-3" />}
+                            </span>
+                          }
                           onClick={() => onNavigate(item.ref)}
                           tooltip={item.action}
                           actions={[
@@ -568,7 +564,7 @@ export function Dashboard(props: DashboardProps) {
                       {openReviews.map((pr) => {
                         const ref = reviewRef(pr);
                         const comments = ref ? threadGroups.get(ref)?.count ?? 0 : 0;
-                        const working = ref ? workingOn(ref) : null;
+                        const working = ref ? verbOn(ref) : null;
                         const ended = reviewEnded(pr);
                         return (
                           <ListRow
@@ -576,19 +572,16 @@ export function Dashboard(props: DashboardProps) {
                             icon={ended === 'Merged' ? <GitMergeIcon size="sm" className="text-text-muted" /> : <GitPullRequestIcon size="sm" className={ended ? 'text-text-muted' : 'text-added'} />}
                             title={pr.title}
                             meta={
-                              working ? (
-                                <Working label={working} />
-                              ) : (
-                                <>
-                                  <span className="tabular-nums">#{pr.number}</span>
-                                  {pr.author && <><span aria-hidden>·</span><span className="truncate">{pr.author}</span></>}
-                                  {comments > 0 && <><span aria-hidden>·</span><span className="shrink-0">{comments} open comment{comments === 1 ? '' : 's'}</span></>}
-                                  {ended && <span className="shrink-0 px-1.5 rounded-full bg-fill text-[10px] font-medium text-text-secondary" title={`${ended} on GitHub. Diffity closes this review a week later; your comments are kept.`}>{ended}</span>}
-                                </>
-                              )
+                              <>
+                                <span className="tabular-nums">#{pr.number}</span>
+                                {pr.author && <><span aria-hidden>·</span><span className="truncate">{pr.author}</span></>}
+                                {comments > 0 && <><span aria-hidden>·</span><span className="shrink-0">{comments} open comment{comments === 1 ? '' : 's'}</span></>}
+                                {ended && <span className="shrink-0 px-1.5 rounded-full bg-fill text-[10px] font-medium text-text-secondary" title={`${ended} on GitHub. Diffity closes this review a week later; your comments are kept.`}>{ended}</span>}
+                              </>
                             }
                             stats={
                               <span className="flex items-center gap-2">
+                                {working && <WorkingBadge label={working} />}
                                 {(pr.additions > 0 || pr.deletions > 0) && <StatCell additions={pr.additions} deletions={pr.deletions} bar={<DiffStatBar additions={pr.additions} deletions={pr.deletions} />} />}
                                 <button
                                   onClick={(event) => {

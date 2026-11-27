@@ -33,6 +33,7 @@ import { RepoBadge } from '../../features/welcome/repo-badge';
 import { setRailProjects } from '../../features/groups/project-directory';
 import { clearLinkedChanges, setProjectOpener, useLinkedChanges } from '../../features/groups/linked-changes';
 import { KeyLabel } from '../ui/key-label';
+import { ActivityButton } from '../../features/claude/activity-button';
 
 const RailContext = createContext(false);
 
@@ -747,6 +748,7 @@ function ActivityRail() {
         </div>
       )}
       <div data-tauri-drag-region className="flex-1 w-full" />
+      <ActivityButton tooltip={(title, detail) => <RailTooltip title={title} detail={detail} />} />
       <HelpButton />
       <div className="group relative w-full flex justify-center pb-3">
         <button

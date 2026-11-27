@@ -86,6 +86,7 @@ export interface RunEnd {
   repoPath: string;
   outcome: RunOutcome;
   actionKind: ClaudeAction['kind'];
+  run: ClaudeRun;
 }
 
 export interface RunStart {
@@ -184,6 +185,33 @@ export function runLabel(action: ClaudeAction, name: string, conversation = fals
     case 'reviewFeedback':
       return `${name} is working through your review`;
   }
+}
+
+export function runVerb(action: ClaudeAction, conversation = false): string {
+  if (conversation) {
+    return 'Working';
+  }
+  switch (action.kind) {
+    case 'review':
+      return 'Reviewing';
+    case 'guide':
+      return 'Writing a guide';
+    case 'chat':
+      return 'Making changes';
+    case 'resolve':
+      if (action.threadIds && action.threadIds.length > 0) {
+        return `Fixing ${action.threadIds.length} comment${action.threadIds.length === 1 ? '' : 's'}`;
+      }
+      return action.threadId ? 'Fixing a comment' : 'Resolving';
+    case 'thread':
+      return 'Replying';
+    case 'reviewFeedback':
+      return 'Addressing review';
+  }
+}
+
+export function isTaskRun(repoPath: string): boolean {
+  return isTaskPath(repoPath);
 }
 
 const REPLY_TITLE = 'Reply to thread';
@@ -666,7 +694,7 @@ function diffOnScreen(repoPath: string, ref: string): boolean {
 }
 
 /** Whether the view of `ref` is on screen: the file browser for the tree, else that diff. */
-function viewOnScreen(repoPath: string, ref: string): boolean {
+export function viewOnScreen(repoPath: string, ref: string): boolean {
   if (ref === TREE_REF) {
     return window.location.hash.replace(/^#/, '').split('?')[0] === `${repoBase(repoPath)}/tree`;
   }
@@ -1024,10 +1052,11 @@ async function runToEnd(run: ClaudeRun) {
     const meta = agentId ? agentMeta(agentId) : null;
     showFailure(`Could not start ${meta?.short ?? 'the agent'}`, toFailure(error), meta, againAction(run.id));
   } finally {
-    const outcome = useClaude.getState().runs.find((item) => item.id === run.id)?.outcome ?? 'failed';
+    const latest = useClaude.getState().runs.find((item) => item.id === run.id) ?? run;
+    const outcome = latest.outcome ?? 'failed';
     removeRun(run.id);
     for (const listener of runEndListeners) {
-      listener({ repoPath: run.context.repoPath, outcome, actionKind: run.action.kind });
+      listener({ repoPath: run.context.repoPath, outcome, actionKind: run.action.kind, run: latest });
     }
     schedule();
   }
