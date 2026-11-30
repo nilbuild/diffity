@@ -100,7 +100,7 @@ function StatLine(props: { summary: DiffSummary }) {
   const { summary } = props;
 
   return (
-    <span className="inline-flex items-center gap-2.5 text-xs tabular-nums">
+    <span className="inline-flex shrink-0 items-center gap-2.5 whitespace-nowrap text-xs tabular-nums">
       <span className="text-text-secondary">{summary.files} file{summary.files === 1 ? '' : 's'}</span>
       {summary.additions > 0 && <span className="font-mono text-diff-added">+{summary.additions}</span>}
       {summary.deletions > 0 && <span className="font-mono text-diff-deleted">−{summary.deletions}</span>}
