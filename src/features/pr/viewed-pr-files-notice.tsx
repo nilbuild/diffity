@@ -6,7 +6,7 @@ import { viewedPrNumber } from '../../lib/pr-ref';
 import { buttonGhost } from '../../components/ui/button-styles';
 import { XIcon } from '../../components/ui/icon';
 import { cn } from '../../lib/cn';
-import { checkoutPullRequest } from './pr-checkout';
+import { CheckoutMenu } from './checkout-menu';
 
 function lastDiffRef(repoPath: string): string | null {
   const location = lastViewLocationFor(repoPath, 'diff');
@@ -17,7 +17,7 @@ function lastDiffRef(repoPath: string): string | null {
 }
 
 const barClass = 'mb-3 flex items-center gap-2 h-9 px-3 rounded-lg border border-border bg-bg-secondary text-[13px] text-text-secondary';
-const actionClass = cn(buttonGhost, 'h-6 px-2 text-xs text-text');
+const actionClass = cn(buttonGhost, 'px-2 text-xs text-text');
 
 export function ViewedPrFilesNotice(props: { pr: number | null; onShowPr: (number: number | null) => void }) {
   const { pr, onShowPr } = props;
@@ -34,7 +34,7 @@ export function ViewedPrFilesNotice(props: { pr: number | null; onShowPr: (numbe
       <div className={barClass}>
         <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-accent" aria-hidden />
         <span className="min-w-0 flex-1 truncate" title="Read from the pull request’s commits, not from disk. Comments go on its diff.">
-          Files of pull request #{pr}, read-only. Check it out to edit them.
+          Files of pull request #{pr}, read-only.
         </span>
         {prRef && (
           <button onClick={() => nav.toDiff(prRef)} className={actionClass}>
@@ -44,13 +44,7 @@ export function ViewedPrFilesNotice(props: { pr: number | null; onShowPr: (numbe
         <button onClick={() => onShowPr(null)} className={actionClass} title="Browse the files on disk">
           Show {branch}
         </button>
-        <button
-          onClick={() => void checkoutPullRequest(nav.repoPath, `#${pr}`, nav, prRef ?? undefined)}
-          className={actionClass}
-          title="Check out its branch to edit, run or comment on its files"
-        >
-          Check out
-        </button>
+        <CheckoutMenu repoPath={nav.repoPath} number={pr} stayOn={prRef ?? undefined} title="Edit, run or comment on its files" />
       </div>
     );
   }
@@ -71,7 +65,7 @@ export function ViewedPrFilesNotice(props: { pr: number | null; onShowPr: (numbe
       <button onClick={() => nav.toDiff(ref)} className={actionClass}>
         Back to #{notOnDisk}
       </button>
-      <button onClick={() => setHidden(true)} className={cn(buttonGhost, 'h-6 w-6 p-0 justify-center')} aria-label="Dismiss">
+      <button onClick={() => setHidden(true)} className={cn(buttonGhost, 'w-7 p-0 justify-center')} aria-label="Dismiss">
         <XIcon size="xs" />
       </button>
     </div>

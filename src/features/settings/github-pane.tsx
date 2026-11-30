@@ -10,13 +10,14 @@ import {
   PreferencesRow,
   SettingsButton,
   StatusBadge,
+  Switch,
   settingsInputClass,
 } from './preferences';
 import { CheckIcon, GitHubIcon, KeyIcon } from '../../components/ui/icon';
 import { Skeleton } from '../../components/ui/skeleton';
 import { keychainName } from '../../lib/platform';
 import { SegmentedToggle } from '../../components/ui/segmented-toggle';
-import { PR_OPEN_SETTING, type PrOpenMode } from '../pr/pr-checkout';
+import { useAutoWorktree, usePrWorkMode } from '../pr/pr-checkout';
 
 function useAuthChanged() {
   const queryClient = useQueryClient();
@@ -175,33 +176,37 @@ function AccountCard(props: { status: GithubAuthStatus; onSwitch: () => void }) 
   );
 }
 
-function PrOpenRow() {
-  const client = useQueryClient();
-  const { data, isPending } = useQuery({ queryKey: ['setting', PR_OPEN_SETTING], queryFn: () => tauri.getSetting(PR_OPEN_SETTING) });
-  const mode: PrOpenMode = data === 'checkout' ? 'checkout' : 'view';
-  const save = (value: PrOpenMode) => {
-    client.setQueryData(['setting', PR_OPEN_SETTING], value);
-    void tauri.setSetting(PR_OPEN_SETTING, value).catch(() => undefined);
-  };
+function PrWorkRow() {
+  const { mode, pending, save } = usePrWorkMode();
 
   return (
     <PreferencesRow
-      label="Opening a pull request"
-      hint={mode === 'view'
-        ? 'Shows it without switching your branch, so your changes and running agents are left alone. Check out is one click away.'
-        : 'Checks out its branch in this folder, as git would. Asks first if you have uncommitted changes.'}
+      label="When I work on a pull request"
+      hint={mode === 'worktree'
+        ? 'Opens it in a worktree, so your branch and changes stay as they are. Pull requests always open read-only first.'
+        : 'Checks out its branch in this folder, as git would. Asks first if you have uncommitted changes. Pull requests always open read-only first.'}
     >
-      {isPending ? <Skeleton className="w-[150px] h-7 rounded-md" /> : (
+      {pending ? <Skeleton className="w-[190px] h-7 rounded-md" /> : (
         <SegmentedToggle
           value={mode}
           onChange={save}
           labelClassName="text-xs"
           options={[
-            { value: 'view', label: 'View it' },
-            { value: 'checkout', label: 'Check it out' },
+            { value: 'worktree', label: 'Open in worktree' },
+            { value: 'checkout', label: 'Check out' },
           ]}
         />
       )}
+    </PreferencesRow>
+  );
+}
+
+function AutoWorktreeRow() {
+  const { always, pending, save } = useAutoWorktree();
+
+  return (
+    <PreferencesRow label="Worktree for agent edits" hint="When the agent needs to edit a read-only pull request, open it in a worktree without asking.">
+      {pending ? <Skeleton className="w-[30px] h-[18px] rounded-full" /> : <Switch checked={always} label="Worktree for agent edits" onChange={save} />}
     </PreferencesRow>
   );
 }
@@ -253,7 +258,8 @@ export function GitHubPane() {
         {(!signedIn || switching) && <SignInRows onSignedIn={() => setSwitching(false)} />}
       </PreferencesGroup>
       <PreferencesGroup label="Pull requests">
-        <PrOpenRow />
+        <PrWorkRow />
+        <AutoWorktreeRow />
       </PreferencesGroup>
       <PreferencesGroup label="What it is used for">
         <ul className="flex flex-col gap-1.5 pt-1.5 text-[12px] text-text-secondary">

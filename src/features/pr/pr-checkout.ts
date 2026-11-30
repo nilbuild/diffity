@@ -8,11 +8,16 @@ import { toGitHubDetails } from '../../lib/api';
 import { queryClient } from '../../lib/query-client';
 import { repoInfoOptions } from '../../queries/info';
 import { openSettingsAt } from '../../lib/ui-store';
-import type { GitStatus, PullRequest, PullResult, StashResult, ViewedPr } from '../../lib/types';
+import type { GitStatus, PullRequest, PullResult, StashResult, Task, ViewedPr } from '../../lib/types';
 import { prBaseFor, prRefFor, prViewRefFor, viewedPrNumber } from '../../lib/pr-ref';
-import { openRepoAt, shortPath } from '../welcome/recent-repos';
-import { runsOnCheckout, useClaude } from '../claude/claude-runner';
+import { openRepoAt } from '../welcome/recent-repos';
+import { runsOnCheckout, stopRun, useClaude } from '../claude/claude-runner';
+import { sendChatMessage } from '../claude/chat-send';
+import type { RunPick } from '../claude/model-setting';
+import { openClaudeCard, openClaudePanel, type ClaudeCard } from '../claude/panel-store';
 import { laneOf } from '../claude/run-queue';
+import { TASKS_KEY, isPrTask, parentPathOf, taskForPath } from '../tasks/tasks';
+import { openTask } from '../tasks/task-menu';
 
 export interface ReturnPoint {
   branch: string | null;
@@ -27,6 +32,8 @@ export type CheckoutGuard =
   | { kind: 'checkout'; repoPath: string; input: string; label: string; status: GitStatus; viewing: boolean }
   | { kind: 'back'; repoPath: string; point: ReturnPoint; status: GitStatus }
   | { kind: 'branch'; repoPath: string; branch: string; status: GitStatus }
+  | { kind: 'review'; repoPath: string; number: number; proceed: () => void }
+  | { kind: 'worktree'; repoPath: string; input: string; number: number; task: Task; stayOn?: string }
   | { kind: 'agents'; repoPath: string; target: string; count: number; queued: number; editing: boolean; proceed: () => void };
 
 /** What opening a pull request is doing, shown in place of the diff of the repository it runs in. */
@@ -279,21 +286,77 @@ export async function autoSyncPrComments(repoPath: string, pr: PrTarget, ref?: s
   useCommentSync.setState((state) => ({ fresh: state.fresh + result.pulled }));
 }
 
-export const PR_OPEN_SETTING = 'pr.open';
-export type PrOpenMode = 'view' | 'checkout';
+export const PR_WORK_SETTING = 'pr.work';
+export const PR_AUTO_WORKTREE_SETTING = 'pr.autoWorktree';
+export type PrWorkMode = 'worktree' | 'checkout';
 
-export async function prOpenMode(): Promise<PrOpenMode> {
-  const value = await tauri.getSetting(PR_OPEN_SETTING).catch(() => null);
-  return value === 'checkout' ? 'checkout' : 'view';
+const WORK_MODE_KEY = ['pr-work-mode'];
+const AUTO_WORKTREE_KEY = ['pr-auto-worktree'];
+
+async function readWorkMode(): Promise<PrWorkMode> {
+  const value = await tauri.getSetting(PR_WORK_SETTING).catch(() => null);
+  if (value === 'worktree' || value === 'checkout') {
+    return value;
+  }
+  const legacy = await tauri.getSetting('pr.open').catch(() => null);
+  return legacy === 'checkout' ? 'checkout' : 'worktree';
+}
+
+export function usePrWorkMode() {
+  const { data, isPending } = useQuery({ queryKey: WORK_MODE_KEY, queryFn: readWorkMode, staleTime: Infinity });
+  const save = (value: PrWorkMode) => {
+    queryClient.setQueryData(WORK_MODE_KEY, value);
+    void tauri.setSetting(PR_WORK_SETTING, value).catch(() => undefined);
+  };
+  return { mode: data ?? 'worktree', pending: isPending, save };
+}
+
+export function useAutoWorktree() {
+  const { data, isPending } = useQuery({
+    queryKey: AUTO_WORKTREE_KEY,
+    queryFn: () => tauri.getSetting(PR_AUTO_WORKTREE_SETTING).then((value) => value === '1').catch(() => false),
+    staleTime: Infinity,
+  });
+  const save = (value: boolean) => {
+    queryClient.setQueryData(AUTO_WORKTREE_KEY, value);
+    void tauri.setSetting(PR_AUTO_WORKTREE_SETTING, value ? '1' : '0').catch(() => undefined);
+  };
+  return { always: data ?? false, pending: isPending, save };
 }
 
 type PrNav = { toDiff: ToDiff; navigate: NavigateFunction };
 
-export async function openPullRequestIn(repoPath: string, input: string, nav: PrNav) {
-  if ((await prOpenMode()) === 'checkout') {
-    await checkoutPullRequest(repoPath, input, nav);
-    return;
+async function liveWorktree(repoPath: string, number: number): Promise<Task | null> {
+  const tasks = await queryClient.fetchQuery({ queryKey: TASKS_KEY, queryFn: () => tauri.listTasks(null), staleTime: 30_000 }).catch(() => [] as Task[]);
+  const parent = parentPathOf(tasks, repoPath);
+  return tasks.find((task) => isPrTask(task) && task.prNumber === number && task.repoPath === parent && !task.archivedAt) ?? null;
+}
+
+async function prWorktreeAt(path: string): Promise<Task | null> {
+  const tasks = await queryClient.fetchQuery({ queryKey: TASKS_KEY, queryFn: () => tauri.listTasks(null), staleTime: 0 }).catch(() => [] as Task[]);
+  const clean = (value: string) => value.replace(/\/+$/, '');
+  return tasks.find((task) => isPrTask(task) && !task.archivedAt && clean(task.path) === clean(path)) ?? null;
+}
+
+async function goToWorktree(task: Task, nav: PrNav): Promise<void> {
+  toast.info(`#${task.prNumber} is open in its worktree`);
+  await openTask(task, nav.navigate);
+}
+
+async function openLiveWorktree(repoPath: string, input: string, nav: PrNav): Promise<boolean> {
+  const number = prNumberOf(labelFor(input));
+  if (number === null) {
+    return false;
   }
+  const task = await liveWorktree(repoPath, number);
+  if (!task) {
+    return false;
+  }
+  await goToWorktree(task, nav);
+  return true;
+}
+
+export async function openPullRequestIn(repoPath: string, input: string, nav: PrNav) {
   await viewPullRequest(repoPath, input, nav);
 }
 
@@ -310,6 +373,9 @@ async function signedIn(action: string): Promise<boolean> {
 
 export async function viewPullRequest(repoPath: string, input: string, nav: PrNav) {
   const label = labelFor(input);
+  if (await openLiveWorktree(repoPath, input, nav)) {
+    return;
+  }
   if (!(await signedIn('open'))) {
     return;
   }
@@ -372,12 +438,37 @@ export function reviewEnded(pr: ViewedPr): 'Merged' | 'Closed' | null {
   return null;
 }
 
-export function openViewedReview(repoPath: string, pr: ViewedPr, nav: PrNav) {
+export async function openViewedReview(repoPath: string, pr: ViewedPr, nav: PrNav) {
+  if (await openLiveWorktree(repoPath, `#${pr.number}`, nav)) {
+    return;
+  }
+  const checkedOut = await tauri.findPr(repoPath).catch(() => null);
+  if (checkedOut?.number === pr.number) {
+    nav.toDiff(prRefFor(checkedOut));
+    return;
+  }
   if (!pr.baseRef) {
     void viewPullRequest(repoPath, `#${pr.number}`, nav);
     return;
   }
   nav.toDiff(prViewRefFor(pr));
+}
+
+export function useMergeLeftoverReview(repoPath: string, viewed: ViewedPr[] | undefined, checkedOut: number | null) {
+  const leftover = checkedOut !== null && viewed?.some((pr) => pr.number === checkedOut) ? checkedOut : null;
+
+  useEffect(() => {
+    if (leftover === null || reviewRunning(repoPath, leftover)) {
+      return;
+    }
+    void tauri.adoptViewedPr(repoPath, leftover)
+      .then((moved) => {
+        if (moved) {
+          void queryClient.invalidateQueries();
+        }
+      })
+      .catch(() => undefined);
+  }, [repoPath, leftover]);
 }
 
 export function reviewRunning(repoPath: string, number: number): boolean {
@@ -449,11 +540,132 @@ export async function checkoutPullRequest(repoPath: string, input: string, nav: 
       return;
     }
     if (tauri.isAppError(error) && error.code === 'in_worktree') {
-      toast.info(`Opening the worktree of ${label}`, { id, description: shortPath(error.message) });
+      const held = await prWorktreeAt(error.message);
+      if (held) {
+        toast.dismiss(id);
+        useCheckoutState.setState({ guard: { kind: 'worktree', repoPath, input, number: held.prNumber ?? prNumberOf(label) ?? 0, task: held, stayOn } });
+        return;
+      }
+      toast.info(`Opening the worktree of ${label}`, { id });
       void openRepoAt(error.message, nav.navigate, { extra: { pr: input } });
       return;
     }
     toast.error(`Could not check out ${label}`, { id, description: tauri.errorMessage(error) });
+  } finally {
+    stopOpening();
+  }
+}
+
+export function prNumberOf(label: string): number | null {
+  const match = /\d+/.exec(label);
+  return match ? Number(match[0]) : null;
+}
+
+function reviewRunsOf(repoPath: string, number: number) {
+  return useClaude.getState().runs.filter((run) => run.context.repoPath === repoPath && viewedPrNumber(run.ref) === number);
+}
+
+async function stopReviewRuns(repoPath: string, number: number) {
+  await Promise.all(reviewRunsOf(repoPath, number).map((run) => stopRun(run.id)));
+  await new Promise<void>((resolve) => {
+    let unsubscribe = () => {};
+    const finish = () => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    };
+    const timer = setTimeout(finish, 10_000);
+    unsubscribe = useClaude.subscribe(() => {
+      if (reviewRunsOf(repoPath, number).length === 0) {
+        finish();
+      }
+    });
+    if (reviewRunsOf(repoPath, number).length === 0) {
+      finish();
+    }
+  });
+}
+
+export interface OpenWorktreeOptions {
+  stopped?: boolean;
+  auto?: boolean;
+  draft?: { text: string; pick: RunPick; clear: () => void };
+  card?: ClaudeCard;
+}
+
+export async function openPrWorktree(repoPath: string, number: number, nav: PrNav, options: OpenWorktreeOptions = {}): Promise<boolean> {
+  const { stopped = false, auto = false, draft, card } = options;
+  const label = `#${number}`;
+  if (!stopped && reviewRunning(repoPath, number)) {
+    const proceed = () => {
+      useCheckoutState.setState({ guard: null });
+      void stopReviewRuns(repoPath, number).then(() => openPrWorktree(repoPath, number, nav, { ...options, stopped: true }));
+    };
+    useCheckoutState.setState({ guard: { kind: 'review', repoPath, number, proceed } });
+    return false;
+  }
+  if (!(await signedIn('open'))) {
+    return false;
+  }
+  useCheckoutState.setState({
+    guard: null,
+    busy: label,
+    progress: { repoPath, title: `Opening ${label} in a worktree`, step: 'Setting up the worktree…' },
+  });
+  const id = toast.loading(`Opening ${label} in a worktree…`);
+  try {
+    const viewed = await tauri.listViewedPrs(repoPath).then((list) => list.find((item) => item.number === number) ?? null).catch(() => null);
+    const opened = await tauri.openPrWorktree(repoPath, number);
+    const task = opened.task;
+    queryClient.setQueryData<Task[]>(TASKS_KEY, (tasks) => [task, ...(tasks ?? []).filter((item) => item.id !== task.id)]);
+    void queryClient.invalidateQueries();
+    const stayed = viewed?.baseRef && !opened.reviewMoved ? viewed : null;
+    if (auto) {
+      toast.success(`Opened ${label} in a worktree so the agent can edit`, { id });
+    } else {
+      toast.success(opened.created ? `Opened ${label} in a worktree` : `Opened the worktree for ${label}`, {
+        id,
+        description: opened.created ? 'Your branch and changes are untouched.' : undefined,
+      });
+    }
+    if (stayed) {
+      toast.info('Your review stayed in the read-only view', {
+        description: 'Its comments are still there.',
+        action: {
+          label: 'Open it',
+          onClick: () => void openRepoAt(repoPath, nav.navigate, { extra: { ref: prViewRefFor(stayed) } }),
+        },
+      });
+    }
+    await openRepoAt(task.path, nav.navigate, { extra: { ref: task.baseRef } });
+    if (draft) {
+      openClaudePanel();
+      await sendChatMessage({ repoPath: task.path, ref: task.baseRef, text: draft.text, chips: [], pick: draft.pick, queue: false, editing: null });
+      draft.clear();
+    }
+    if (card) {
+      openClaudeCard(card);
+    }
+    return true;
+  } catch (error) {
+    if (tauri.isAppError(error) && error.code === 'in_worktree') {
+      toast.info(`${label} is already in a worktree`, { id });
+      const existing = taskForPath(queryClient.getQueryData<Task[]>(TASKS_KEY) ?? [], error.message);
+      await openRepoAt(error.message, nav.navigate, existing ? { extra: { ref: existing.baseRef } } : undefined);
+      return false;
+    }
+    if (tauri.isAppError(error) && error.code === 'checked_out_here') {
+      toast.info(`${label} is already checked out here`, { id });
+      const pr = await tauri.findPr(repoPath).catch(() => null);
+      if (pr) {
+        const ref = prRefFor(pr);
+        openWhenShown(ref);
+        nav.toDiff(ref);
+      }
+      return false;
+    }
+    toast.error(`Could not open ${label} in a worktree`, { id, description: tauri.errorMessage(error) });
+    return false;
   } finally {
     stopOpening();
   }
