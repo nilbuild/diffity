@@ -4,8 +4,8 @@ import { toast } from 'sonner';
 import * as tauri from '../../lib/tauri';
 import { queryClient } from '../../lib/query-client';
 import { openComments, openSettingsAt } from '../../lib/ui-store';
-import type { AgentAction, AgentInfo, AgentMode, ContextChip, EarlierRun, LinkedProject, SentAs, PermissionDiff, PermissionOption, RepoThread, RunModel, Thread } from '../../lib/types';
-import { getRepoPathOrNull, refForSession } from '../../lib/api';
+import type { AgentAction, AgentInfo, AgentMode, ContextChip, EarlierRun, GitStatus, LinkedProject, SentAs, PermissionDiff, PermissionOption, RepoThread, RunModel, Thread } from '../../lib/types';
+import { getRepoPathOrNull, refForSession, type GitHubDetails } from '../../lib/api';
 import { TREE_REF } from '../../lib/types';
 import { goToGuide, goToThread, viewLabel } from '../../lib/thread-location';
 import type { CommentThread } from '../../components/comments/types';
@@ -659,8 +659,20 @@ function cachedRepoThreads(repoPath: string): RepoThread[] {
 }
 
 /** Label for a run's view, preferring the backend label (it knows commit subjects). */
+function checkedOutPrLabel(repoPath: string, ref: string): string | null {
+  if (!ref.endsWith('...HEAD') || getRepoPathOrNull() !== repoPath) {
+    return null;
+  }
+  const branch = queryClient.getQueryData<GitStatus>(['git-status'])?.branch;
+  if (!branch) {
+    return null;
+  }
+  const number = queryClient.getQueryData<GitHubDetails | null>(['github-details', branch])?.prNumber;
+  return number ? `Pull request #${number}` : null;
+}
+
 export function runViewLabel(repoPath: string, ref: string): string {
-  return cachedRepoThreads(repoPath).find((thread) => thread.ref === ref)?.refLabel ?? viewLabel(ref);
+  return checkedOutPrLabel(repoPath, ref) ?? cachedRepoThreads(repoPath).find((thread) => thread.ref === ref)?.refLabel ?? viewLabel(ref);
 }
 
 function refForThread(repoPath: string, threadId: string): string | null {

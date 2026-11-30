@@ -32,6 +32,7 @@ import {
   HistoryIcon, HomeIcon, KeyboardIcon, MoonIcon, WrapIcon, SparkleIcon, PullIcon, PushIcon, RefreshIcon, RevealIcon, SearchIcon, SettingsIcon, SidebarIcon, StarIcon,
 } from '../../components/ui/icon';
 import { checkForUpdatesAndTell } from '../updates/updater';
+import { runViewLabel } from '../claude/claude-runner';
 import { openClaudeHistory, openClaudePanel } from '../claude/panel-store';
 import { summarizeGitOp, type GitOp } from '../../lib/git-op-summary';
 import {
@@ -243,7 +244,7 @@ function PaletteBody(props: { mode: PaletteMode }) {
           title: thread.excerpt || 'Comment',
           group: 'Comments',
           icon: <CommentIcon size="sm" className={thread.authorType === 'agent' ? 'text-claude' : undefined} />,
-          detail: <span className="font-mono text-[11px] text-text-muted truncate max-w-[220px]">{thread.filePath.split('/').pop()} · {thread.refLabel}</span>,
+          detail: <span className="font-mono text-[11px] text-text-muted truncate max-w-[220px]">{thread.filePath.split('/').pop()} · {runViewLabel(nav.repoPath, thread.ref)}</span>,
           run: () => goToThread(nav.repoPath, { ref: thread.ref, threadId: thread.id }),
         }, `${thread.excerpt} ${thread.filePath} ${thread.authorName}`);
       }

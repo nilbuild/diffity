@@ -27,7 +27,7 @@ import type { ThreadSnapshot } from '../../lib/types';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog';
 import { Skeleton, useRevealClass } from '../../components/ui/skeleton';
 import { changeThreadStatus, deletedToast, deleteThreadWithUndo } from '../../hooks/use-comment-actions';
-import { enqueueClaude, useThreadActivity, useThreadRunLabel } from '../claude/claude-runner';
+import { enqueueClaude, runViewLabel, useThreadActivity, useThreadRunLabel } from '../claude/claude-runner';
 import { agentByName, agentMeta } from '../claude/agents';
 import { useRunPick } from '../claude/model-setting';
 import { useReviewThreads } from '../../hooks/use-review-threads';
@@ -557,7 +557,7 @@ function CommentsPanelBody() {
                 >
                   <ChevronIcon expanded={expanded} />
                   <ViewIcon viewRef={group.ref} />
-                  <span className="text-xs font-medium text-text truncate" title={group.ref}>{group.label}</span>
+                  <span className="text-xs font-medium text-text truncate">{group.ref ? runViewLabel(repoPath, group.ref) : group.label}</span>
                   {isCurrentGroup(group, currentRef) && (
                     <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-fill text-text-secondary shrink-0">This view</span>
                   )}

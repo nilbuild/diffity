@@ -359,7 +359,7 @@ export function Dashboard(props: DashboardProps) {
   const openThreads = (repoThreads ?? []).filter((thread) => isOpenThread(thread) && !thread.otherBranch && !thread.unassigned);
   const threadGroups = new Map<string, { label: string; count: number; claude: number }>();
   for (const thread of openThreads) {
-    const group = threadGroups.get(thread.ref) ?? { label: thread.refLabel, count: 0, claude: 0 };
+    const group = threadGroups.get(thread.ref) ?? { label: runViewLabel(nav.repoPath, thread.ref), count: 0, claude: 0 };
     group.count += 1;
     if (thread.authorType === 'agent') {
       group.claude += 1;
