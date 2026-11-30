@@ -59,6 +59,7 @@ pub struct AgentManager {
     detected: Mutex<Option<DetectCache>>,
     runtimes: std::sync::Mutex<HashMap<String, Slot>>,
     catalogs: Mutex<HashMap<String, ModelCatalog>>,
+    probes: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     working: Arc<AtomicUsize>,
     repo_locks: RepoLocks,
 }
@@ -89,6 +90,7 @@ impl AgentManager {
             detected: Mutex::new(None),
             runtimes: std::sync::Mutex::new(HashMap::new()),
             catalogs: Mutex::new(HashMap::new()),
+            probes: Mutex::new(HashMap::new()),
             working: Arc::new(AtomicUsize::new(0)),
             repo_locks: RepoLocks::default(),
         }
@@ -185,16 +187,16 @@ impl AgentManager {
         let Some(kind) = AgentKind::from_id(agent_id).filter(|k| k.is_enabled()) else {
             return Err(AppError::not_found(format!("unknown agent `{agent_id}`")));
         };
-        let mut cached = self.catalogs.lock().await;
         if !refresh {
-            if let Some(catalog) = cached.get(kind.id()) {
-                return Ok(Some(catalog.clone()));
-            }
-            let store = self.store.clone();
-            let saved = blocking(move || store.get_setting(&kind.models_setting_key())).await?;
-            if let Some(catalog) = saved.and_then(|json| serde_json::from_str::<ModelCatalog>(&json).ok()) {
-                cached.insert(kind.id().to_string(), catalog.clone());
+            if let Some(catalog) = self.known_catalog(kind).await? {
                 return Ok(Some(catalog));
+            }
+        }
+        let probe = self.probes.lock().await.entry(kind.id().to_string()).or_default().clone();
+        let _probing = probe.lock().await;
+        if !refresh {
+            if let Some(catalog) = self.catalogs.lock().await.get(kind.id()) {
+                return Ok(Some(catalog.clone()));
             }
         }
         let detected = self.detected_agents(refresh).await.into_iter().find(|a| a.kind == kind);
@@ -218,7 +220,20 @@ impl AgentManager {
             serde_json::to_string(&catalog).map_err(|e| AppError::internal(e.to_string()))?,
         );
         blocking(move || store.set_setting(&kind.models_setting_key(), &json)).await?;
-        cached.insert(kind.id().to_string(), catalog.clone());
+        self.catalogs.lock().await.insert(kind.id().to_string(), catalog.clone());
+        Ok(Some(catalog))
+    }
+
+    async fn known_catalog(&self, kind: AgentKind) -> Result<Option<ModelCatalog>> {
+        if let Some(catalog) = self.catalogs.lock().await.get(kind.id()) {
+            return Ok(Some(catalog.clone()));
+        }
+        let store = self.store.clone();
+        let saved = blocking(move || store.get_setting(&kind.models_setting_key())).await?;
+        let Some(catalog) = saved.and_then(|json| serde_json::from_str::<ModelCatalog>(&json).ok()) else {
+            return Ok(None);
+        };
+        self.catalogs.lock().await.insert(kind.id().to_string(), catalog.clone());
         Ok(Some(catalog))
     }
 
