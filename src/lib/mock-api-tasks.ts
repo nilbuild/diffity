@@ -17,6 +17,7 @@ export function createTaskMockHandlers(repoPath: string, now: () => string, newI
     const slug = slugify(title);
     return {
       id: newId(),
+      kind: 'task',
       repoPath,
       path: `${WORKTREES}/${repoName}/${slug}`,
       branch: `diffity/${slug}`,
@@ -135,6 +136,25 @@ export function createTaskMockHandlers(repoPath: string, now: () => string, newI
       changed(task.repoPath);
       return null;
     },
+    open_pr_worktree: (args) => {
+      const number = Number(args.number);
+      const task: Task = {
+        ...seed(`Pull request ${number}`, 'idle', 0, 0),
+        kind: 'pr',
+        prNumber: number,
+        prUrl: `https://github.com/demo/tiny-serve/pull/${number}`,
+        branch: `pr-${number}`,
+        path: `${WORKTREES}/${repoName}/pr-${number}`,
+      };
+      tasks.unshift(task);
+      changed(task.repoPath);
+      return { task, created: true, reviewMoved: true };
+    },
+    pr_worktree_status: () => ({ unpushed: 1, dirty: false, behind: 0, canPush: true, reason: null, headLabel: 'demo:feature', localBranch: 'feature', pushTarget: 'demo/feature', merging: false, conflicts: [], ended: null, offline: false, fork: false }),
+    abort_pr_pull: () => null,
+    pr_worktree_patch: () => 'diff --git a/README.md b/README.md\n',
+    push_pr_worktree: () => ({ pushed: 1 }),
+    pull_pr_worktree: () => null,
     task_base_status: () => ({ ahead: 2, behind: 3, dirty: false, merging: false }),
     update_task_from_base: () => ({ conflicts: [] }),
     ship_task_pr: (args) => {

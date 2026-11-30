@@ -138,6 +138,7 @@ export interface Task {
   archivedAt: string | null;
   /** The folder was deleted outside Diffity; restoring recreates it from the branch. */
   missing: boolean;
+  kind: 'task' | 'pr';
 }
 
 export interface NewTask {
@@ -162,6 +163,28 @@ export interface TaskBaseStatus {
   behind: number;
   dirty: boolean;
   merging: boolean;
+}
+
+export interface PrWorktreeStatus {
+  unpushed: number;
+  dirty: boolean;
+  behind: number;
+  canPush: boolean;
+  reason: string | null;
+  headLabel: string;
+  localBranch: string;
+  pushTarget: string;
+  merging: boolean;
+  conflicts: string[];
+  ended: 'merged' | 'closed' | null;
+  offline: boolean;
+  fork: boolean;
+}
+
+export interface OpenedPrWorktree {
+  task: Task;
+  created: boolean;
+  reviewMoved: boolean;
 }
 
 export interface TaskStorage {

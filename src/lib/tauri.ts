@@ -16,6 +16,8 @@ import type {
   TaskState,
   TaskConfig,
   TaskBaseStatus,
+  PrWorktreeStatus,
+  OpenedPrWorktree,
   TaskStorage,
   TaskRound,
   NewTask,
@@ -102,7 +104,7 @@ export const createTask = (input: NewTask) => invoke<Task>('create_task', { inpu
 export const setTaskState = (taskId: string, taskState: TaskState) => invoke<Task>('set_task_state', { taskId, taskState });
 export const renameTask = (taskId: string, title: string) => invoke<Task>('rename_task', { taskId, title });
 export const finishTaskRun = (taskId: string, failed: boolean) => invoke<TaskRound | null>('finish_task_run', { taskId, failed });
-export const archiveTask = (taskId: string) => invoke<Task>('archive_task', { taskId });
+export const archiveTask = (taskId: string, force = false) => invoke<Task>('archive_task', { taskId, force });
 export const notifyTask = (title: string, body: string) => invoke<void>('notify_task', { title, body });
 export const setTaskBadge = (count: number) => invoke<void>('set_task_badge', { count });
 export const markTaskReviewed = (taskId: string) => invoke<void>('mark_task_reviewed', { taskId });
@@ -122,6 +124,13 @@ export const listArchivedTasks = (repoPath: string) => invoke<Task[]>('list_arch
 export const taskStorage = (repoPath?: string | null) => invoke<TaskStorage>('task_storage', { repoPath: repoPath ?? null });
 export const adoptWorktree = (path: string, baseRef: string) => invoke<Task>('adopt_worktree', { path, baseRef });
 export const refreshTaskPrs = (repoPath: string) => invoke<Task[]>('refresh_task_prs', { repoPath });
+export const openPrWorktree = (repoPath: string, number: number) => invoke<OpenedPrWorktree>('open_pr_worktree', { repoPath, number });
+export const prWorktreeStatus = (taskId: string) => invoke<PrWorktreeStatus>('pr_worktree_status', { taskId });
+export const pushPrWorktree = (taskId: string, message: string) => invoke<{ pushed: number }>('push_pr_worktree', { taskId, message });
+export const pullPrWorktree = (taskId: string) => invoke<void>('pull_pr_worktree', { taskId });
+export const abortPrPull = (taskId: string) => invoke<void>('abort_pr_pull', { taskId });
+export const openInTerminal = (path: string) => invoke<void>('open_in_terminal', { path });
+export const prWorktreePatch = (taskId: string) => invoke<string>('pr_worktree_patch', { taskId });
 export const gitStatus = (repoPath: string) => invoke<GitStatus>('git_status', { repoPath });
 export const repoOverview = (repoPath: string) => invoke<OverviewFile[]>('repo_overview', { repoPath });
 export const openInEditor = (repoPath: string, path: string, line?: number | null, editor?: string | null) =>
