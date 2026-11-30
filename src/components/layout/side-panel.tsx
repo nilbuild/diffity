@@ -29,7 +29,7 @@ export const SidePanel = forwardRef<HTMLElement, SidePanelProps>(function SidePa
       tabIndex={-1}
       aria-label={label}
       style={{ width: resize.width }}
-      className={cn('relative flex flex-col shrink-0 h-screen border-l border-frame-border font-sans outline-none animate-slide-in-right', className)}
+      className={cn('relative flex flex-col shrink-0 h-screen border-l border-frame-border font-sans outline-none', className)}
     >
       <ResizeHandle edge="left" resize={resize} />
       {children}

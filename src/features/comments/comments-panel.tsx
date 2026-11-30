@@ -417,7 +417,7 @@ export function CommentsPanel() {
 
   useEffect(() => {
     if (open) {
-      panelRef.current?.focus();
+      panelRef.current?.focus({ preventScroll: true });
     }
   }, [open]);
 
