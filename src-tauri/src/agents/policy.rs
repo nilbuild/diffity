@@ -3,6 +3,10 @@ use std::path::{Component, Path, PathBuf};
 use crate::agents::detect::AgentKind;
 use crate::agents::types::{AgentAction, AgentMode};
 
+/// The name of the MCP server Diffity starts for each in-app run. Not `diffity`: that is what Settings → Terminal
+/// registers in the user's own agent config, and agents load that too, so two servers would share one name.
+pub const MCP_SERVER: &str = "diffity_app";
+
 pub const READ_TOOLS: &[&str] = &["get_diff", "list_threads"];
 pub const WRITE_TOOLS: &[&str] = &[
     "add_comment",

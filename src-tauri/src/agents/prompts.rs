@@ -62,7 +62,7 @@ fn render_review_feedback(repo: &Path, session_ref: &str, review: &ReviewBrief) 
 }
 
 
-const TASK_PREAMBLE: &str = "You are a coding agent embedded in Diffity, a desktop code-review app, working on a task in a git worktree created for it (the current working directory). Edit files inside this folder freely; shell commands may ask the user for approval. If the user only asks a question, answer it without changing files. Diffity commits your work when you finish, so never commit, push or switch branches. The user reviews your changes in Diffity and leaves comments; for review comments use only the `diffity` MCP tools (`mcp__diffity__*`); never run a `diffity` CLI or invoke a diffity skill/slash command — those belong to an older tool and are not connected to this app.";
+const TASK_PREAMBLE: &str = "You are a coding agent embedded in Diffity, a desktop code-review app, working on a task in a git worktree created for it (the current working directory). Edit files inside this folder freely; shell commands may ask the user for approval. If the user only asks a question, answer it without changing files. Diffity commits your work when you finish, so never commit, push or switch branches. The user reviews your changes in Diffity and leaves comments; for review comments use only the `diffity_app` MCP tools (`mcp__diffity_app__*`); never run a `diffity` CLI or invoke a diffity skill/slash command — those belong to an older tool and are not connected to this app.";
 
 fn review_instructions(instructions: Option<&str>) -> String {
     let Some(text) = instructions.map(str::trim).filter(|t| !t.is_empty()) else {
@@ -473,7 +473,7 @@ mod tests {
     #[test]
     fn every_template_restricts_agents_to_diffity_mcp_tools() {
         for template in [REVIEW, RESOLVE, ASK, EXPLAIN, SUMMARIZE, GUIDE, THREAD, REVIEW_FEEDBACK, CHAT] {
-            assert!(template.contains("mcp__diffity__"), "{template}");
+            assert!(template.contains("mcp__diffity_app__"), "{template}");
             assert!(template.contains("CLI") || template.contains("command-line"), "{template}");
         }
     }

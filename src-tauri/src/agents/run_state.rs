@@ -333,13 +333,14 @@ pub fn allow_reject_options() -> Vec<PermissionOption> {
 
 /// Diffity's own MCP tools are already gated by mode on the bridge, so they never need a user prompt.
 /// Matched by exact name so a shell command that merely mentions a tool doesn't pass: Claude and pi
-/// call them `mcp__diffity__add_comment`, Codex `mcp.diffity.add_comment`.
+/// call them `mcp__diffity_app__add_comment`, Codex `mcp.diffity_app.add_comment`. The user's terminal registration
+/// (`diffity`) is not the run's own, so its tools ask like any other.
 pub fn is_own_tool(title: Option<&str>) -> bool {
     let Some(title) = title else {
         return false;
     };
     let lower = title.trim().to_ascii_lowercase();
-    let Some(rest) = ["mcp__diffity__", "mcp.diffity.", "diffity."]
+    let Some(rest) = ["mcp__diffity_app__", "mcp.diffity_app.", "diffity_app."]
         .iter()
         .find_map(|prefix| lower.strip_prefix(prefix))
     else {
@@ -376,15 +377,16 @@ mod tests {
 
     #[test]
     fn recognizes_own_tools() {
-        assert!(is_own_tool(Some("mcp__diffity__add_comment")));
-        assert!(is_own_tool(Some("mcp.diffity.get_diff")));
-        assert!(is_own_tool(Some("diffity.reply (thread)")));
-        assert!(!is_own_tool(Some("mcp__diffity__rm_rf")));
+        assert!(is_own_tool(Some("mcp__diffity_app__add_comment")));
+        assert!(is_own_tool(Some("mcp.diffity_app.get_diff")));
+        assert!(is_own_tool(Some("diffity_app.reply (thread)")));
+        assert!(!is_own_tool(Some("mcp__diffity_app__rm_rf")));
+        assert!(!is_own_tool(Some("mcp__diffity__add_comment")));
         assert!(!is_own_tool(Some("mcp__other__add_comment")));
         assert!(!is_own_tool(Some("Edit diffity.rs")));
-        assert!(!is_own_tool(Some("mcp.diffity.add_comment; rm -rf .")));
+        assert!(!is_own_tool(Some("mcp.diffity_app.add_comment; rm -rf .")));
         assert!(!is_own_tool(Some("mcp__diffity_terminal__add_comment")));
-        assert!(!is_own_tool(Some("echo mcp__diffity__add_comment")));
+        assert!(!is_own_tool(Some("echo mcp__diffity_app__add_comment")));
         assert!(!is_own_tool(None));
     }
 

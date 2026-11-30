@@ -26,10 +26,11 @@ use crate::core::{AppError, Result};
 const EXTENSION: &str = include_str!("pi_extension.ts");
 const EXTENSION_NAME: &str = "diffity-extension.ts";
 const PERMISSION_TITLE: &str = "diffity:permission";
-/// The name Diffity's MCP server gets inside pi; its tools are `mcp__diffity__<tool>`, as the prompts say.
-const SERVER: &str = "diffity";
-/// The name Settings → Terminal registers Diffity under in pi's own config. A server in pi's config wins over one an
-/// extension registers with the same name, so it can't be `diffity`.
+/// The name Diffity's MCP server gets inside pi; its tools are `mcp__diffity_app__<tool>`, as the prompts say.
+const SERVER: &str = policy::MCP_SERVER;
+/// The name Settings → Terminal registers Diffity under in pi's own config. It dates from when the in-app server was
+/// `diffity` (a server in pi's config wins over one an extension registers with the same name); kept so existing
+/// registrations still count as connected.
 pub const TERMINAL_SERVER: &str = "diffity-terminal";
 
 /// pi's config folder: `PI_CODING_AGENT_DIR`, else `~/.pi/agent`.
@@ -96,8 +97,9 @@ fn install_extension(dir: &Path) -> Result<PathBuf> {
 }
 
 /// Diffity's own Settings → Terminal registration in pi's config (`diffity-terminal`, or `diffity-dev` for the dev
-/// build). It works for terminal runs, not for a chat, so in-app runs leave it out.
-const TERMINAL_TOOLS: &str = "mcp__diffity_terminal__*,mcp__diffity_dev__*";
+/// build, or a `diffity` server the user added by hand). It works for terminal runs, not for a chat, so in-app runs
+/// leave it out.
+const TERMINAL_TOOLS: &str = "mcp__diffity_terminal__*,mcp__diffity_dev__*,mcp__diffity__*";
 
 /// The flags one chat's pi runs with, after the launch spec's own. Sessions live in Diffity's own folder: pi reads a
 /// project's `sessionDir` setting before it checks trust, so a branch under review could otherwise pick where they go.
@@ -697,16 +699,6 @@ pub struct PiSession {
 
 impl PiSession {
     pub async fn start(config: SessionConfig) -> Result<Self> {
-        if user_has_mcp_server(SERVER) {
-            let file = agent_dir().unwrap_or_default().join("mcp.json");
-            return Err(AppError::new(
-                "agent_failed",
-                format!(
-                    "Your pi config has its own MCP server named `{SERVER}` ({}), which hides Diffity's review tools from pi. Remove it with `pi mcp remove {SERVER}`; to use pi with Diffity from a terminal, connect it in Settings → Terminal instead.",
-                    file.display()
-                ),
-            ));
-        }
         let extension = install_extension(&config.data_dir)?;
         let session_id = config
             .resume_session_id
@@ -1032,8 +1024,8 @@ mod tests {
         let bash = tool_view("bash", &json!({ "command": "cargo test" }), cwd);
         assert_eq!((bash.title.as_str(), bash.kind), ("cargo test", "execute"));
         assert_eq!(tool_view("grep", &json!({ "pattern": "TODO" }), cwd).kind, "search");
-        let mcp = tool_view("mcp__diffity__add_comment", &json!({}), cwd);
-        assert_eq!((mcp.title.as_str(), mcp.kind), ("mcp__diffity__add_comment", "other"));
+        let mcp = tool_view("mcp__diffity_app__add_comment", &json!({}), cwd);
+        assert_eq!((mcp.title.as_str(), mcp.kind), ("mcp__diffity_app__add_comment", "other"));
     }
 
     #[test]

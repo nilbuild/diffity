@@ -102,7 +102,8 @@ export function describeTool(tool: Pick<ToolItem, 'title' | 'toolKind'>, repoPat
   const mcp = title.match(/^mcp__(.+?)__(.+)$/) ?? title.match(/^mcp\.([^.\s]+)\.(\S+)$/);
   if (mcp) {
     const [, server, name] = mcp;
-    const known = server === 'diffity' ? DIFFITY_TOOLS[name] : undefined;
+    // `diffity_app` is the run's own server; `diffity` is the terminal registration, and older chats.
+    const known = server === 'diffity_app' || server === 'diffity' ? DIFFITY_TOOLS[name] : undefined;
     if (known) {
       return { verb: known.verb, subject: null, subjectKind: 'text', source: null, category: known.category };
     }

@@ -333,7 +333,7 @@ export function createAgentMockHandlers(deps: AgentMockDeps): Record<string, (ar
     emit({ type: 'toolCall', id: 't0', title: 'ToolSearch', kind: 'other', status: 'in_progress', locations: [] });
     await wait(200);
     emit({ type: 'toolCallUpdate', id: 't0', status: 'completed' });
-    emit({ type: 'toolCall', id: 't1', title: 'mcp__diffity__get_diff', kind: 'other', status: 'in_progress', locations: [] });
+    emit({ type: 'toolCall', id: 't1', title: 'mcp__diffity_app__get_diff', kind: 'other', status: 'in_progress', locations: [] });
     await wait(500);
     emit({ type: 'toolCallUpdate', id: 't1', status: 'completed' });
     emit({ type: 'toolCall', id: 't1b', title: 'Terminal', kind: 'execute', status: 'in_progress', locations: [] });
@@ -495,7 +495,7 @@ export function createAgentMockHandlers(deps: AgentMockDeps): Record<string, (ar
   }
 
   /** A run as pi reports it through `pi.rs`: no plan, ACP-style titles built from pi's tool calls, Diffity's tools
-   * as `mcp__diffity__*`, and approvals that show the whole file. */
+   * as `mcp__diffity_app__*`, and approvals that show the whole file. */
   async function piScript(chatId: string, text: string, action: AgentAction, emit: (event: AgentEvent) => void) {
     const chat = chats.get(chatId);
     const mode = chat?.mode ?? 'ask';
@@ -510,7 +510,7 @@ export function createAgentMockHandlers(deps: AgentMockDeps): Record<string, (ar
       emit({ type: 'thought', delta: chunk });
       await wait(160);
     }
-    await tool('p1', 'mcp__diffity__get_diff', 'other', [], 'completed', 450);
+    await tool('p1', 'mcp__diffity_app__get_diff', 'other', [], 'completed', 450);
     await tool('p2', `Read ${abs('src/cache.ts')}`, 'read', [abs('src/cache.ts')]);
     await tool('p3', `Read ${abs('src/server.ts')}`, 'read', [abs('src/server.ts')]);
     await tool('p4', 'setCached', 'search');
@@ -525,7 +525,7 @@ export function createAgentMockHandlers(deps: AgentMockDeps): Record<string, (ar
         { filePath: 'src/server.ts', side: 'new', startLine: 45, endLine: 45, body: 'Cached bodies outlive edits on disk. Key the cache on `mtime` or drop the entry when the file changes.', severity: 'must-fix' },
       ];
       for (const [index, comment] of comments.entries()) {
-        emit({ type: 'toolCall', id: `pc${index}`, title: 'mcp__diffity__add_comment', kind: 'other', status: 'in_progress', locations: [] });
+        emit({ type: 'toolCall', id: `pc${index}`, title: 'mcp__diffity_app__add_comment', kind: 'other', status: 'in_progress', locations: [] });
         await wait(320);
         deps.touch(deps.insertThread({ ...comment, sessionId: session, authorType: 'agent', authorName: 'Pi' }));
         emit({ type: 'toolCallUpdate', id: `pc${index}`, status: 'completed' });

@@ -47,8 +47,8 @@ impl TerminalAgent {
         args
     }
 
-    /// The server's name in the agent's config. pi lets its own config win over the `diffity` server Diffity
-    /// starts it with in the app, so the terminal registration needs another name there.
+    /// The server's name in the agent's config. pi's is `diffity-terminal` for registrations made before the in-app
+    /// server became `diffity_app`.
     fn server(self) -> &'static str {
         match (self, crate::dev_build()) {
             (Self::Pi, false) => crate::agents::pi::TERMINAL_SERVER,

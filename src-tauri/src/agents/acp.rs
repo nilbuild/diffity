@@ -442,7 +442,7 @@ impl AcpSession {
         });
 
         let mcp = McpServer::Stdio(
-            McpServerStdio::new("diffity", config.mcp_command.clone())
+            McpServerStdio::new(crate::agents::policy::MCP_SERVER, config.mcp_command.clone())
                 .args(config.mcp_args.clone()),
         );
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<Command>();

@@ -30,7 +30,7 @@ export default function (pi: any) {
     if (prompt(context).includes("REVIEW")) {
       return fauxAssistantMessage([
         fauxText("Reviewing."),
-        fauxToolCall("mcp__diffity__add_general_comment", { body: "Looks fine to me" }),
+        fauxToolCall("mcp__diffity_app__add_general_comment", { body: "Looks fine to me" }),
         fauxToolCall("edit", { path: "a.txt", edits: [{ oldText: "hello", newText: "HACKED" }] }),
         fauxToolCall("bash", { command: "touch hacked" }),
       ], { stopReason: "toolUse" });
@@ -142,7 +142,7 @@ async fn pi_reviews_without_changing_anything_then_edits_with_approval() {
     let events = events.lock().unwrap().clone();
     assert!(matches!(events.last(), Some(AgentEvent::Done { stop_reason }) if stop_reason == "end_turn"));
     assert!(events.iter().any(|e| matches!(e, AgentEvent::Text { delta, .. } if delta.contains("Reviewing"))));
-    assert!(events.iter().any(|e| matches!(e, AgentEvent::ToolCall { title, .. } if title == "mcp__diffity__add_general_comment")));
+    assert!(events.iter().any(|e| matches!(e, AgentEvent::ToolCall { title, .. } if title == "mcp__diffity_app__add_general_comment")));
     assert!(!events.iter().any(|e| matches!(e, AgentEvent::PermissionRequest { .. })), "reviews never ask");
     assert_eq!(s.repo.read("a.txt"), "hello world\n");
     assert!(!s.repo.path.join("hacked").exists());
