@@ -160,16 +160,6 @@ pub enum AgentAction {
     },
 }
 
-impl AgentAction {
-    /// Actions that may edit files and must run in a chat whose mode allows writes (`resolve` / `edit`).
-    pub fn needs_write_mode(&self) -> bool {
-        matches!(
-            self,
-            AgentAction::Thread { .. } | AgentAction::ReviewFeedback { .. }
-        )
-    }
-}
-
 /// A conversation is a chat you type in, turn after turn; a run is one review, fix or guide.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]

@@ -642,11 +642,6 @@ impl AgentManager {
         let repo = rec.chat.repo_path.clone();
         let projects = blocking(move || Ok(readable_projects(Path::new(&repo), projects))).await?;
         let kind = AgentKind::from_id(&rec.chat.agent_id);
-        if action.needs_write_mode() && !crate::agents::policy::can_write_files(rec.chat.mode) {
-            return Err(AppError::invalid(
-                "this action edits code; start the chat in `resolve` mode",
-            ));
-        }
         let (session_id, session_ref) = self.binding_session(&rec, &action).await?;
         let copy = self.review_copy(&rec, &session_ref).await;
         let fork_checkout = copy.is_none() && crate::github::service::untrusted_checkout(&self.store, &rec.chat.repo_path).await;

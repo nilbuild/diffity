@@ -487,9 +487,9 @@ export type AgentAction =
   | { kind: 'summarize'; ref: string }
   /** Write a reading guide for a diff. */
   | { kind: 'guide'; ref: string; title?: string; description?: string }
-  /** Address one thread (e.g. after an `@claude` mention). Requires a chat in `resolve` mode. */
+  /** Address one thread (e.g. after an `@claude` mention). In a read-only view the agent replies instead of editing. */
   | { kind: 'thread'; threadId: string }
-  /** Address every thread of a submitted review + its summary. Requires a chat in `resolve` mode. */
+  /** Address every thread of a submitted review + its summary. In a read-only view the agent replies instead of editing. */
   | { kind: 'reviewFeedback'; reviewId: string };
 
 /** A conversation is a chat typed in the agent panel, turn after turn; a run is one review, fix or guide. */

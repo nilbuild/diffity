@@ -222,7 +222,13 @@ fn action_template(
         }
         AgentAction::ReviewFeedback { .. } => {
             let fallback = ReviewBrief::default();
-            Some(render_review_feedback(repo, session_ref, review.unwrap_or(&fallback)))
+            let mut rendered = render_review_feedback(repo, session_ref, review.unwrap_or(&fallback));
+            if !policy::can_write_files(mode) {
+                rendered.push_str(
+                    "\n\n## Read-only\n\nThis view isn't the code checked out on disk, so you cannot edit files. For a change request, `reply` describing the change you would make instead of editing, and leave the thread open. Never `resolve` a thread in this run.\n",
+                );
+            }
+            Some(rendered)
         }
         AgentAction::Review { r#ref, focus, instructions, paths } => {
             let focus = focus
@@ -644,6 +650,15 @@ mod tests {
         assert!(chat.contains("(ref `origin/main...refs/diffity/pr/218`, for tool calls only)"));
         let fix = build_prompt(repo, AgentMode::Resolve, &AgentAction::Chat, "abcdef1~1..abcdef1", true, "", &[], None);
         assert!(fix.contains("This view (Commit abcdef1)"));
+    }
+
+    #[test]
+    fn review_feedback_in_a_read_only_view_replies_instead_of_editing() {
+        let action = AgentAction::ReviewFeedback { review_id: "r1".into() };
+        let read_only = build_prompt(Path::new("/nonexistent"), AgentMode::Review, &action, "work", true, "", &[], None);
+        let writable = build_prompt(Path::new("/nonexistent"), AgentMode::Resolve, &action, "work", true, "", &[], None);
+        assert!(read_only.contains("## Read-only"));
+        assert!(!writable.contains("## Read-only"));
     }
 
     #[test]
