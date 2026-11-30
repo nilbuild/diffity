@@ -10,7 +10,7 @@ export type ModelPurpose = 'review' | 'fix';
 
 export const MODEL_PURPOSES: { value: ModelPurpose; label: string; hint: string }[] = [
   { value: 'review', label: 'Reviews', hint: 'Review changes' },
-  { value: 'fix', label: 'Fixes, replies and @mentions', hint: 'Send to Claude, chat, @mentions' },
+  { value: 'fix', label: 'Fixes, replies and @mentions', hint: 'Send to agent, chat, @mentions' },
 ];
 
 const STALE_MS = 24 * 60 * 60 * 1000;

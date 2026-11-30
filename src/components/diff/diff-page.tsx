@@ -585,7 +585,7 @@ export function DiffPage(props: DiffPageProps) {
         icon: guideMode ? <ChangesIcon size="sm" /> : <BookIcon size="sm" />,
         run: () => setMode(guideMode ? 'files' : 'guide'),
       }] : []),
-      { id: 'claude-send', title: 'Send comments to Claude…', group: 'Actions', keywords: 'ai resolve fix', icon: <SendIcon size="sm" className="text-claude" />, run: requestSendToClaude },
+      { id: 'claude-send', title: 'Send comments…', group: 'Actions', keywords: 'ai resolve fix', icon: <SendIcon size="sm" className="text-claude" />, run: requestSendToClaude },
       { id: 'pr-inbox', title: 'Pull requests waiting on you…', group: 'Actions', keywords: 'inbox github review requested assigned prs', icon: <GitPullRequestIcon size="sm" />, run: openPrInbox },
     ];
     if (activeFile) {

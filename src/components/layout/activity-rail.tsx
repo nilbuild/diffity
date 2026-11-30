@@ -867,7 +867,7 @@ function GroupBox(props: {
           {emoji ?? group.name}
         </button>
         {!menusOpen && (
-          <RailTooltip title={`${emoji ? `${emoji} ` : ''}${group.name} · ${group.paths.length} projects`} detail="Claude can work across all of them · drag a project in or out · click to collapse" />
+          <RailTooltip title={`${emoji ? `${emoji} ` : ''}${group.name} · ${group.paths.length} projects`} detail="Agents can work across all of them · drag a project in or out · click to collapse" />
         )}
       </div>
       {children}
@@ -968,7 +968,7 @@ function GroupMenu(props: { group: ProjectGroup | null; at: { x: number; y: numb
       <MenuItem
         icon={<XIcon size="sm" />}
         label="Ungroup"
-        onSelect={run(() => changeGroups(ungroup(getGroups(), group.id), `Ungrouped ${group.name}`, 'The projects stay on the rail. Claude no longer reads them together.'))}
+        onSelect={run(() => changeGroups(ungroup(getGroups(), group.id), `Ungrouped ${group.name}`, 'The projects stay on the rail. Agents no longer read them together.'))}
       />
     </ContextMenu>
   );
@@ -1069,7 +1069,7 @@ function GroupMenuItems(props: {
           key={other.id}
           icon={<LinkIcon size="sm" />}
           label={`Add to ${other.name}`}
-          onSelect={run(() => changeGroups(joinGroup(getGroups(), path, other.id), `Added ${name} to ${other.name}`, 'Claude working in any of its projects can now read the others.'))}
+          onSelect={run(() => changeGroups(joinGroup(getGroups(), path, other.id), `Added ${name} to ${other.name}`, 'An agent working in any of its projects can now read the others.'))}
         />
       ))}
       <MenuItem icon={<PlusIcon size="sm" />} label="Group with…" onSelect={run(onPickGroup)} />
@@ -1100,4 +1100,4 @@ function changedFiles(files: string[]) {
   return `${files.length} files`;
 }
 
-const GROUPED_NOTE = 'Claude working in one of them can now work across all of them.';
+const GROUPED_NOTE = 'An agent working in one of them can now work across all of them.';

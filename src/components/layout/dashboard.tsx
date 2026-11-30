@@ -542,7 +542,7 @@ export function Dashboard(props: DashboardProps) {
                           key={`comments-${ref}`}
                           icon={<CommentIcon size="sm" className={group.claude > 0 ? 'text-claude' : undefined} />}
                           title={`${group.count} open comment${group.count === 1 ? '' : 's'} in ${group.label}`}
-                          meta={group.claude > 0 ? `${group.claude} from Claude` : 'From you'}
+                          meta={group.claude > 0 ? `${group.claude} from agents` : 'From you'}
                           onClick={() => goToComments(ref)}
                         />
                       ))}

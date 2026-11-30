@@ -21,7 +21,7 @@ export function GroupPill(props: { repoPath: string }) {
       type="button"
       onClick={(event) => openGroupEditorAt(group.id, event.currentTarget, parent)}
       className="inline-flex items-center gap-1.5 h-5 min-w-0 px-1.5 rounded hover:bg-hover hover:text-text cursor-pointer"
-      title={`In the ${group.name} group: Claude can also work in ${others.join(', ')}. Click to edit the group.`}
+      title={`In the ${group.name} group: The agent can also work in ${others.join(', ')}. Click to edit the group.`}
     >
       {emoji ? <span className="shrink-0 text-[11px] leading-none">{emoji}</span> : <LinkIcon size="xs" className="shrink-0" />}
       <span className="truncate max-w-[220px]">{group.name} · with {others.join(', ')}</span>

@@ -353,7 +353,7 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, MentionTextareaPr
               key={item.key}
               item={item}
               selected={item === selected}
-              heading={index === firstFile ? 'Files' : index === firstProject ? 'Projects Claude can read' : null}
+              heading={index === firstFile ? 'Files' : index === firstProject ? 'Projects the agent can read' : null}
               separated={(item.kind === 'folder' && index > 0) || (index === firstProject && firstFile !== -1)}
               onPick={() => void accept(item)}
               onHover={() => setActive(index)}
