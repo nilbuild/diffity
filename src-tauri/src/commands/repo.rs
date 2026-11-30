@@ -175,6 +175,31 @@ pub async fn open_in_editor(
 }
 
 #[tauri::command]
+pub async fn open_in_terminal(path: String) -> Result<(), AppError> {
+    let dir = std::path::PathBuf::from(&path);
+    if !dir.is_dir() {
+        return Err(AppError::not_found(format!("{path} not found")));
+    }
+    let mut command = if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("open");
+        c.args(["-a", "Terminal"]).arg(&dir);
+        c
+    } else if cfg!(target_os = "windows") {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", "cmd"]).current_dir(&dir);
+        c
+    } else {
+        let mut c = std::process::Command::new("x-terminal-emulator");
+        c.current_dir(&dir);
+        c
+    };
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| AppError::new("terminal", format!("Could not open a terminal: {error}")))
+}
+
+#[tauri::command]
 pub async fn get_setting(state: State<'_, AppState>, key: String) -> Result<Option<String>, AppError> {
     state.store.get_setting(&key)
 }
