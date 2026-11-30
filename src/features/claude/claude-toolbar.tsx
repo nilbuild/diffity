@@ -148,7 +148,7 @@ function NotCheckedOut(props: { agent: string; onCopy?: () => void; onReview?: (
   return (
     <div className="px-4 py-3.5">
       <p className="text-xs leading-5 text-text-secondary">
-        <span className="font-medium text-text">{agent} can only edit your current code.</span> These changes aren’t checked out, so {agent} can review them but not change them.
+        {agent} can review these changes but not edit them: they aren’t checked out.
       </p>
       {(onCopy || onReview) && (
         <div className="flex gap-1.5 mt-2.5">

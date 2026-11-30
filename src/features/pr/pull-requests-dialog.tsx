@@ -195,7 +195,7 @@ function PullRequestsBody() {
       return <ListSkeleton />;
     }
     if (!hasRemote) {
-      return <EmptyState title="No GitHub remote" detail="This repository has no github.com origin, so there are no pull requests to list." />;
+      return <EmptyState title="No GitHub remote" detail="Add a github.com origin to list pull requests." />;
     }
     if (!signedIn && !signedOut) {
       return <ListSkeleton />;
@@ -231,9 +231,9 @@ function PullRequestsBody() {
     }
     if (rows.length === 0) {
       if (query.trim()) {
-        return <EmptyState title="No matching pull requests" detail="Paste a pull request URL or type its number to open one that is not listed." />;
+        return <EmptyState title="No matching pull requests" detail="Paste a PR URL or number to open it." />;
       }
-      return <EmptyState title="No open pull requests" detail="Paste a pull request URL or type a number to open a closed or merged one." />;
+      return <EmptyState title="No open pull requests" detail="Paste a PR URL or number to open it." />;
     }
     return (
       <div ref={listRef} className="py-1">

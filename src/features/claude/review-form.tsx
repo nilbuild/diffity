@@ -120,7 +120,7 @@ function ReviewTarget(props: { diffRef: string; onClose: () => void }) {
     <div className="flex flex-col gap-1 text-xs">
       <div className="flex items-center gap-1.5 min-w-0">
         <span className="shrink-0 text-text-secondary">Reviews</span>
-        <span className="min-w-0 truncate font-medium text-text" title={diffRef}>{label}</span>
+        <span className="min-w-0 truncate font-medium text-text" title={label}>{label}</span>
       </div>
       {reviewPr && pr && (
         <div className="flex items-center gap-1.5 min-w-0 text-text-muted">
