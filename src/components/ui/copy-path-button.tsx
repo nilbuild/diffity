@@ -5,10 +5,12 @@ import { CheckIcon, CopyIcon } from './icon';
 interface CopyPathButtonProps {
   path: string;
   className?: string;
+  /** What is copied, for the tooltip: "Copy path" by default. */
+  label?: string;
 }
 
 export function CopyPathButton(props: CopyPathButtonProps) {
-  const { path, className } = props;
+  const { path, className, label = 'path' } = props;
   const { copied, copy } = useCopy();
 
   return (
@@ -22,8 +24,8 @@ export function CopyPathButton(props: CopyPathButtonProps) {
         'w-6 h-6 shrink-0 inline-flex items-center justify-center rounded-md text-text-muted hover:text-text hover:bg-hover transition-colors cursor-pointer',
         className
       )}
-      title={copied ? 'Copied!' : 'Copy path'}
-      aria-label={copied ? 'Copied path' : 'Copy path'}
+      title={copied ? 'Copied!' : `Copy ${label}`}
+      aria-label={copied ? `Copied ${label}` : `Copy ${label}`}
     >
       {copied ? <CheckIcon size="sm" className="text-added" /> : <CopyIcon size="sm" />}
     </button>

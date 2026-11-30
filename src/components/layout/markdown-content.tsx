@@ -13,6 +13,7 @@ import { tokensToHtml } from '../../lib/syntax-token';
 import { SuggestionBlock } from '../../features/suggestions/suggestion-block';
 import { GuideRefLink } from '../../features/guide/guide-ref-link';
 import { refFromHref } from '../../features/guide/guide-refs';
+import { CopyPathButton } from '../ui/copy-path-button';
 
 interface MarkdownContentProps {
   content: string;
@@ -96,8 +97,9 @@ export const MarkdownContent = memo(function MarkdownContent(props: MarkdownCont
 
       return (
         <div className="rounded-md border border-border overflow-hidden">
-          <div className="bg-bg-secondary px-3 py-1 border-b border-border">
+          <div className="flex items-center justify-between bg-bg-secondary pl-3 pr-1 py-0.5 border-b border-border">
             <span className="text-[10px] text-text-muted font-mono">{lang}</span>
+            <CopyPathButton path={codeString} label="code" className="w-5 h-5" />
           </div>
           {highlighted ? (
             <pre
