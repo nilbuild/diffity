@@ -83,9 +83,13 @@ export function ChatStream(props: { repoPath: string; viewRef: string; chats: Ch
   const editsElsewhere = useEditTarget(repoPath, viewRef) === 'working-copy';
   const editing = useEditing(repoPath, viewRef);
   const since = conversation?.since ?? defaultSince(chats);
+  const viewActivities = useMemo(() => projectActivities(byRun, repoPath, (ref) => sameView(ref, viewRef)), [byRun, repoPath, viewRef]);
+  const runningChats = useMemo(() => new Set(viewActivities.filter((activity) => activity.outcome === 'running').map((activity) => activity.chatId)), [viewActivities]);
   const shown = useMemo(
-    () => chats.filter((chat) => Date.parse(chat.createdAt) >= since - SAVE_SLACK_MS).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
-    [chats, since],
+    () => chats
+      .filter((chat) => Date.parse(chat.createdAt) >= since - SAVE_SLACK_MS || (!isConversation(chat) && runningChats.has(chat.id)))
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
+    [chats, since, runningChats],
   );
   const conversations = useMemo(() => shown.filter(isConversation), [shown]);
   const messages = useQueries({
@@ -94,8 +98,8 @@ export function ChatStream(props: { repoPath: string; viewRef: string; chats: Ch
   });
   const savedTurns = useMemo(() => conversations.flatMap((chat, index) => turnsOf(chat.id, messages[index] ?? [])), [conversations, messages]);
   const lives = useMemo(
-    () => projectActivities(byRun, repoPath, (ref) => sameView(ref, viewRef)).filter((activity) => activity.startedAt >= since - SAVE_SLACK_MS),
-    [byRun, repoPath, viewRef, since],
+    () => viewActivities.filter((activity) => activity.startedAt >= since - SAVE_SLACK_MS || (!activity.prompt && activity.outcome === 'running')),
+    [viewActivities, since],
   );
 
   const entries = useMemo(() => {
