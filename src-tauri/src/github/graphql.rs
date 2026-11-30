@@ -191,6 +191,8 @@ pub struct Actor {
 #[serde(rename_all = "camelCase")]
 pub struct RepoRef {
     pub name_with_owner: String,
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -229,6 +231,8 @@ pub struct PrNode {
     pub changed_files: Option<u32>,
     #[serde(default)]
     pub is_cross_repository: Option<bool>,
+    #[serde(default)]
+    pub maintainer_can_modify: Option<bool>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -303,8 +307,8 @@ impl PrNode {
 
 pub fn pr_fields() -> &'static str {
     "id number title url state isDraft author{login} baseRefName headRefName headRefOid reviewDecision body \
-     headRepository{nameWithOwner} commits(last:1){nodes{commit{statusCheckRollup{state}}}} \
-     createdAt updatedAt additions deletions changedFiles isCrossRepository reviewThreads(first:1){totalCount}"
+     headRepository{nameWithOwner url} commits(last:1){nodes{commit{statusCheckRollup{state}}}} \
+     createdAt updatedAt additions deletions changedFiles isCrossRepository maintainerCanModify reviewThreads(first:1){totalCount}"
 }
 
 pub fn find_pr_query() -> String {

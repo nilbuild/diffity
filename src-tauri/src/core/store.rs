@@ -274,6 +274,11 @@ fn merge_sessions(conn: &Connection, from: &str, into: &str) -> Result<()> {
         |r| r.get(0),
     )?;
     if has_chats {
+        conn.execute(
+            "UPDATE chats SET repo_path = (SELECT repo_path FROM review_sessions WHERE id = ?2) \
+             WHERE id IN (SELECT chat_id FROM agent_chat_sessions WHERE session_id = ?1)",
+            params![from, into],
+        )?;
         conn.execute("UPDATE agent_chat_sessions SET session_id = ?2 WHERE session_id = ?1", params![from, into])?;
     }
     conn.execute("DELETE FROM review_sessions WHERE id = ?1", [from])?;
@@ -382,7 +387,35 @@ fn migrate_v11(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-const SCHEMA_VERSION: i64 = 11;
+fn migrate_v12(conn: &Connection) -> Result<()> {
+    let has_column = conn
+        .prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'kind'")?
+        .exists([])?;
+    if !has_column {
+        conn.execute_batch(
+            "ALTER TABLE tasks ADD COLUMN kind TEXT NOT NULL DEFAULT 'task';
+             ALTER TABLE tasks ADD COLUMN head_remote TEXT NULL;
+             ALTER TABLE tasks ADD COLUMN head_url TEXT NULL;
+             ALTER TABLE tasks ADD COLUMN head_repo TEXT NULL;
+             ALTER TABLE tasks ADD COLUMN head_ref TEXT NULL;
+             ALTER TABLE tasks ADD COLUMN cross_repo INTEGER NOT NULL DEFAULT 0;
+             ALTER TABLE tasks ADD COLUMN maintainer_can_modify INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    Ok(())
+}
+
+fn migrate_v13(conn: &Connection) -> Result<()> {
+    let has_column = conn
+        .prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'ended'")?
+        .exists([])?;
+    if !has_column {
+        conn.execute_batch("ALTER TABLE tasks ADD COLUMN ended TEXT NULL;")?;
+    }
+    Ok(())
+}
+
+const SCHEMA_VERSION: i64 = 13;
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -453,6 +486,12 @@ impl Store {
             }
             if version < 11 {
                 migrate_v11(conn)?;
+            }
+            if version < 12 {
+                migrate_v12(conn)?;
+            }
+            if version < 13 {
+                migrate_v13(conn)?;
             }
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             Ok(())
@@ -929,10 +968,14 @@ impl Store {
     }
 
     pub fn move_viewed_review(&self, repo_path: &str, number: u64, view_setting: &str) -> Result<bool> {
+        self.move_viewed_review_to(repo_path, repo_path, number, view_setting)
+    }
+
+    pub fn move_viewed_review_to(&self, from_repo: &str, to_repo: &str, number: u64, view_setting: &str) -> Result<bool> {
         let from: Vec<(String, String)> = self
             .conn()?
             .prepare_cached("SELECT id, ref FROM review_sessions WHERE repo_path = ?1")?
-            .query_map([repo_path], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .query_map([from_repo], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?
             .into_iter()
             .filter(|(_, r#ref)| crate::core::review_copy::viewed_pr_number(r#ref) == Some(number))
@@ -940,7 +983,7 @@ impl Store {
         let moved = !from.is_empty();
         for (id, from_ref) in from {
             let base = from_ref.split_once("...").map_or(from_ref.as_str(), |(base, _)| base);
-            let into = self.get_or_create_session(repo_path, &format!("{base}...HEAD"))?;
+            let into = self.get_or_create_session(to_repo, &format!("{base}...HEAD"))?;
             let mut conn = self.conn()?;
             let tx = conn.transaction()?;
             tx.execute(
@@ -2009,6 +2052,37 @@ mod tests {
             .unwrap();
         assert_eq!(guide, "origin/main...HEAD");
         assert!(!store.move_viewed_review("/r", 12, "pr.view:/r#12").unwrap());
+    }
+
+    #[test]
+    fn a_viewed_review_moves_into_a_pr_worktree() {
+        let store = Store::open_in_memory().unwrap();
+        let viewed = store.get_or_create_session("/r", "origin/main...refs/diffity/pr/12").unwrap();
+        let worktree = store.get_or_create_session("/w", "origin/main...HEAD").unwrap();
+        store
+            .conn()
+            .unwrap()
+            .execute_batch(&format!(
+                "INSERT INTO threads (id, session_id, file_path, side, start_line, end_line, status, created_at, updated_at, view_ref, github_thread_id)
+                   VALUES ('t1', '{v}', 'a.rs', 'new', 1, 1, 'open', 'x', 'x', 'origin/main...refs/diffity/pr/12', NULL),
+                          ('dup', '{v}', 'c.rs', 'new', 1, 1, 'open', 'x', 'x', 'origin/main...refs/diffity/pr/12', 'G'),
+                          ('kept', '{w}', 'c.rs', 'new', 1, 1, 'open', 'x', 'x', 'origin/main...HEAD', 'G');
+                 INSERT INTO viewed_files (session_id, file_path, content_hash) VALUES ('{v}', 'a.rs', 'h');",
+                v = viewed.id,
+                w = worktree.id
+            ))
+            .unwrap();
+        store.set_setting("pr.view:/r#12", "{}").unwrap();
+        assert!(store.move_viewed_review_to("/r", "/w", 12, "pr.view:/r#12").unwrap());
+        assert!(store.get_setting("pr.view:/r#12").unwrap().is_none());
+        assert!(store.get_session_by_id(&viewed.id).is_err());
+        let threads = store.list_threads(&worktree.id, None).unwrap();
+        let mut ids: Vec<_> = threads.iter().map(|t| t.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, vec!["kept", "t1"]);
+        assert_eq!(threads.iter().find(|t| t.id == "t1").unwrap().view_ref.as_deref(), Some("origin/main...HEAD"));
+        assert!(store.list_repo_threads("/r").unwrap().is_empty());
+        assert_eq!(store.list_viewed(&worktree.id).unwrap().len(), 1);
     }
 
     #[test]

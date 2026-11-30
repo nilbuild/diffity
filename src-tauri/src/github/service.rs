@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crate::core::store::Store;
+use crate::core::task::PR_BRANCH_CONFIG;
 use crate::core::types::{AuthorType, ReviewState, Thread, ThreadStatus};
 use crate::core::{git, AppError, Result};
 use serde_json::json;
@@ -537,11 +538,76 @@ impl GithubService {
     }
 
     pub async fn adopt_viewed_pr(&self, repo_path: &str, number: u64) -> Result<()> {
-        self.store.move_viewed_review(repo_path, number, &pr_view_key(repo_path, number))?;
-        if let Err(error) = gitcli::run_ok(repo_path, &["update-ref", "-d", &pr_view_ref(number)]).await {
+        self.move_viewed_review(repo_path, repo_path, number).await.map(|_| ())
+    }
+
+    pub async fn move_viewed_review(&self, from_repo: &str, to_repo: &str, number: u64) -> Result<bool> {
+        let moved = self.store.move_viewed_review_to(from_repo, to_repo, number, &pr_view_key(from_repo, number))?;
+        if let Err(error) = gitcli::run_ok(from_repo, &["update-ref", "-d", &pr_view_ref(number)]).await {
             tracing::warn!("could not remove the view ref of PR #{number}: {}", error.message);
         }
-        Ok(())
+        Ok(moved)
+    }
+
+    pub async fn pr_worktree_source(&self, repo_path: &str, number: u64) -> Result<crate::core::task::PrSource> {
+        let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
+        let token = self.require_token().await?;
+        let pr = self.fetch_pr(&token, &slug, number).await?;
+        fetch_base(repo_path, &remote_name, &pr.base_ref_name).await?;
+        let branch = pr_branch(repo_path, &remote_name, &slug, &pr, number).await?;
+        let same_repo = pr.head_repo_full_name().is_some_and(|name| name.eq_ignore_ascii_case(&slug.full_name()));
+        let mut fetched = None;
+        if let Some(head_remote) = &branch.head_remote {
+            let tracking = format!("refs/remotes/{head_remote}/{}", branch.head);
+            let refspec = format!("+refs/heads/{}:{tracking}", branch.head);
+            if gitcli::run(repo_path, &["fetch", "--no-tags", head_remote, &refspec]).await?.ok {
+                let sha = gitcli::run_ok(repo_path, &["rev-parse", &tracking]).await?;
+                fetched = Some((branch.local.clone(), sha, Some(format!("{head_remote}/{}", branch.head))));
+            }
+        }
+        let (local, head_sha, track) = match fetched {
+            Some(found) => found,
+            None => {
+                let pr_head = format!("refs/diffity/pr-head/{number}");
+                let refspec = format!("+refs/pull/{number}/head:{pr_head}");
+                gitcli::run_ok(repo_path, &["fetch", "--no-tags", &remote_name, &refspec]).await?;
+                (format!("pr-{number}"), gitcli::run_ok(repo_path, &["rev-parse", &pr_head]).await?, None)
+            }
+        };
+        let head_repo = pr.head_repo_full_name().map(str::to_string);
+        let cross_repo = pr.is_cross_repository.unwrap_or(!same_repo);
+        let base_url = gitcli::run_ok(repo_path, &["remote", "get-url", &remote_name]).await.unwrap_or_default();
+        let head_url = head_repo.as_ref().filter(|_| cross_repo).map(|name| {
+            if !base_url.starts_with("http") {
+                return format!("git@github.com:{name}.git");
+            }
+            match pr.head_repository.as_ref().and_then(|r| r.url.as_deref()) {
+                Some(url) => format!("{}.git", url.trim_end_matches('/')),
+                None => format!("https://github.com/{name}.git"),
+            }
+        });
+        let login = self.auth_status().await.ok().and_then(|status| status.login);
+        let owns_head = head_repo
+            .as_deref()
+            .and_then(|name| name.split('/').next())
+            .zip(login.as_deref())
+            .is_some_and(|(owner, login)| owner.eq_ignore_ascii_case(login));
+        Ok(crate::core::task::PrSource {
+            repo_path: repo_path.to_string(),
+            number: number as i64,
+            title: pr.title.clone(),
+            url: pr.url.clone(),
+            base_ref: format!("{remote_name}/{}", pr.base_ref_name),
+            branch: local,
+            head_ref: branch.head.clone(),
+            head_remote: branch.head_remote.clone().or_else(|| same_repo.then(|| remote_name.clone())),
+            head_repo,
+            head_url,
+            cross_repo,
+            maintainer_can_modify: pr.maintainer_can_modify.unwrap_or(false) || owns_head,
+            head_sha: head_sha.trim().to_string(),
+            track,
+        })
     }
 
     pub async fn get_pr(&self, repo_path: &str, number: u64) -> Result<PullRequest> {
@@ -1307,8 +1373,6 @@ fn event_name(event: ReviewEvent) -> &'static str {
     }
 }
 
-/// Git config key (under `branch.<name>.`) recording which PR a `pr-<n>` branch was checked out from.
-const PR_BRANCH_CONFIG: &str = "diffityPr";
 
 /// The repository a branch tracks (`branch.<b>.remote`), e.g. a fork after `gh pr checkout`.
 fn with_remote(mut pr: PullRequest, remote: &str) -> PullRequest {
@@ -1380,6 +1444,9 @@ pub fn pr_fork_key(repo_path: &str, number: u64) -> String {
 }
 
 pub async fn untrusted_checkout(store: &Store, repo_path: &str) -> bool {
+    if let Ok(Some(fork)) = crate::core::task::pr_fork_at(store, repo_path) {
+        return fork;
+    }
     let Ok(Some(branch)) = gitcli::current_branch(repo_path).await else {
         return false;
     };
