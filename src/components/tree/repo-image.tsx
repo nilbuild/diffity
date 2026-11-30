@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { fetchRawFileUrl } from '../../lib/api';
+import { useTreePr } from './tree-source';
 
 export const REPO_FILE_PREFIX = 'repo-file:';
 
@@ -13,9 +14,10 @@ interface RepoImageProps {
 
 export function RepoImage(props: RepoImageProps) {
   const { path, alt, width, height, className } = props;
+  const pr = useTreePr();
   const { data } = useQuery({
-    queryKey: ['raw-file', path],
-    queryFn: () => fetchRawFileUrl(path),
+    queryKey: ['raw-file', path, pr],
+    queryFn: () => fetchRawFileUrl(path, pr),
     staleTime: 30_000,
   });
 

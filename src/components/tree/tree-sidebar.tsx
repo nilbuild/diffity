@@ -24,6 +24,8 @@ interface TreeSidebarProps {
   onFileClick: (path: string) => void;
   onDirClick: (path: string) => void;
   onOpenSearchResult: (target: SearchTarget) => void;
+  searchNote?: string;
+  readOnly?: boolean;
 }
 
 export function TreeSidebar(props: TreeSidebarProps) {
@@ -35,6 +37,8 @@ export function TreeSidebar(props: TreeSidebarProps) {
     onFileClick,
     onDirClick,
     onOpenSearchResult,
+    searchNote,
+    readOnly = false,
   } = props;
 
   const [search, setSearch] = useViewState('tree:filter', '');
@@ -124,7 +128,8 @@ export function TreeSidebar(props: TreeSidebarProps) {
   }, [setExpandedDirs]);
 
   const emptyReviewedFiles = useMemo(() => new Set<string>(), []);
-  const statuses = useUncommittedStatuses();
+  const uncommitted = useUncommittedStatuses();
+  const statuses = readOnly ? undefined : uncommitted;
 
   return (
     <SidebarFrame view="tree">
@@ -134,6 +139,7 @@ export function TreeSidebar(props: TreeSidebarProps) {
         onFilterChange={setSearch}
         commentedToggle={{ active: effectiveCommentedOnly, count: commentedFileCount, onToggle: () => setCommentedFilesOnly((prev) => !prev) }}
         onOpenResult={onOpenSearchResult}
+        note={searchNote}
         menu={(close) => (
           <>
             <MenuItem

@@ -48,6 +48,7 @@ interface SidebarSearchProps {
   /** The Diff view's files: a scope for the search, sorted first, and where a result can open in place. */
   diffFiles?: DiffFile[];
   onOpenResult: (target: SearchTarget) => void;
+  note?: string;
   /** The file tree and its summary, shown while filtering file names. */
   children: ReactNode;
 }
@@ -410,7 +411,7 @@ const ResultsList = forwardRef<ResultsListHandle, ResultsListProps>(function Res
 });
 
 export function SidebarSearch(props: SidebarSearchProps) {
-  const { view, filter, onFilterChange, commentedToggle, menu, diffFiles, onOpenResult, children } = props;
+  const { view, filter, onFilterChange, commentedToggle, menu, diffFiles, onOpenResult, note, children } = props;
   const repoPath = useRepoPath();
   const prefs = useCodeSearchPrefs(repoPath);
   const code = prefs.mode === 'code';
@@ -420,7 +421,7 @@ export function SidebarSearch(props: SidebarSearchProps) {
   const [active, setActive] = useViewState<{ path: string; line: number } | null>('code-search:active', null);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const viewRef = useCurrentViewRef();
-  const diskNote = view === 'diff' ? diskSearchNote(viewRef) : null;
+  const diskNote = note ?? (view === 'diff' ? diskSearchNote(viewRef) : null);
 
   const update = useCallback((patch: Partial<CodeSearchPrefs>) => updateCodeSearch(repoPath, patch), [repoPath]);
 

@@ -5,6 +5,7 @@ import { FileIcon, FolderIcon } from '../ui/icon';
 import { MarkdownPreview } from './markdown-preview';
 import { StatusLetter } from './file-tree-item';
 import { DelayedFileSkeleton } from '../layout/skeleton';
+import { useTreePr } from './tree-source';
 
 interface FolderViewerProps {
   entries: TreeEntryResponse[];
@@ -20,7 +21,8 @@ export function findReadme(entries: TreeEntryResponse[]): TreeEntryResponse | nu
 
 function FolderReadme(props: { entry: TreeEntryResponse }) {
   const { entry } = props;
-  const { data: content, isPending, isError } = useQuery(treeFileContentOptions(entry.path));
+  const pr = useTreePr();
+  const { data: content, isPending, isError } = useQuery(treeFileContentOptions(entry.path, pr));
 
   if (isError) {
     return null;

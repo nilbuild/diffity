@@ -23,6 +23,7 @@ interface FileViewerProps {
   threads: CommentThreadType[];
   commentActions: CommentActions;
   sessionId: string | null;
+  readOnly?: boolean;
 }
 
 export interface FileViewerHandle {
@@ -91,6 +92,7 @@ export const FileViewer = forwardRef<FileViewerHandle, FileViewerProps>(function
     threads,
     commentActions,
     sessionId,
+    readOnly = false,
   } = props;
 
   const [pendingSelection, setPendingSelection] = useViewState<LineSelection | null>(`tree:composer:${filePath}`, null);
@@ -206,8 +208,11 @@ export const FileViewer = forwardRef<FileViewerHandle, FileViewerProps>(function
   }, []);
 
   const onSelectionComplete = useCallback((selection: LineSelection) => {
+    if (readOnly) {
+      return;
+    }
     setPendingSelection(selection);
-  }, [setPendingSelection]);
+  }, [setPendingSelection, readOnly]);
 
   const {
     handleLineMouseDown,
@@ -306,7 +311,7 @@ export const FileViewer = forwardRef<FileViewerHandle, FileViewerProps>(function
             onMouseDown={() => handleLineMouseDown(lineNum, 'new')}
             onMouseEnter={() => handleLineMouseEnter(lineNum, 'new')}
             onCommentClick={() => handleCommentClick(lineNum)}
-            showCommentButton={true}
+            showCommentButton={!readOnly}
           />
           <td
             data-find-line={lineNum}

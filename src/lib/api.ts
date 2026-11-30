@@ -491,23 +491,31 @@ export interface TreeEntryResponse {
   name: string;
 }
 
-let treeCache: { repoPath: string; entries: Promise<TreeEntry[]> } | null = null;
+let treeCache: { repoPath: string; pr: number | null; entries: Promise<TreeEntry[]> } | null = null;
 
-function loadTree(fresh: boolean): Promise<TreeEntry[]> {
+function loadTree(fresh: boolean, pr: number | null): Promise<TreeEntry[]> {
   const repoPath = getRepoPath();
-  if (!fresh && treeCache && treeCache.repoPath === repoPath) {
+  if (!fresh && treeCache && treeCache.repoPath === repoPath && treeCache.pr === pr) {
     return treeCache.entries;
   }
-  const entries = tauri.listTree(repoPath);
-  treeCache = { repoPath, entries };
+  const entries = tauri.listTree(repoPath, pr);
+  treeCache = { repoPath, pr, entries };
   entries.catch(() => {
     treeCache = null;
   });
   return entries;
 }
 
-export async function fetchTreePaths(): Promise<{ paths: string[]; diffIgnored: string[] }> {
-  const entries = await loadTree(true);
+export async function fetchTreePaths(pr: number | null = null): Promise<{ paths: string[]; diffIgnored: string[]; missing?: boolean }> {
+  const entries = await loadTree(true, pr).catch((error) => {
+    if (pr === null) {
+      throw error;
+    }
+    return null;
+  });
+  if (!entries) {
+    return { paths: [], diffIgnored: [], missing: true };
+  }
   const files = entries.filter((entry) => entry.kind === 'file');
   return {
     paths: files.map((entry) => entry.path),
@@ -519,8 +527,8 @@ export function fetchViewedChanges(sessionId: string, filePath: string, ref: str
   return tauri.viewedChanges(sessionId, filePath, ref);
 }
 
-export async function fetchTreeEntries(dirPath?: string): Promise<{ entries: TreeEntryResponse[] }> {
-  const entries = await loadTree(false);
+export async function fetchTreeEntries(dirPath?: string, pr: number | null = null): Promise<{ entries: TreeEntryResponse[] }> {
+  const entries = await loadTree(false, pr);
   const prefix = dirPath ? `${dirPath}/` : '';
   const result: TreeEntryResponse[] = [];
   for (const entry of entries) {
@@ -561,8 +569,8 @@ export async function fetchTreeFingerprint(): Promise<string> {
   return `${entries.length}:${fingerprint}`;
 }
 
-export async function fetchTreeFileContent(filePath: string): Promise<string[]> {
-  const file = await tauri.readFile(getRepoPath(), filePath);
+export async function fetchTreeFileContent(filePath: string, pr: number | null = null): Promise<string[]> {
+  const file = await tauri.readFile(getRepoPath(), filePath, pr);
   if (file.contents === null) {
     if (file.binary) {
       return ['(binary file)'];
@@ -589,7 +597,7 @@ export function mimeTypeFor(filePath: string): string {
   return MIME_TYPES[ext] ?? 'application/octet-stream';
 }
 
-export async function fetchRawFileUrl(filePath: string): Promise<string> {
-  const data = await tauri.readFileBase64(getRepoPath(), filePath);
+export async function fetchRawFileUrl(filePath: string, pr: number | null = null): Promise<string> {
+  const data = await tauri.readFileBase64(getRepoPath(), filePath, pr);
   return `data:${mimeTypeFor(filePath)};base64,${data}`;
 }

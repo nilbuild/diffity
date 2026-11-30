@@ -164,11 +164,11 @@ export const applySuggestion = (repoPath: string, path: string, startLine: numbe
   invoke<{ startLine: number; endLine: number }>('apply_suggestion', { repoPath, path, startLine, endLine, expected, replacement });
 
 // files
-export const listTree = (repoPath: string) => invoke<TreeEntry[]>('list_tree', { repoPath });
-export const readFile = (repoPath: string, path: string) => invoke<FileContent>('read_file', { repoPath, path });
+export const listTree = (repoPath: string, pr: number | null = null) => invoke<TreeEntry[]>('list_tree', { repoPath, pr });
+export const readFile = (repoPath: string, path: string, pr: number | null = null) => invoke<FileContent>('read_file', { repoPath, path, pr });
 export const searchCode = (repoPath: string, options: SearchOptions) => invoke<SearchResult>('search_code', { repoPath, options });
-export const readFileBase64 = (repoPath: string, path: string) =>
-  invoke<string>('read_file_base64', { repoPath, path });
+export const readFileBase64 = (repoPath: string, path: string, pr: number | null = null) =>
+  invoke<string>('read_file_base64', { repoPath, path, pr });
 
 // comments
 export const getSession = (repoPath: string, ref: string) => invoke<ReviewSession>('get_session', { repoPath, ref });

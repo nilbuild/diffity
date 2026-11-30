@@ -355,3 +355,27 @@ fn branch_commits_exclude_base_history() {
     assert!(git::list_branch_commits(&repo.path, "missing", 10, 0).unwrap().is_empty());
     assert!(git::list_branch_commits(&repo.path, "--all", 10, 0).unwrap().is_empty());
 }
+
+#[test]
+fn viewed_pr_files_come_from_its_view_ref() {
+    let repo = Repo::with_commit();
+    repo.write("src/pr.rs", "fn pr() {}\n");
+    repo.commit("PR change");
+    common::git(&repo.path, &["update-ref", "refs/diffity/pr/7", "HEAD"]);
+    common::git(&repo.path, &["reset", "-q", "--hard", "HEAD~1"]);
+    repo.write("local.txt", "only on disk\n");
+
+    let entries = tree::list_pr_tree(&repo.path, 7).unwrap();
+    let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+    assert!(paths.contains(&"src/pr.rs"));
+    assert!(paths.contains(&"src"));
+    assert!(!paths.contains(&"local.txt"));
+    assert_eq!(entries.iter().find(|e| e.path == "src").unwrap().kind, TreeEntryKind::Dir);
+
+    let file = tree::read_pr_file(&repo.path, 7, "src/pr.rs").unwrap();
+    assert_eq!(file.contents.as_deref(), Some("fn pr() {}\n"));
+    assert!(tree::read_file(&repo.path, "src/pr.rs").is_err());
+    assert_eq!(tree::read_pr_file(&repo.path, 7, "local.txt").unwrap_err().code, "not_found");
+    assert_eq!(tree::read_pr_file(&repo.path, 7, "../x").unwrap_err().code, "invalid");
+    assert!(!tree::read_pr_file_base64(&repo.path, 7, "src/pr.rs").unwrap().is_empty());
+}

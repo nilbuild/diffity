@@ -52,6 +52,8 @@ import type { SearchTarget } from '../../features/code-search/sidebar-search';
 import { chord } from '../../lib/shortcuts';
 import { CopyPathButton } from '../ui/copy-path-button';
 import { TREE_REF } from '../../lib/types';
+import { useGitHubPr } from '../../hooks/use-repo-state';
+import { TreePrContext } from './tree-source';
 
 function formatTreeThreadsForCopy(threads: CommentThread[]): string {
   const unresolvedThreads = threads.filter(
@@ -111,18 +113,40 @@ export function TreePage() {
 
   const navPath = searchParams.get('path') || '';
   const navType = (searchParams.get('type') || 'dir') as 'file' | 'dir';
+  const prParam = Number(searchParams.get('pr')) || null;
+  const { details: branchPr } = useGitHubPr();
+  const pr = prParam !== null && branchPr?.prNumber !== prParam ? prParam : null;
 
   const setNav = useCallback(
     (path: string, type: 'file' | 'dir') => {
-      if (type === 'file') {
-        setSearchParams({ path, type: 'file' });
-      } else if (path) {
-        setSearchParams({ path });
-      } else {
-        setSearchParams({});
+      const next: Record<string, string> = {};
+      if (path) {
+        next.path = path;
       }
+      if (path && type === 'file') {
+        next.type = 'file';
+      }
+      if (prParam !== null) {
+        next.pr = String(prParam);
+      }
+      setSearchParams(next);
     },
-    [setSearchParams],
+    [setSearchParams, prParam],
+  );
+
+  const showPrFiles = useCallback(
+    (number: number | null) => {
+      const next = new URLSearchParams(searchParams);
+      next.delete('line');
+      next.delete('thread');
+      if (number === null) {
+        next.delete('pr');
+      } else {
+        next.set('pr', String(number));
+      }
+      setSearchParams(next);
+    },
+    [searchParams, setSearchParams],
   );
 
   const [focusedThreadId, setFocusedThreadId] = useState<string | null>(null);
@@ -152,10 +176,18 @@ export function TreePage() {
     return () => window.removeEventListener('keydown', handler);
   }, [repoPath]);
 
-  const { data: treeData } = useSuspenseQuery(treePathsOptions());
+  const { data: treeData } = useSuspenseQuery(treePathsOptions(pr));
   const { data: info } = useSuspenseQuery(treeInfoOptions());
-  const sessionId = info?.sessionId ?? null;
+  const sessionId = pr === null ? info?.sessionId ?? null : null;
   useReviewDataReady(sessionId, null, null);
+
+  useEffect(() => {
+    if (pr === null || !treeData.missing) {
+      return;
+    }
+    toast.info(`#${pr}’s files aren’t available`, { description: 'Open the pull request again to browse them.' });
+    showPrFiles(null);
+  }, [pr, treeData.missing, showPrFiles]);
   const { data: threads = [], isFetched: threadsFetched } = useReviewThreads(sessionId);
   const commentActions = useCommentActions(sessionId, !!sessionId);
 
@@ -164,13 +196,13 @@ export function TreePage() {
   const isImage = isFileMode && isImageFile(navPath);
 
   const { data: fileContent, isFetching: fileFetching, isPlaceholderData: filePlaceholder } = useQuery({
-    ...treeFileContentOptions(navPath),
+    ...treeFileContentOptions(navPath, pr),
     enabled: isFileMode && !isImage,
     placeholderData: keepPreviousData,
   });
 
   const { data: entriesData, isFetching: entriesFetching, isPlaceholderData: entriesPlaceholder } = useQuery({
-    ...treeEntriesOptions(navPath || undefined),
+    ...treeEntriesOptions(navPath || undefined, pr),
     enabled: isDirMode,
     placeholderData: keepPreviousData,
   });
@@ -261,10 +293,10 @@ export function TreePage() {
 
       if (needsNavigation) {
         if (targetType === 'file') {
-          await queryClient.ensureQueryData(treeFileContentOptions(targetPath));
+          await queryClient.ensureQueryData(treeFileContentOptions(targetPath, pr));
         } else {
           await queryClient.ensureQueryData(
-            treeEntriesOptions(targetPath || undefined),
+            treeEntriesOptions(targetPath || undefined, pr),
           );
         }
         setNav(targetPath, targetType);
@@ -278,7 +310,7 @@ export function TreePage() {
 
       scrollToThreadElement(threadId, !isPathComment);
     },
-    [navPath, navType, queryClient, paths, scrollToThreadElement, setNav],
+    [navPath, navType, queryClient, paths, scrollToThreadElement, setNav, pr],
   );
 
   const targetLine = Number(searchParams.get('line')) || null;
@@ -358,10 +390,13 @@ export function TreePage() {
   const editorName = useEditorName();
 
   const handleOpenInEditor = useCallback(() => {
+    if (pr !== null) {
+      return;
+    }
     openInEditor(navPath).catch((error) => {
       toast.error('Could not open the editor', { description: errorMessage(error) });
     });
-  }, [navPath]);
+  }, [navPath, pr]);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -441,6 +476,7 @@ export function TreePage() {
         threads={fileThreads}
         commentActions={commentActions}
         sessionId={sessionId}
+        readOnly={pr !== null}
       />
     );
   };
@@ -450,24 +486,29 @@ export function TreePage() {
   }
 
   return (
+    <TreePrContext.Provider value={pr}>
     <ReviewStateProvider sessionId={sessionId}>
     <div className='flex flex-col h-screen bg-frame text-text'>
       <TitleBar>
         <div data-tauri-drag-region className='flex items-center gap-2.5 min-w-0 shrink'>
           <Breadcrumb name={info?.name}>
-            <CurrentCrumb>Files</CurrentCrumb>
+            <CurrentCrumb>{pr === null ? 'Files' : `Files of #${pr}`}</CurrentCrumb>
           </Breadcrumb>
         </div>
         <div data-tauri-drag-region className='flex-1 min-w-2 self-stretch' />
         <div className='flex items-center gap-2 shrink-0'>
-          <CommentsButton />
-          <CommentToolbarActions
-            threads={threads}
-            onScrollToThread={handleScrollToThread}
-            onDeleteAllComments={commentActions.deleteAllThreads}
-            formatForCopy={formatForCopy}
-          />
-          <ClaudeToolbar diffRef={TREE_REF} sessionId={sessionId} threads={threads} formatForCopy={formatForCopy} />
+          {pr === null && (
+            <>
+              <CommentsButton />
+              <CommentToolbarActions
+                threads={threads}
+                onScrollToThread={handleScrollToThread}
+                onDeleteAllComments={commentActions.deleteAllThreads}
+                formatForCopy={formatForCopy}
+              />
+              <ClaudeToolbar diffRef={TREE_REF} sessionId={sessionId} threads={threads} formatForCopy={formatForCopy} />
+            </>
+          )}
           <OptionsMenu theme={theme} onToggleTheme={toggleTheme} showAgentHistory />
         </div>
       </TitleBar>
@@ -482,17 +523,20 @@ export function TreePage() {
           onFileClick={handleFileClick}
           onDirClick={handleDirClick}
           onOpenSearchResult={handleOpenSearchResult}
+          searchNote={pr === null ? undefined : `Searches ${info.branch || 'your branch'}, your checked-out branch, not #${pr}`}
+          readOnly={pr !== null}
         />
 
         <main ref={mainRef} className='flex-1 min-w-0 overflow-y-auto px-6 pt-4 pb-8'>
-          <ViewedPrFilesNotice />
+          <ViewedPrFilesNotice pr={pr} onShowPr={showPrFiles} />
           <PathComments
             pathKey={pathKey}
             threads={pathThreads}
             commentActions={commentActions}
             label={navPath ? navPath.split('/').pop()! : (info.name ?? 'root')}
             focusedThreadId={focusedThreadId}
-            actions={info?.editor === 'vscode' && (
+            readOnly={pr !== null}
+            actions={pr === null && info?.editor === 'vscode' && (
               <button
                 className='w-7 h-7 inline-flex items-center justify-center rounded-md text-text-secondary hover:text-text hover:bg-hover transition-colors cursor-pointer'
                 onClick={handleOpenInEditor}
@@ -556,7 +600,7 @@ export function TreePage() {
           ) : entriesPlaceholder ? (
             <DelayedFileSkeleton lines={6} />
           ) : entries.length > 0 ? (
-            <FolderViewer entries={entries} onNavigate={handleNavigate} statuses={statuses} />
+            <FolderViewer entries={entries} onNavigate={handleNavigate} statuses={pr === null ? statuses : undefined} />
           ) : entriesFetching ? (
             <DelayedFileSkeleton lines={6} />
           ) : (
@@ -568,9 +612,10 @@ export function TreePage() {
       </div>
       </Workspace>
       <StatusBar
-        stale={isStale ? { onRefresh: handleRefreshTree, message: 'Files changed on disk' } : null}
+        stale={isStale && pr === null ? { onRefresh: handleRefreshTree, message: 'Files changed on disk' } : null}
       />
     </div>
     </ReviewStateProvider>
+    </TreePrContext.Provider>
   );
 }

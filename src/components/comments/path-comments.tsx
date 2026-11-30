@@ -17,10 +17,11 @@ interface PathCommentsProps {
   children?: React.ReactNode;
   actions?: React.ReactNode;
   focusedThreadId?: string | null;
+  readOnly?: boolean;
 }
 
 export function PathComments(props: PathCommentsProps) {
-  const { pathKey, threads, commentActions, label, children, actions, focusedThreadId } = props;
+  const { pathKey, threads, commentActions, label, children, actions, focusedThreadId, readOnly = false } = props;
   const { sessionId } = useReviewState();
   const draftOpen = hasDraft(sessionId, `path:${pathKey}`);
   const [isExpanded, setIsExpanded] = useViewState(`path:${sessionId}:${pathKey}:expanded`, draftOpen);
@@ -58,7 +59,7 @@ export function PathComments(props: PathCommentsProps) {
       <div className="flex items-center gap-1 min-h-8 text-[13px]">
         {children}
         <div className="flex-1" />
-        <button
+        {!readOnly && <button
           onClick={handleToggle}
           className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-text-secondary hover:text-text hover:bg-hover transition-colors cursor-pointer"
           title={`Comment on ${label}`}
@@ -69,11 +70,11 @@ export function PathComments(props: PathCommentsProps) {
               ? `${threads.length} comment${threads.length !== 1 ? 's' : ''}`
               : 'Add comment'}
           </span>
-        </button>
+        </button>}
         {actions}
       </div>
 
-      {isExpanded && (
+      {isExpanded && !readOnly && (
         <div className={`mt-3 rounded-lg overflow-hidden ${threads.length > 0 ? 'bg-bg-secondary' : 'bg-bg-secondary'}`}>
           <div className="flex items-center gap-2 px-3 py-2 text-sm">
             <CommentIcon className="w-3.5 h-3.5 text-text-muted" />
