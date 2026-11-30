@@ -325,7 +325,7 @@ export function ReviewForm(props: ReviewFormProps) {
       </div>
       <ReadableProjects repoPath={repoPath} text={text} agentName={agent.short} edits={false} />
       <div className="flex items-center gap-2 pt-1">
-        <ModelPicker value={pick} onChange={setPicked} className="-ml-1.5 mr-auto" />
+        <ModelPicker value={pick} onChange={setPicked} className="-ml-1.5 mr-auto h-7 px-2.5 text-[13px]" />
         <button type="button" onClick={onClose} className={buttonGhost}>
           Cancel
         </button>

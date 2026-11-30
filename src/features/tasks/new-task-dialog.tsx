@@ -227,7 +227,7 @@ function NewTaskForm(props: { repoPath: string }) {
           </div>
         )}
         <div className="flex items-center gap-2 min-w-0">
-          <ModelPicker value={pick} onChange={setPicked} className="-ml-1.5" />
+          <ModelPicker value={pick} onChange={setPicked} className="-ml-1.5 h-7 px-2.5 text-[13px]" />
           <span className="flex-1" />
           {running > 0 && <span className="text-xs text-text-muted shrink-0">{running} running</span>}
           <button type="button" onClick={closeNewTask} className={buttonGhost}>Cancel</button>

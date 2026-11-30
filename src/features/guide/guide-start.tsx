@@ -55,7 +55,7 @@ export function GuideStart(props: GuideStartProps) {
         <div className="mt-5 flex items-center justify-center gap-2 min-h-8 max-w-full">
           {run ? <GuideProgress diffRef={diffRef} /> : (
             <>
-              <ModelPicker value={pick} onChange={setPicked} align="end" />
+              <ModelPicker value={pick} onChange={setPicked} align="end" className="h-7 px-2.5 text-[13px] text-text-secondary" />
               <button onClick={start} className={buttonClaudeSolid}>
                 <SparkleIcon size="sm" />
                 Write guide

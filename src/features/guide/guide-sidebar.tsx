@@ -172,7 +172,6 @@ function ChapterList(props: { chapters: ReadingChapter[]; reviewedFiles: Set<str
 }
 
 const PLACEHOLDER_WIDTHS = ['w-4/5', 'w-3/5', 'w-2/3', 'w-1/2'];
-const EXAMPLE_CHAPTERS = ['The core change', 'What it touches', 'Tests and cleanup'];
 
 export function GuideSidebarEmpty(props: { writing: boolean }) {
   const { writing } = props;
@@ -198,18 +197,6 @@ export function GuideSidebarEmpty(props: { writing: boolean }) {
     <SidebarFrame view="guide">
       <div className="px-4 pt-2">
         <div className="text-xs text-text-muted">No guide yet</div>
-        <div className="mt-2 px-1 py-1.5 rounded-lg border border-dashed border-border">
-          <div className="px-2 pb-0.5 text-[11px] text-text-muted">For example</div>
-          <ol className="flex flex-col" aria-label="Example chapters">
-            {EXAMPLE_CHAPTERS.map((title, index) => (
-              <li key={title} className="flex items-center gap-2.5 h-7 px-2 text-[13px] text-text-muted">
-                <span className="w-5 shrink-0 font-mono text-[11px] tabular-nums">{index + 1}</span>
-                <span className="truncate">{title}</span>
-              </li>
-            ))}
-          </ol>
-        </div>
-        <p className="mt-3 text-xs leading-5 text-text-muted">Write a guide and its chapters show here, the core change first.</p>
       </div>
     </SidebarFrame>
   );

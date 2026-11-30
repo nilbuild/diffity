@@ -322,7 +322,7 @@ export function SendCommentsPanel(props: SendCommentsPanelProps) {
         </div>
         {claudeProblem && <div className="mt-2 px-2.5 py-1.5 rounded-md bg-deleted/10 text-xs text-deleted">{claudeProblem}</div>}
         <div className="mt-3 flex items-center gap-2">
-          <ModelPicker value={pick} onChange={setPicked} className="-ml-1.5 mr-auto" />
+          <ModelPicker value={pick} onChange={setPicked} className="-ml-1.5 mr-auto h-7 px-2.5 text-[13px]" />
           <button type="button" onClick={onClose} className={buttonGhost}>Cancel</button>
           <button
             type="submit"
