@@ -24,7 +24,10 @@ pub fn can_write_files(mode: AgentMode) -> bool {
 }
 
 /// `kind` is the ACP `ToolKind` in snake_case (`read`, `edit`, `delete`, `move`, `execute`, ...).
-pub fn permission_decision(mode: AgentMode, kind: &str) -> PermissionDecision {
+pub fn permission_decision(mode: AgentMode, run: RunPermissions, kind: &str) -> PermissionDecision {
+    if run == RunPermissions::Untrusted && kind == "execute" {
+        return PermissionDecision::AutoDeny;
+    }
     if can_write_files(mode) {
         return PermissionDecision::AskUser;
     }
@@ -76,6 +79,7 @@ pub enum RunPermissions {
     /// A task run: edits inside the task's worktree go through without asking; anything else (shell
     /// commands, edits outside the folder) asks.
     Worktree,
+    Untrusted,
 }
 
 impl RunPermissions {
@@ -83,8 +87,16 @@ impl RunPermissions {
     pub fn skipping_prompts_if(self, skip: bool) -> Self {
         match (self, skip) {
             (_, false) => self,
+            (Self::Untrusted, true) => Self::Untrusted,
             (Self::ReadOnly | Self::ReadOnlyQuiet, true) => Self::ReadOnlyQuiet,
             (_, true) => Self::Bypass,
+        }
+    }
+
+    pub fn confined_if(self, untrusted: bool) -> Self {
+        match (self, untrusted) {
+            (_, false) | (Self::ReadOnly | Self::ReadOnlyQuiet, true) => self,
+            (_, true) => Self::Untrusted,
         }
     }
 
@@ -107,8 +119,8 @@ impl RunPermissions {
 /// Whether a run must stop when the agent can't be put in its `acp_mode_id`. OpenCode's other agents
 /// (and any a project defines) skip the permissions Diffity's launch config sets on `build`, so
 /// prompting there could edit files in a review.
-pub fn mode_required(agent: AgentKind) -> bool {
-    agent == AgentKind::OpenCode
+pub fn mode_required(agent: AgentKind, run: RunPermissions) -> bool {
+    agent == AgentKind::OpenCode || run == RunPermissions::Untrusted
 }
 
 /// Actions that are expected to change code. Read-style actions never get bypass, even in a writable chat.
@@ -160,6 +172,7 @@ pub fn auto_allow(run: RunPermissions, kind: &str, is_edit: bool, run_approved: 
         RunPermissions::ReadOnly => false,
         RunPermissions::ReadOnlyQuiet => !is_edit && is_read_kind(kind),
         RunPermissions::AskOnce | RunPermissions::AskEach | RunPermissions::Worktree => is_edit && run_approved,
+        RunPermissions::Untrusted => (!is_edit && is_read_kind(kind)) || (is_edit && run_approved),
     }
 }
 
@@ -202,7 +215,7 @@ const GUARDED: &[&str] = &[".git", ".husky", ".githooks"];
 /// A task run's edit goes through without asking when every path it writes is really inside the task's folder,
 /// after following symlinks, and not in its git or hook files.
 pub fn worktree_allows(run: RunPermissions, is_edit: bool, paths: &[PathBuf], root: &Path) -> bool {
-    if run != RunPermissions::Worktree || !is_edit || paths.is_empty() {
+    if !matches!(run, RunPermissions::Worktree | RunPermissions::Untrusted) || !is_edit || paths.is_empty() {
         return false;
     }
     let Some(root) = resolved(root) else {
@@ -249,14 +262,14 @@ mod tests {
             assert!(!can_write_files(mode));
             for kind in ["edit", "delete", "move", "execute"] {
                 assert_eq!(
-                    permission_decision(mode, kind),
+                    permission_decision(mode, RunPermissions::ReadOnly, kind),
                     PermissionDecision::AutoDeny,
                     "{mode:?} {kind}"
                 );
             }
             for kind in ["read", "search", "fetch", "think", "other"] {
                 assert_eq!(
-                    permission_decision(mode, kind),
+                    permission_decision(mode, RunPermissions::ReadOnly, kind),
                     PermissionDecision::AskUser,
                     "{mode:?} {kind}"
                 );
@@ -269,7 +282,7 @@ mod tests {
         for mode in [AgentMode::Resolve, AgentMode::Edit] {
             assert!(can_write_files(mode));
             for kind in ["edit", "delete", "execute", "read", "other"] {
-                assert_eq!(permission_decision(mode, kind), PermissionDecision::AskUser);
+                assert_eq!(permission_decision(mode, RunPermissions::AskEach, kind), PermissionDecision::AskUser);
             }
         }
     }
@@ -434,5 +447,30 @@ mod tests {
         assert!(!worktree_allows(run, true, &[], root), "an edit with no known path asks");
         assert!(!worktree_allows(RunPermissions::AskEach, true, &[PathBuf::from("/w/demo/task/a")], root));
         assert_eq!(run.skipping_prompts_if(true), RunPermissions::Bypass);
+    }
+
+    #[test]
+    fn fork_checkouts_never_run_commands() {
+        let chat = AgentAction::Chat;
+        for mode in [AgentMode::Task, AgentMode::Edit, AgentMode::Resolve] {
+            for setting in [PermissionSetting::Skip, PermissionSetting::AskOnce, PermissionSetting::AskEach] {
+                let run = run_permissions(mode, &chat, setting).confined_if(true);
+                assert_eq!(run, RunPermissions::Untrusted, "{mode:?} {setting:?}");
+                assert_eq!(run.skipping_prompts_if(true), RunPermissions::Untrusted);
+                assert_ne!(run.acp_mode_id(AgentKind::Claude), "bypassPermissions");
+                assert_eq!(permission_decision(mode, run, "execute"), PermissionDecision::AutoDeny);
+                assert_eq!(permission_decision(mode, run, "edit"), PermissionDecision::AskUser);
+                assert!(!auto_allow(run, "execute", false, true));
+                assert!(mode_required(AgentKind::Claude, run));
+            }
+        }
+        let run = RunPermissions::Untrusted;
+        assert!(auto_allow(run, "read", false, false));
+        let root = Path::new("/w/demo/pr");
+        assert!(worktree_allows(run, true, &[PathBuf::from("/w/demo/pr/src/a.ts")], root));
+        assert!(!worktree_allows(run, true, &[PathBuf::from("/etc/hosts")], root));
+        assert!(!worktree_allows(run, true, &[PathBuf::from("/w/demo/pr/.husky/pre-commit")], root));
+        assert_eq!(RunPermissions::ReadOnlyQuiet.confined_if(true), RunPermissions::ReadOnlyQuiet);
+        assert_eq!(RunPermissions::Bypass.confined_if(false), RunPermissions::Bypass);
     }
 }

@@ -269,7 +269,7 @@ impl RunState {
 
     /// Whether a tool call of `kind` touching `paths` goes through, is refused, or needs the user.
     pub fn verdict(&self, kind: &str, is_edit: bool, paths: &[PathBuf]) -> Verdict {
-        if policy::permission_decision(self.mode, kind) == PermissionDecision::AutoDeny {
+        if policy::permission_decision(self.mode, self.run(), kind) == PermissionDecision::AutoDeny {
             return Verdict::Deny;
         }
         if policy::worktree_allows(self.run(), is_edit, paths, &self.cwd) || self.auto_allow(kind, is_edit) {

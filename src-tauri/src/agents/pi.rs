@@ -544,7 +544,7 @@ impl Shared {
     }
 
     async fn ask_user(&self, title: String, diff: Option<PermissionDiff>, kind: &str, is_edit: bool, paths: Vec<PathBuf>) -> bool {
-        if policy::permission_decision(self.state.mode, kind) == policy::PermissionDecision::AutoDeny {
+        if policy::permission_decision(self.state.mode, self.state.run(), kind) == policy::PermissionDecision::AutoDeny {
             return false;
         }
         // Requests go out as turn events; with no turn running nobody would see one.

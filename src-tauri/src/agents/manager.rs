@@ -762,7 +762,7 @@ impl AgentManager {
 
         let sink: EventSink = Arc::from(on_event);
         let setting = self.permission_setting().await;
-        let run = crate::agents::policy::run_permissions(rec.chat.mode, &action, setting);
+        let run = crate::agents::policy::run_permissions(rec.chat.mode, &action, setting).confined_if(fork_checkout);
         let run = match &copy {
             Some(copy) if copy.fork => crate::agents::policy::RunPermissions::ReadOnly,
             _ => run,

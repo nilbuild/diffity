@@ -665,7 +665,7 @@ impl AcpSession {
         let sent = self.commands.send(Command::Prompt {
             text,
             mode_id: run.acp_mode_id(self.agent),
-            mode_required: policy::mode_required(self.agent),
+            mode_required: policy::mode_required(self.agent, run),
             model,
             reply: reply_tx,
         });
