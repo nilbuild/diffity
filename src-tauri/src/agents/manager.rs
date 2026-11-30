@@ -602,6 +602,10 @@ impl AgentManager {
         }
     }
 
+    pub fn try_hold_repo(&self, repo_path: &str) -> Option<crate::agents::repo_lock::RepoTurn> {
+        self.repo_locks.try_write(repo_path)
+    }
+
     pub async fn close_review_copy(&self, repo_path: &str, number: u64) -> Result<crate::agents::repo_lock::RepoTurn> {
         let root = crate::core::review_copy::root(&self.data_dir);
         let dir = crate::core::review_copy::path_for(&root, Path::new(repo_path), number);

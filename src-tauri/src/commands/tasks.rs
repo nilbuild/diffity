@@ -6,7 +6,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::commands::repo::blocking;
-use crate::core::task::{self, BaseStatus, BaseUpdate, NewTask, Task, TaskConfig, TaskRound, TaskState};
+use crate::core::task::{self, BaseStatus, BaseUpdate, NewTask, PrWorktreeStatus, Task, TaskConfig, TaskKind, TaskRound, TaskState};
 use crate::github::types::CreatedPr;
 use crate::core::AppError;
 use crate::state::AppState;
@@ -98,9 +98,19 @@ pub async fn finish_task_run(app: AppHandle, state: State<'_, AppState>, task_id
 }
 
 #[tauri::command]
-pub async fn archive_task(app: AppHandle, state: State<'_, AppState>, task_id: String) -> Result<Task, AppError> {
+pub async fn archive_task(app: AppHandle, state: State<'_, AppState>, task_id: String, force: Option<bool>) -> Result<Task, AppError> {
     let (store, root) = (state.store.clone(), state.worktrees_root.clone());
-    let task = blocking(move || locked(&task_id.clone(), || task::archive(&store, &root, &task_id))).await?;
+    let current = task::get(&store, &task_id)?;
+    let _held = match current.kind {
+        TaskKind::Pr => Some(
+            state
+                .agents
+                .try_hold_repo(&current.path)
+                .ok_or_else(|| AppError::new("busy", "An agent is still working in this worktree. Stop it first, then archive it."))?,
+        ),
+        TaskKind::Task => None,
+    };
+    let task = blocking(move || locked(&task_id.clone(), || task::archive(&store, &root, &task_id, force.unwrap_or(false)))).await?;
     emit_tasks_changed(&app, &task.repo_path);
     Ok(task)
 }
@@ -197,6 +207,7 @@ pub async fn ship_task_pr(
 ) -> Result<CreatedPr, AppError> {
     let store = state.store.clone();
     let task = task::get(&store, &task_id)?;
+    task::not_a_pr(&task)?;
     let base = task.base_ref.trim_start_matches("origin/").trim_start_matches("upstream/").to_string();
     if let (Some(number), Some(url)) = (task.pr_number, task.pr_url.clone()) {
         // Only the rounds since the last push, on top of what the PR has, so a plain push either fast-forwards or is
@@ -290,17 +301,125 @@ pub async fn refresh_task_prs(app: AppHandle, state: State<'_, AppState>, repo_p
         let Some(number) = item.pr_number else {
             continue;
         };
-        if let Ok(pr_state) = state.github.pr_state(&item.path, number).await {
-            if pr_state == "MERGED" {
-                task::set_merged(&store, &item.id)?;
-                changed = true;
-            }
-        }
+        let Ok(pr_state) = state.github.pr_state(&item.path, number).await else {
+            continue;
+        };
+        let ended = match (pr_state.as_str(), item.kind) {
+            ("MERGED", _) => "merged",
+            ("CLOSED", TaskKind::Pr) => "closed",
+            _ => continue,
+        };
+        task::set_ended(&store, &item.id, ended)?;
+        changed = true;
     }
     if changed {
         emit_tasks_changed(&app, &repo_path);
     }
     task::list(&store, Some(&repo_path))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedPrWorktree {
+    pub task: Task,
+    pub created: bool,
+    pub review_moved: bool,
+}
+
+#[tauri::command]
+pub async fn open_pr_worktree(app: AppHandle, state: State<'_, AppState>, repo_path: String, number: u64) -> Result<OpenedPrWorktree, AppError> {
+    let (store, root) = (state.store.clone(), state.worktrees_root.clone());
+    let main = blocking(move || task::main_checkout(Path::new(&repo_path))).await?;
+    let (lookup, repo) = (store.clone(), main.clone());
+    let existing = blocking(move || task::find_pr_task(&lookup, &repo, number as i64)).await?;
+    let (task, created) = match existing {
+        Some(found) => {
+            let reopen = store.clone();
+            let task = blocking(move || locked(&found.id.clone(), || task::reopen_pr(&reopen, &found.id))).await?;
+            (task, false)
+        }
+        None => {
+            let source = state.github.pr_worktree_source(&main, number).await?;
+            let (open, root) = (store.clone(), root.clone());
+            let task = blocking(move || task::open_pr(&open, &root, &source)).await?;
+            (task, true)
+        }
+    };
+    let review_moved = match state.agents.close_review_copy(&main, number).await {
+        Err(error) if error.code == "busy" => {
+            tracing::info!("PR #{number}: an agent is reviewing its copy, so the review stays where it is");
+            false
+        }
+        copy => {
+            if let Err(error) = &copy {
+                tracing::warn!("could not remove the review copy of PR #{number}: {}", error.message);
+            }
+            let moved = match state.github.move_viewed_review(&main, &task.path, number).await {
+                Ok(moved) => moved,
+                Err(error) => {
+                    tracing::warn!("could not move the review of PR #{number}: {}", error.message);
+                    false
+                }
+            };
+            drop(copy);
+            moved
+        }
+    };
+    emit_tasks_changed(&app, &main);
+    let _ = app.emit("repo-changed", serde_json::json!({ "repoPath": main }));
+    let _ = app.emit("repo-changed", serde_json::json!({ "repoPath": task.path }));
+    Ok(OpenedPrWorktree { task: task::get(&store, &task.id)?, created, review_moved })
+}
+
+#[tauri::command]
+pub async fn pr_worktree_status(state: State<'_, AppState>, task_id: String) -> Result<PrWorktreeStatus, AppError> {
+    let store = state.store.clone();
+    blocking(move || task::pr_status(&store, &task_id)).await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrPush {
+    pub pushed: u32,
+}
+
+#[tauri::command]
+pub async fn push_pr_worktree(app: AppHandle, state: State<'_, AppState>, task_id: String, message: String) -> Result<PrPush, AppError> {
+    let store = state.store.clone();
+    let id = task_id.clone();
+    let pushed = blocking(move || locked(&id.clone(), || task::push_pr(&store, &id, &message))).await;
+    let task = task::get(&state.store, &task_id)?;
+    emit_tasks_changed(&app, &task.repo_path);
+    let _ = app.emit("repo-changed", serde_json::json!({ "repoPath": task.path }));
+    Ok(PrPush { pushed: pushed? })
+}
+
+#[tauri::command]
+pub async fn pull_pr_worktree(app: AppHandle, state: State<'_, AppState>, task_id: String) -> Result<(), AppError> {
+    let store = state.store.clone();
+    let id = task_id.clone();
+    let pulled = blocking(move || locked(&id.clone(), || task::pull_pr(&store, &id))).await;
+    let task = task::get(&state.store, &task_id)?;
+    emit_tasks_changed(&app, &task.repo_path);
+    let _ = app.emit("repo-changed", serde_json::json!({ "repoPath": task.path }));
+    pulled
+}
+
+#[tauri::command]
+pub async fn abort_pr_pull(app: AppHandle, state: State<'_, AppState>, task_id: String) -> Result<(), AppError> {
+    let store = state.store.clone();
+    let id = task_id.clone();
+    let aborted = blocking(move || locked(&id.clone(), || task::abort_pr_pull(&store, &id))).await;
+    let task = task::get(&state.store, &task_id)?;
+    emit_tasks_changed(&app, &task.repo_path);
+    let _ = app.emit("repo-changed", serde_json::json!({ "repoPath": task.path }));
+    aborted
+}
+
+#[tauri::command]
+pub async fn pr_worktree_patch(state: State<'_, AppState>, task_id: String) -> Result<String, AppError> {
+    let store = state.store.clone();
+    blocking(move || task::pr_patch(&store, &task_id)).await
 }
 
 #[tauri::command]
