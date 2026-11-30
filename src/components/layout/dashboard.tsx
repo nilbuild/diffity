@@ -6,11 +6,10 @@ import { toast } from 'sonner';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { diffOptions } from '../../queries/diff';
 import { ReviewPopover, requestAskClaude } from '../../features/claude/review-form';
-import { useRunPick } from '../../features/claude/model-setting';
 import { agentMeta } from '../../features/claude/agents';
 import { usePullRequests } from '../../features/pr/pull-requests-dialog';
-import { checkoutPullRequest, closeReview, openPullRequestIn, openViewedReview, reviewEnded, useViewedPrs } from '../../features/pr/pr-checkout';
-import { prViewRefFor } from '../../lib/pr-ref';
+import { checkoutPullRequest, openPullRequestIn, openViewedReview, reviewEnded, useViewedPrs } from '../../features/pr/pr-checkout';
+import { prViewRefFor, viewedPrNumber } from '../../lib/pr-ref';
 import { WorkingBadge } from '../ui/working-badge';
 import { BranchSwitcher } from '../../features/pr/branch-switcher';
 import { useEditorNameState } from '../../hooks/use-editor-name';
@@ -35,7 +34,7 @@ import { isOpenThread, useRepoThreads } from '../../hooks/use-repo-threads';
 import { openSettingsAt } from '../../lib/ui-store';
 import { cn } from '../../lib/cn';
 import { buttonClaude, buttonGhost, buttonOutline, buttonPrimary, inputField } from '../ui/button-styles';
-import { ArrowLeftIcon, ChangesIcon, CheckCircleIcon, ChevronDownIcon, CommentIcon, GitCommitIcon, EditorIcon, FilesIcon, GitCompareIcon, GitHubIcon, GitMergeIcon, GitPullRequestIcon, SearchIcon, SparkleIcon, XIcon } from '../ui/icon';
+import { ArrowLeftIcon, ChangesIcon, CheckCircleIcon, ChevronDownIcon, CommentIcon, GitCommitIcon, EditorIcon, FilesIcon, GitCompareIcon, GitHubIcon, GitPullRequestIcon, SearchIcon, SparkleIcon, XIcon } from '../ui/icon';
 import { Popover } from '../ui/popover';
 import { Panel } from '../ui/panel';
 import { CompareForm } from './compare-form';
@@ -110,6 +109,17 @@ function StatLine(props: { summary: DiffSummary }) {
   );
 }
 
+function OpenComments(props: { count: number }) {
+  const { count } = props;
+
+  return (
+    <span className="shrink-0 inline-flex items-center gap-1 tabular-nums" title={`${count} open comment${count === 1 ? '' : 's'}`}>
+      <CommentIcon size="xs" />
+      {count}
+    </span>
+  );
+}
+
 interface Candidate {
   key: string;
   ref: string;
@@ -122,8 +132,6 @@ interface Candidate {
   /** What the primary button does, e.g. "View changes", "Compare with main". */
   action: string;
   run?: () => void;
-  /** GitHub page for this item, shown as an "Open on GitHub" button. */
-  url?: string;
 }
 
 /** What to look at first, as one bar: what it is and its size on the left, the actions on the right. */
@@ -147,16 +155,6 @@ function Hero(props: { item: Candidate; agentName: string; working: { label: str
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        {item.url && (
-          <button
-            onClick={() => openUrl(item.url!).catch((error) => toast.error('Could not open GitHub', { description: errorMessage(error) }))}
-            className={cn(buttonGhost, 'w-7 px-0')}
-            title="Open on GitHub"
-            aria-label="Open on GitHub"
-          >
-            <GitHubIcon size="sm" />
-          </button>
-        )}
         {working ? (
           <button onClick={working.open} className={buttonClaude} title="See what it's doing">
             <Spinner className="w-3.5 h-3.5" />
@@ -319,10 +317,11 @@ export function Dashboard(props: DashboardProps) {
   const prs = usePullRequests(hasRemote && !!auth?.authenticated);
   const prsLoading = hasRemote && !!auth?.authenticated && prs.isPending && !prs.isError;
   const viewedQuery = useViewedPrs(nav.repoPath, hasRemote, true);
-  const openReviews = (viewedQuery.data ?? []).filter((pr) => pr.number !== details?.prNumber).sort((a, b) => Number(!!reviewEnded(a)) - Number(!!reviewEnded(b)));
+  const viewedReviews = (viewedQuery.data ?? []).filter((pr) => pr.number !== details?.prNumber);
+  const openReviews = viewedReviews.filter((pr) => !reviewEnded(pr));
   const reviewRef = (pr: { number: number; baseRef: string; baseRemote: string | null }) => (pr.baseRef ? prViewRefFor(pr) : null);
-  const reviewRefs = new Set(openReviews.map(reviewRef).filter((ref): ref is string => !!ref));
-  const reviewNumbers = new Set(openReviews.map((pr) => pr.number));
+  const reviewRefs = new Set(viewedReviews.map(reviewRef).filter((ref): ref is string => !!ref));
+  const reviewNumbers = new Set(viewedReviews.map((pr) => pr.number));
 
   const settled = (query: { isPending: boolean; isError: boolean; fetchStatus: string }) => !query.isPending || query.isError || query.fetchStatus === 'idle';
   const localSettled = settled(statusQuery) && settled(metaQuery) && settled(branchesQuery) && settled(threadsQuery) && settled(recentQuery) && settled(historyQuery) && settled(viewedQuery)
@@ -341,17 +340,6 @@ export function Dashboard(props: DashboardProps) {
       summary: work.summary,
       summaryLoading: work.loading,
       action: 'View changes',
-    });
-  }
-  if (details && prRef) {
-    candidates.push({
-      key: 'pr', ref: prRef, icon: <GitPullRequestIcon size="sm" className="text-added" />, eyebrow: `Pull request #${details.prNumber}`,
-      title: details.prTitle,
-      explain: `${details.pr?.author ? `by ${details.pr.author} · ` : ''}${branch ?? ''} → ${details.baseRef}`,
-      summary: prDiff.summary,
-      summaryLoading: prDiff.loading,
-      action: 'View PR diff',
-      url: details.pr.url,
     });
   }
   if (branchRef && base && branchDiff.summary && branchDiff.summary.files > 0) {
@@ -406,7 +394,7 @@ export function Dashboard(props: DashboardProps) {
     }
   }
   const candidateRefs = new Set(candidates.map((candidate) => candidate.ref));
-  const otherCommentGroups = [...threadGroups.entries()].filter(([ref]) => !candidateRefs.has(ref) && !reviewRefs.has(ref));
+  const otherCommentGroups = [...threadGroups.entries()].filter(([ref]) => !candidateRefs.has(ref) && !reviewRefs.has(ref) && ref !== prRef);
   const [hero, ...queue] = candidates;
   const firstHeroKey = useRef<string | null | undefined>(undefined);
   if (ready && firstHeroKey.current === undefined) {
@@ -432,6 +420,9 @@ export function Dashboard(props: DashboardProps) {
   }
 
   const signedOut = signedOutEarly;
+  const checkedOutPr = details && prRef ? details : null;
+  const checkedOutComments = prRef ? threadGroups.get(prRef)?.count ?? 0 : 0;
+  const prCount = (checkedOutPr ? 1 : 0) + openReviews.length + otherPrs.length;
   const heroComments = hero ? threadGroups.get(hero.ref)?.count ?? 0 : 0;
   const checkoutRow = hasTasks && hero ? (
     <ListRow
@@ -558,62 +549,73 @@ export function Dashboard(props: DashboardProps) {
                   </Panel>
                 )}
 
-                {openReviews.length > 0 && (
-                  <Panel title="Open reviews" icon={<GitPullRequestIcon size="sm" />} count={`${openReviews.length}`} right={<span className="text-xs text-text-muted">not checked out</span>}>
+                {(checkedOutPr || openReviews.length > 0 || otherPrs.length > 0 || signedOut || prPlaceholderRows > 0) && (
+                  <Panel title="Pull requests" icon={<GitPullRequestIcon size="sm" />} count={prCount > 0 ? `${prCount} open` : undefined}>
                     <ul>
+                      {checkedOutPr && prRef && (
+                        <ListRow
+                          key="checked-out-pr"
+                          icon={<GitPullRequestIcon size="sm" className="text-added" />}
+                          title={checkedOutPr.prTitle}
+                          meta={
+                            <>
+                              <span className="tabular-nums">#{checkedOutPr.prNumber}</span>
+                              {checkedOutPr.pr.author && <><span aria-hidden>·</span><span className="truncate">{checkedOutPr.pr.author}</span></>}
+                              {checkedOutComments > 0 && <OpenComments count={checkedOutComments} />}
+                              <span className="shrink-0 px-1.5 rounded-full bg-accent/12 text-[10px] font-medium text-accent" title={`On ${branch ?? 'its branch'}, so agents can edit it`}>Checked out</span>
+                            </>
+                          }
+                          stats={
+                            <span className="flex items-center gap-2">
+                              {verbOn(prRef) && <WorkingBadge label={verbOn(prRef)!} />}
+                              {prDiff.summary ? <StatCell additions={prDiff.summary.additions} deletions={prDiff.summary.deletions} bar={<DiffStatBar additions={prDiff.summary.additions} deletions={prDiff.summary.deletions} />} /> : prDiff.loading && <Skeleton className="w-24 h-3" />}
+                            </span>
+                          }
+                          tooltip="View PR diff"
+                          onClick={() => onNavigate(prRef)}
+                          actions={[
+                            { label: 'Review changes', icon: <SparkleIcon size="sm" className="text-claude" />, onSelect: () => askClaudeFor(prRef) },
+                            { label: 'Open on GitHub', icon: <GitHubIcon size="sm" />, onSelect: () => void openUrl(checkedOutPr.pr.url) },
+                          ]}
+                        />
+                      )}
                       {openReviews.map((pr) => {
                         const ref = reviewRef(pr);
                         const comments = ref ? threadGroups.get(ref)?.count ?? 0 : 0;
                         const working = ref ? verbOn(ref) : null;
-                        const ended = reviewEnded(pr);
+                        const live = prs.data?.find((item) => item.number === pr.number);
                         return (
                           <ListRow
                             key={`review-${pr.number}`}
-                            icon={ended === 'Merged' ? <GitMergeIcon size="sm" className="text-text-muted" /> : <GitPullRequestIcon size="sm" className={ended ? 'text-text-muted' : 'text-added'} />}
+                            icon={<GitPullRequestIcon size="sm" className={live?.isDraft ? 'text-text-muted' : 'text-added'} />}
                             title={pr.title}
                             meta={
                               <>
                                 <span className="tabular-nums">#{pr.number}</span>
                                 {pr.author && <><span aria-hidden>·</span><span className="truncate">{pr.author}</span></>}
-                                {comments > 0 && <><span aria-hidden>·</span><span className="shrink-0">{comments} open comment{comments === 1 ? '' : 's'}</span></>}
-                                {ended && <span className="shrink-0 px-1.5 rounded-full bg-fill text-[10px] font-medium text-text-secondary" title={`${ended} on GitHub. Diffity closes this review a week later; your comments are kept.`}>{ended}</span>}
+                                {comments > 0 && <OpenComments count={comments} />}
+                                {comments === 0 && live?.updatedAt && <><span aria-hidden>·</span><span className="shrink-0">updated {relative(live.updatedAt)}</span></>}
+                                {live?.isDraft && <span className="shrink-0 px-1.5 rounded-full bg-fill text-[10px] font-medium text-text-secondary">Draft</span>}
+                                {live?.reviewDecision === 'REVIEW_REQUIRED' && <span className="shrink-0 px-1.5 rounded-full bg-modified/12 text-[10px] font-medium text-modified">Review required</span>}
+                                {live?.checks && <span className={cn('shrink-0 w-1.5 h-1.5 rounded-full', live.checks === 'SUCCESS' ? 'bg-added' : live.checks === 'FAILURE' || live.checks === 'ERROR' ? 'bg-deleted' : 'bg-modified')} title={`Checks: ${live.checks.toLowerCase()}`} />}
                               </>
                             }
                             stats={
                               <span className="flex items-center gap-2">
                                 {working && <WorkingBadge label={working} />}
                                 {(pr.additions > 0 || pr.deletions > 0) && <StatCell additions={pr.additions} deletions={pr.deletions} bar={<DiffStatBar additions={pr.additions} deletions={pr.deletions} />} />}
-                                <button
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    void closeReview(nav.repoPath, pr.number);
-                                  }}
-                                  className={cn(buttonGhost, 'h-6 w-6 p-0 justify-center text-text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
-                                  title="Close review"
-                                  aria-label={`Close review of #${pr.number}`}
-                                >
-                                  <XIcon size="xs" />
-                                </button>
                               </span>
                             }
                             tooltip="Continue reviewing"
                             onClick={() => openViewedReview(nav.repoPath, pr, nav)}
                             actions={[
-                              ...(ref ? [{ label: `Review changes with ${reviewAgent}`, icon: <SparkleIcon size="sm" className="text-claude" />, onSelect: () => askClaudeFor(ref) }] : []),
+                              ...(ref ? [{ label: 'Review changes', icon: <SparkleIcon size="sm" className="text-claude" />, onSelect: () => askClaudeFor(ref) }] : []),
                               { label: 'Check out', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${pr.number}`, nav, ref ?? undefined) },
                               ...(pr.url ? [{ label: 'Open on GitHub', icon: <GitHubIcon size="sm" />, onSelect: () => void openUrl(pr.url) }] : []),
-                              { label: 'Close review', icon: <XIcon size="sm" />, onSelect: () => void closeReview(nav.repoPath, pr.number) },
                             ]}
                           />
                         );
                       })}
-                    </ul>
-                  </Panel>
-                )}
-
-                {(otherPrs.length > 0 || signedOut || prPlaceholderRows > 0) && (
-                  <Panel title="Pull requests" icon={<GitPullRequestIcon size="sm" />} count={otherPrs.length > 0 ? `${otherPrs.length} open` : undefined} right={<span className="text-xs text-text-muted">from GitHub</span>}>
-                    <ul>
                       {signedOut && (
                         <ListRow
                           icon={<GitHubIcon size="sm" />}
