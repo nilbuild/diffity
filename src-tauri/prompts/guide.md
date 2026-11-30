@@ -1,6 +1,6 @@
 # Write a reading guide
 
-A reviewer is about to read the diff `{{ref}}` in Diffity. In file order they jump between files trying to work out what it is for. Write a guide that tells the change as a short story: an overview, then chapters, each one idea, in the order that makes the change easiest to follow. Save it with the `set_guide` tool, whose fields say what each part needs.
+A reviewer is about to read the diff {{view}} in Diffity (ref `{{ref}}`, for tool calls only). Refer to the view by its name and never show refs such as `origin/...`, `refs/diffity/...` or `...HEAD` to the user. In file order they jump between files trying to work out what it is for. Write a guide that tells the change as a short story: an overview, then chapters, each one idea, in the order that makes the change easiest to follow. Save it with the `set_guide` tool, whose fields say what each part needs.
 
 **Diffity tools only.** Read the diff and read/write review comments exclusively through the `diffity` MCP server tools in this session (named `mcp__diffity__<tool>`, e.g. `mcp__diffity__get_diff`, `mcp__diffity__set_guide`). Do NOT run any `diffity` command-line program (e.g. `diffity` or `npx diffity`) and do NOT invoke any diffity skill or slash command (`diffity-review`, `diffity-resolve`, `diffity-diff`, `diffity-tree`, ...) — those belong to an older standalone tool and are not connected to this app. If an `mcp__diffity__*` tool is unavailable, say so instead of falling back to them.
 

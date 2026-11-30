@@ -225,8 +225,12 @@ pub fn ref_label(repo: &Path, r: &str) -> String {
         return format!("Pull request #{number}");
     }
     if let Some((base, head)) = r.split_once("...").or_else(|| r.split_once("..")) {
-        let head = if head.is_empty() { "HEAD" } else { head };
-        return format!("{} → {}", short_ref(base), short_ref(head));
+        let head = if head.is_empty() || head == "HEAD" {
+            git::current_branch(repo).ok().flatten().unwrap_or_else(|| "HEAD".to_string())
+        } else {
+            short_ref(head).to_string()
+        };
+        return format!("{} → {}", short_ref(base), head);
     }
     format!("Changes since {}", short_ref(r))
 }
@@ -430,9 +434,21 @@ deleted file mode 100644
             ref_label(repo, "7081c9ac6589dd4011977f33f19ecd3164871cdf..HEAD"),
             "7081c9a → HEAD"
         );
+        assert_eq!(ref_label(repo, "main.."), "main → HEAD");
         assert_eq!(ref_label(repo, "85f5bf39c3edbd65e98bbfb3372e4aa1"), "Changes since 85f5bf3");
         assert_eq!(ref_label(repo, "v1.0"), "Changes since v1.0");
         assert_eq!(ref_label(repo, "abcdef1234~1..abcdef1234"), "Commit abcdef1");
+    }
+
+    #[test]
+    fn labels_head_as_the_current_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        git::run(repo, &["init", "-q", "-b", "my-feature"]).unwrap();
+        assert_eq!(ref_label(repo, "origin/main...HEAD"), "main → my-feature");
+        assert_eq!(ref_label(repo, "main..HEAD"), "main → my-feature");
+        assert_eq!(ref_label(repo, "main.."), "main → my-feature");
+        assert_eq!(ref_label(repo, "origin/main...refs/diffity/pr/12"), "Pull request #12");
     }
 
     #[test]

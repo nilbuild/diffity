@@ -1,5 +1,8 @@
+use std::path::Path;
+
 use crate::agents::policy;
 use crate::agents::types::{AgentAction, AgentMode, ContextChip, EarlierRun, LinkReason, LinkedProject, SentAs};
+use crate::core::repo_threads::ref_label;
 use crate::core::types::{ReviewVerdict, Side};
 
 const REVIEW: &str = include_str!("../../prompts/review.md");
@@ -33,7 +36,7 @@ fn verdict_label(v: Option<ReviewVerdict>) -> &'static str {
     }
 }
 
-fn render_review_feedback(session_ref: &str, review: &ReviewBrief) -> String {
+fn render_review_feedback(repo: &Path, session_ref: &str, review: &ReviewBrief) -> String {
     let threads = if review.thread_ids.is_empty() {
         "none (act on the summary only)".to_string()
     } else {
@@ -50,6 +53,7 @@ fn render_review_feedback(session_ref: &str, review: &ReviewBrief) -> String {
         REVIEW_FEEDBACK,
         &[
             ("ref", session_ref),
+            ("view", &ref_label(repo, session_ref)),
             ("verdict", verdict_label(review.verdict)),
             ("threads", &threads),
             ("body", body),
@@ -196,6 +200,7 @@ pub fn render(template: &str, vars: &[(&str, &str)]) -> String {
 
 /// Template that frames the turn. `None` means the user text is sent as-is.
 fn action_template(
+    repo: &Path,
     mode: AgentMode,
     action: &AgentAction,
     session_ref: &str,
@@ -204,7 +209,10 @@ fn action_template(
 ) -> Option<String> {
     match action {
         AgentAction::Thread { thread_id } => {
-            let mut rendered = render(THREAD, &[("ref", session_ref), ("threadId", thread_id)]);
+            let mut rendered = render(
+                THREAD,
+                &[("ref", session_ref), ("view", &ref_label(repo, session_ref)), ("threadId", thread_id)],
+            );
             if !policy::can_write_files(mode) {
                 rendered.push_str(
                     "\n\n## Read-only\n\nThis view isn't the code checked out on disk, so you cannot edit files. If the comment asks for a change, `reply` describing the change you would make instead of editing, and leave the thread open.\n",
@@ -214,7 +222,7 @@ fn action_template(
         }
         AgentAction::ReviewFeedback { .. } => {
             let fallback = ReviewBrief::default();
-            Some(render_review_feedback(session_ref, review.unwrap_or(&fallback)))
+            Some(render_review_feedback(repo, session_ref, review.unwrap_or(&fallback)))
         }
         AgentAction::Review { r#ref, focus, instructions, paths } => {
             let focus = focus
@@ -225,7 +233,13 @@ fn action_template(
             let scope = review_scope(paths);
             Some(render(
                 REVIEW,
-                &[("ref", r#ref), ("focus", focus), ("instructions", &instructions), ("scope", &scope)],
+                &[
+                    ("ref", r#ref),
+                    ("view", &ref_label(repo, r#ref)),
+                    ("focus", focus),
+                    ("instructions", &instructions),
+                    ("scope", &scope),
+                ],
             ))
         }
         AgentAction::Resolve { thread_id, thread_ids, note } => {
@@ -242,6 +256,7 @@ fn action_template(
                 RESOLVE,
                 &[
                     ("ref", session_ref),
+                    ("view", &ref_label(repo, session_ref)),
                     ("target", &target),
                     ("threadId", thread_id.as_deref().unwrap_or("")),
                 ],
@@ -255,9 +270,9 @@ fn action_template(
             Some(rendered)
         }
         AgentAction::Explain { path } => Some(render(EXPLAIN, &[("path", path)])),
-        AgentAction::Summarize { r#ref } => Some(render(SUMMARIZE, &[("ref", r#ref)])),
+        AgentAction::Summarize { r#ref } => Some(render(SUMMARIZE, &[("ref", r#ref), ("view", &ref_label(repo, r#ref))])),
         AgentAction::Guide { r#ref, title, description } => {
-            let mut rendered = render(GUIDE, &[("ref", r#ref)]);
+            let mut rendered = render(GUIDE, &[("ref", r#ref), ("view", &ref_label(repo, r#ref))]);
             rendered.push_str(&guide_pull_request(title.as_deref(), description.as_deref()));
             Some(rendered)
         }
@@ -265,9 +280,10 @@ fn action_template(
             if !first_turn {
                 return None;
             }
+            let vars = [("ref", session_ref), ("view", &ref_label(repo, session_ref)[..])];
             let preamble = match mode {
-                AgentMode::Ask | AgentMode::Review => render(ASK, &[("ref", session_ref)]),
-                AgentMode::Edit | AgentMode::Resolve => render(CHAT, &[("ref", session_ref)]),
+                AgentMode::Ask | AgentMode::Review => render(ASK, &vars),
+                AgentMode::Edit | AgentMode::Resolve => render(CHAT, &vars),
                 AgentMode::Task => return Some(TASK_PREAMBLE.to_string()),
             };
             Some(match session_ref == TREE_REF {
@@ -310,7 +326,7 @@ fn render_chip(chip: &ContextChip) -> String {
 }
 
 const KEEP_USER_CHANGES: &str = "## The user's own changes\n\nThe working copy may already hold uncommitted changes the user made. They are the user's work: keep them and build on them, and don't revert, reformat or rewrite them unless you're asked to.";
-const EDITS_FROM_COMMIT: &str = "## Where your edits go\n\nThis view (`{{ref}}`) compares commits (or shows what is staged), not your working copy. Your file edits change the current code on disk and show up as uncommitted changes, not in this view; say so when you finish. The code may differ from what the view shows, so read the current file and apply the change there; line numbers in the diff and in comments refer to this view.";
+const EDITS_FROM_COMMIT: &str = "## Where your edits go\n\nThis view ({{view}}) compares commits (or shows what is staged), not your working copy. Your file edits change the current code on disk and show up as uncommitted changes, not in this view; say so when you finish. The code may differ from what the view shows, so read the current file and apply the change there; line numbers in the diff and in comments refer to this view.";
 
 /// What else ran in the view since the last message (reviews, fixes), which happened outside this chat's session.
 pub fn earlier_runs_note(runs: &[EarlierRun]) -> Option<String> {
@@ -339,7 +355,9 @@ pub(crate) fn shows_working_copy(session_ref: &str) -> bool {
 }
 
 /// `review` is only used by `AgentAction::ReviewFeedback`.
+#[allow(clippy::too_many_arguments)]
 pub fn build_prompt(
+    repo: &Path,
     mode: AgentMode,
     action: &AgentAction,
     session_ref: &str,
@@ -349,10 +367,10 @@ pub fn build_prompt(
     review: Option<&ReviewBrief>,
 ) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(template) = action_template(mode, action, session_ref, first_turn, review) {
+    if let Some(template) = action_template(repo, mode, action, session_ref, first_turn, review) {
         parts.push(template.trim_end().to_string());
         if policy::can_write_files(mode) && policy::action_edits(action) && !shows_working_copy(session_ref) {
-            parts.push(render(EDITS_FROM_COMMIT, &[("ref", session_ref)]));
+            parts.push(render(EDITS_FROM_COMMIT, &[("view", &ref_label(repo, session_ref))]));
         }
         if policy::can_write_files(mode) && policy::action_edits(action) && mode != AgentMode::Task {
             parts.push(KEEP_USER_CHANGES.to_string());
@@ -438,7 +456,7 @@ mod tests {
             },
         ];
         for action in &actions {
-            let p = build_prompt(AgentMode::Review, action, "work", true, "", &[], None);
+            let p = build_prompt(Path::new("/nonexistent"), AgentMode::Review, action, "work", true, "", &[], None);
             assert!(
                 !p.contains("{{"),
                 "unrendered placeholder in {action:?}: {p}"
@@ -461,12 +479,12 @@ mod tests {
             title: Some("Add a cache".into()),
             description: Some("Reads were slow.\n\nThis keeps files in memory.".into()),
         };
-        let p = build_prompt(AgentMode::Review, &action, "work", true, "", &[], None);
+        let p = build_prompt(Path::new("/nonexistent"), AgentMode::Review, &action, "work", true, "", &[], None);
         assert!(p.contains("`main...HEAD`"));
         assert!(p.contains("Title: Add a cache"));
         assert!(p.contains("> Reads were slow."));
         let bare = AgentAction::Guide { r#ref: "work".into(), title: None, description: Some("  ".into()) };
-        assert!(!build_prompt(AgentMode::Review, &bare, "work", true, "", &[], None).contains("## The pull request"));
+        assert!(!build_prompt(Path::new("/nonexistent"), AgentMode::Review, &bare, "work", true, "", &[], None).contains("## The pull request"));
     }
 
     #[test]
@@ -477,7 +495,7 @@ mod tests {
             instructions: None,
             paths: Vec::new(),
         };
-        let p = build_prompt(AgentMode::Review, &action, "work", true, "", &[], None);
+        let p = build_prompt(Path::new("/nonexistent"), AgentMode::Review, &action, "work", true, "", &[], None);
         assert!(p.contains("`main..feat`"));
         assert!(p.contains("Focus: security"));
         assert!(p.contains("add_comment"));
@@ -494,7 +512,7 @@ mod tests {
             instructions: Some("  This is a perf refactor.\nLook for regressions.  ".into()),
             paths: vec!["src/app.ts".into(), " ".into(), "src/lib/math.ts".into()],
         };
-        let p = build_prompt(AgentMode::Review, &action, "work", true, "", &[], None);
+        let p = build_prompt(Path::new("/nonexistent"), AgentMode::Review, &action, "work", true, "", &[], None);
         assert!(p.contains("## The user's instructions"));
         assert!(p.contains("takes priority"));
         assert!(p.contains("> This is a perf refactor.\n> Look for regressions."));
@@ -517,7 +535,7 @@ mod tests {
             thread_ids: Vec::new(),
             note: None,
         };
-        let p = build_prompt(AgentMode::Resolve, &action, "work", false, "", &[], None);
+        let p = build_prompt(Path::new("/nonexistent"), AgentMode::Resolve, &action, "work", false, "", &[], None);
         assert!(p.contains("thread `abcd1234` only"));
     }
 
@@ -528,7 +546,7 @@ mod tests {
             thread_ids: vec!["aaaa1111".into(), " ".into(), "bbbb2222".into()],
             note: Some("Keep changes small.\nNo new deps.".into()),
         };
-        let p = build_prompt(AgentMode::Resolve, &action, "work", false, "", &[], None);
+        let p = build_prompt(Path::new("/nonexistent"), AgentMode::Resolve, &action, "work", false, "", &[], None);
         assert!(p.contains("only these threads: `aaaa1111`, `bbbb2222`"));
         assert!(p.contains("## Note from the user for this batch"));
         assert!(p.contains("> Keep changes small.\n> No new deps."));
@@ -538,6 +556,7 @@ mod tests {
     #[test]
     fn chat_follow_up_is_plain_text() {
         let p = build_prompt(
+            Path::new("/nonexistent"),
             AgentMode::Ask,
             &AgentAction::Chat,
             "work",
@@ -551,10 +570,10 @@ mod tests {
 
     #[test]
     fn chat_first_turn_uses_mode_preamble() {
-        let ask = build_prompt(AgentMode::Ask, &AgentAction::Chat, "work", true, "hi", &[], None);
+        let ask = build_prompt(Path::new("/nonexistent"), AgentMode::Ask, &AgentAction::Chat, "work", true, "hi", &[], None);
         assert!(ask.contains("cannot edit files"));
         assert!(ask.ends_with("## Request\n\nhi"));
-        let edit = build_prompt(AgentMode::Edit, &AgentAction::Chat, "work", true, "hi", &[], None);
+        let edit = build_prompt(Path::new("/nonexistent"), AgentMode::Edit, &AgentAction::Chat, "work", true, "hi", &[], None);
         assert!(edit.contains("Do not change anything"));
         assert!(edit.contains("`work`"));
     }
@@ -578,6 +597,7 @@ mod tests {
             },
         ];
         let p = build_prompt(
+            Path::new("/nonexistent"),
             AgentMode::Ask,
             &AgentAction::Chat,
             "work",
@@ -603,6 +623,7 @@ mod tests {
             snippet: Some("```js\nx\n```".into()),
         };
         let p = build_prompt(
+            Path::new("/nonexistent"),
             AgentMode::Ask,
             &AgentAction::Chat,
             "work",
@@ -615,13 +636,25 @@ mod tests {
     }
 
     #[test]
+    fn prompts_name_the_view_and_keep_refs_for_tool_calls() {
+        let repo = Path::new("/nonexistent");
+        let r = "origin/main...refs/diffity/pr/218";
+        let chat = build_prompt(repo, AgentMode::Review, &AgentAction::Chat, r, true, "", &[], None);
+        assert!(chat.contains("the view Pull request #218."));
+        assert!(chat.contains("(ref `origin/main...refs/diffity/pr/218`, for tool calls only)"));
+        let fix = build_prompt(repo, AgentMode::Resolve, &AgentAction::Chat, "abcdef1~1..abcdef1", true, "", &[], None);
+        assert!(fix.contains("This view (Commit abcdef1)"));
+    }
+
+    #[test]
     fn thread_prompt_targets_one_thread() {
         let action = AgentAction::Thread {
             thread_id: "abcd1234-5678".into(),
         };
-        let p = build_prompt(AgentMode::Resolve, &action, "work", true, "", &[], None);
+        let p = build_prompt(Path::new("/nonexistent"), AgentMode::Resolve, &action, "work", true, "", &[], None);
         assert!(p.contains("- Thread: `abcd1234-5678`"));
-        assert!(p.contains("- Diff: `work`"));
+        assert!(p.contains("- Diff: Uncommitted changes"));
+        assert!(p.contains("- Ref (for tool calls only): `work`"));
         assert!(p.contains("reply"));
         assert!(p.contains("resolve"));
         assert!(!p.contains("{{"));
@@ -637,14 +670,14 @@ mod tests {
             verdict: Some(ReviewVerdict::RequestChanges),
             thread_ids: vec!["t1".into(), "t2".into()],
         };
-        let p = build_prompt(AgentMode::Resolve, &action, "main..feat", true, "", &[], Some(&brief));
+        let p = build_prompt(Path::new("/nonexistent"), AgentMode::Resolve, &action, "main..feat", true, "", &[], Some(&brief));
         assert!(p.contains("- Threads in this review, in order: `t1`, `t2`"));
         assert!(p.contains("- Verdict: changes requested"));
         assert!(p.contains("## Review summary\n\nPlease tidy the error handling."));
         assert!(p.contains("`main..feat`"));
         assert!(p.contains("Skip** threads whose `status` is already `resolved`"));
 
-        let empty = build_prompt(AgentMode::Resolve, &action, "work", true, "", &[], None);
+        let empty = build_prompt(Path::new("/nonexistent"), AgentMode::Resolve, &action, "work", true, "", &[], None);
         assert!(empty.contains("none (act on the summary only)"));
         assert!(empty.contains("(no summary)"));
     }
@@ -670,37 +703,37 @@ mod tests {
 
     #[test]
     fn files_view_chat_says_there_is_no_diff() {
-        let files = build_prompt(AgentMode::Resolve, &AgentAction::Chat, TREE_REF, true, "explain this", &[], None);
+        let files = build_prompt(Path::new("/nonexistent"), AgentMode::Resolve, &AgentAction::Chat, TREE_REF, true, "explain this", &[], None);
         assert!(files.contains(FILES_VIEW_NOTE));
         assert!(!files.contains("## Where your edits go"));
-        let diff = build_prompt(AgentMode::Resolve, &AgentAction::Chat, "work", true, "explain this", &[], None);
+        let diff = build_prompt(Path::new("/nonexistent"), AgentMode::Resolve, &AgentAction::Chat, "work", true, "explain this", &[], None);
         assert!(!diff.contains(FILES_VIEW_NOTE));
     }
 
     #[test]
     fn edits_in_the_checkout_keep_the_users_changes() {
-        let fix = build_prompt(AgentMode::Resolve, &AgentAction::Chat, "work", true, "fix it", &[], None);
+        let fix = build_prompt(Path::new("/nonexistent"), AgentMode::Resolve, &AgentAction::Chat, "work", true, "fix it", &[], None);
         assert!(fix.contains("## The user's own changes"));
-        let task = build_prompt(AgentMode::Task, &AgentAction::Chat, "work", true, "fix it", &[], None);
+        let task = build_prompt(Path::new("/nonexistent"), AgentMode::Task, &AgentAction::Chat, "work", true, "fix it", &[], None);
         assert!(!task.contains("## The user's own changes"));
-        let review = build_prompt(AgentMode::Review, &AgentAction::Chat, "work", true, "look", &[], None);
+        let review = build_prompt(Path::new("/nonexistent"), AgentMode::Review, &AgentAction::Chat, "work", true, "look", &[], None);
         assert!(!review.contains("## The user's own changes"));
     }
 
     #[test]
     fn edits_from_a_commit_view_go_to_the_working_copy() {
-        let commit = build_prompt(AgentMode::Resolve, &AgentAction::Chat, "abc~1..abc", true, "fix it", &[], None);
+        let commit = build_prompt(Path::new("/nonexistent"), AgentMode::Resolve, &AgentAction::Chat, "abc~1..abc", true, "fix it", &[], None);
         assert!(commit.contains("## Where your edits go"));
         assert!(commit.contains("`abc~1..abc`"));
         for r in ["work", "unstaged", "main"] {
-            let here = build_prompt(AgentMode::Resolve, &AgentAction::Chat, r, true, "fix it", &[], None);
+            let here = build_prompt(Path::new("/nonexistent"), AgentMode::Resolve, &AgentAction::Chat, r, true, "fix it", &[], None);
             assert!(!here.contains("## Where your edits go"), "{r}");
         }
         for r in ["main...HEAD", "staged"] {
-            let elsewhere = build_prompt(AgentMode::Resolve, &AgentAction::Chat, r, true, "fix it", &[], None);
+            let elsewhere = build_prompt(Path::new("/nonexistent"), AgentMode::Resolve, &AgentAction::Chat, r, true, "fix it", &[], None);
             assert!(elsewhere.contains("## Where your edits go"), "{r}");
         }
-        let readonly = build_prompt(AgentMode::Review, &AgentAction::Chat, "abc~1..abc", true, "fix it", &[], None);
+        let readonly = build_prompt(Path::new("/nonexistent"), AgentMode::Review, &AgentAction::Chat, "abc~1..abc", true, "fix it", &[], None);
         assert!(!readonly.contains("## Where your edits go"));
     }
 }

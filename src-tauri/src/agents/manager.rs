@@ -701,6 +701,7 @@ impl AgentManager {
         // The agent's session hasn't started yet, so it hasn't been told what it is here.
         let first_turn = rec.acp_session_id.is_none();
         let prompt = prompts::build_prompt(
+            Path::new(&rec.chat.repo_path),
             rec.chat.mode,
             &action,
             &session_ref,

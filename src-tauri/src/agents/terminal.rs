@@ -52,13 +52,8 @@ pub fn display_name(client: &str) -> String {
 }
 
 /// What the user calls a view in the app.
-pub fn ref_label(r#ref: &str) -> String {
-    match r#ref {
-        "work" => "Uncommitted changes".into(),
-        "staged" => "Staged changes".into(),
-        "unstaged" => "Unstaged changes".into(),
-        other => other.into(),
-    }
+pub fn ref_label(repo: &str, r#ref: &str) -> String {
+    crate::core::repo_threads::ref_label(std::path::Path::new(repo), r#ref)
 }
 
 fn is_safe_ref(value: &str) -> bool {
@@ -108,7 +103,7 @@ pub async fn resolve(backend: &dyn ReviewBackend, client: &TerminalClient, args:
     let open = mine.iter().filter(|t| t.status == ThreadStatus::Open && !t.pending).count();
     let drafts = mine.iter().filter(|t| is_draft(t)).count();
     let name = std::path::Path::new(repo).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut header = format!("{name} · {} · {}", ref_label(&r#ref), plural(open, "open thread"));
+    let mut header = format!("{name} · {} · {}", ref_label(repo, &r#ref), plural(open, "open thread"));
     if drafts > 0 {
         header.push_str(&format!(" · {} not submitted (Finish review in Diffity to share them)", plural(drafts, "draft")));
     }
@@ -119,7 +114,7 @@ pub async fn resolve(backend: &dyn ReviewBackend, client: &TerminalClient, args:
             .map(|(s, _)| s.r#ref.clone())
             .next();
         if let Some(other) = elsewhere {
-            header.push_str(&format!(". There are open threads in {}; pass ref: \"{other}\"", ref_label(&other)));
+            header.push_str(&format!(". There are open threads in {}; pass ref: \"{other}\"", ref_label(repo, &other)));
         }
     }
 
@@ -185,7 +180,7 @@ mod tests {
         let picked = resolve(&backend, &client, &Value::Null).await.unwrap();
         assert_eq!(picked.binding.r#ref, "main...HEAD");
         assert_eq!(picked.binding.agent_name, "Claude Code (terminal)");
-        assert!(picked.header.ends_with("main...HEAD · 1 open thread"), "{}", picked.header);
+        assert!(picked.header.ends_with("main → HEAD · 1 open thread"), "{}", picked.header);
 
         let work_view = resolve(&backend, &client, &serde_json::json!({ "ref": "work" })).await.unwrap();
         assert!(work_view.header.contains("Uncommitted changes · 0 open threads · 1 draft not submitted"), "{}", work_view.header);
@@ -196,7 +191,7 @@ mod tests {
 
     #[test]
     fn labels_working_tree_views() {
-        assert_eq!(ref_label("work"), "Uncommitted changes");
-        assert_eq!(ref_label("main...HEAD"), "main...HEAD");
+        assert_eq!(ref_label("/nonexistent", "work"), "Uncommitted changes");
+        assert_eq!(ref_label("/nonexistent", "main...feature"), "main → feature");
     }
 }
