@@ -404,7 +404,7 @@ function FileCard(props: FileCardProps) {
     };
   }, [allThreads, filePath]);
   const { sessionId: reviewSessionId } = useReviewState();
-  const [showFileForm, setShowFileForm] = useViewState(`diff:${baseRef ?? 'work'}:file-form:${filePath}`, () => hasDraft(reviewSessionId, fileDraftKey(filePath)));
+  const [showFileForm, setShowFileForm] = useViewState(`diff:${reviewSessionId ?? baseRef ?? 'work'}:file-form:${filePath}`, () => hasDraft(reviewSessionId, fileDraftKey(filePath)));
 
   const { anchoredThreads: fileThreads, orphanedThreads } = useMemo(() => {
     const diffLineNumbers = new Set<string>();

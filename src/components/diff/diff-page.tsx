@@ -95,7 +95,9 @@ export function DiffPage(props: DiffPageProps) {
   const viewMode = useDiffLayout((state) => state.diff);
   const [hideWhitespace, storeHideWhitespace] = usePersistedViewState('diff:hideWhitespace', false);
   const { theme, toggleTheme } = useTheme();
-  const [showIgnored, storeShowIgnored] = useViewState(`diff:${refParam}:showIgnored`, false);
+  const { data: info } = useInfo(refParam);
+  const sessionId = info?.sessionId ?? null;
+  const [showIgnored, storeShowIgnored] = useViewState(`diff:${sessionId ?? refParam}:showIgnored`, false);
   // These refetch the diff; in a transition the current one stays up instead of the page suspending to a skeleton.
   const [optionsPending, startOptionsTransition] = useTransition();
   const setHideWhitespace = useCallback((hide: boolean) => startOptionsTransition(() => storeHideWhitespace(hide)), [storeHideWhitespace]);
@@ -106,7 +108,6 @@ export function DiffPage(props: DiffPageProps) {
   }, [refParam]);
   const flat = useUi((state) => state.sidebarFlat);
   const diff = useMemo(() => (rawDiff ? { ...rawDiff, files: orderLikeSidebar(rawDiff.files, flat) } : rawDiff), [rawDiff, flat]);
-  const { data: info } = useInfo(refParam);
   const [activeFile, setActiveFile] = useViewState<string | null>(`diff:${refParam}:activeFile`, null);
   const manuallyToggledRef = useRef<Set<string>>(new Set(readViewMemory<string[]>(refParam, 'toggled', [])));
   const [pendingSelection, setPendingSelection] = useState<LineSelection | null>(() => readViewMemory<LineSelection | null>(refParam, 'composer', null));
@@ -117,7 +118,6 @@ export function DiffPage(props: DiffPageProps) {
   const currentFileIdx = useRef(0);
 
   const reviewsEnabled = !!info?.capabilities?.reviews;
-  const sessionId = info?.sessionId ?? null;
   useReviewDataReady(reviewsEnabled ? sessionId : null, sessionId, reviewsEnabled ? sessionId : null);
   useUncommittedPathsReady(!!uncommittedTwin(refParam));
   const { data: serverThreads, isFetched: threadsFetched } = useReviewThreads(reviewsEnabled ? sessionId : null);
@@ -159,8 +159,8 @@ export function DiffPage(props: DiffPageProps) {
 
   const repoPath = getRepoPath();
   const checkout = useCheckoutState((state) => (state.progress?.repoPath === repoPath ? state.progress : null));
-  const [mode, setMode] = useViewState<'files' | 'guide'>(`diff:${refParam}:mode`, 'files');
-  const [guideStep, setGuideStep] = useViewState<GuideStep>(`diff:${refParam}:guideStep`, OVERVIEW_STEP);
+  const [mode, setMode] = useViewState<'files' | 'guide'>(`diff:${sessionId ?? refParam}:mode`, 'files');
+  const [guideStep, setGuideStep] = useViewState<GuideStep>(`diff:${sessionId ?? refParam}:guideStep`, OVERVIEW_STEP);
   const { data: guide } = useGuide(reviewsEnabled ? sessionId : null);
   const guideRun = useGuideRun(repoPath, refParam);
   const reviewPick = useRunPick('review', repoPath);
@@ -772,7 +772,7 @@ export function DiffPage(props: DiffPageProps) {
           onCommentedFileClick={handleSidebarCommentedFileClick}
           onOpenSearchResult={handleOpenSearchResult}
           stats={isEmpty ? undefined : diff.stats}
-          stateKey={`diff:${refParam}:sidebar`}
+          stateKey={`diff:${sessionId ?? refParam}:sidebar`}
           pending={!!checkout}
         />
         )}

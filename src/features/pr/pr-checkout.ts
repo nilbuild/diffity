@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import * as tauri from '../../lib/tauri';
 import { toGitHubDetails } from '../../lib/api';
 import { queryClient } from '../../lib/query-client';
+import { repoInfoOptions } from '../../queries/info';
 import { openSettingsAt } from '../../lib/ui-store';
 import type { GitStatus, PullRequest, PullResult, StashResult, ViewedPr } from '../../lib/types';
 import { prBaseFor, prRefFor, prViewRefFor, viewedPrNumber } from '../../lib/pr-ref';
@@ -87,6 +88,13 @@ export function dismissGuard() {
 }
 
 /** Agents read the checkout's files, so switching under them puts their comments on another branch's lines: ask first. */
+function forgetBranchViews() {
+  for (const key of ['repo-info', 'overview', 'tree-paths', 'tree-entries', 'tree-info', 'diff', 'edit-target']) {
+    queryClient.removeQueries({ queryKey: [key], predicate: (query) => query.getObserversCount() === 0 });
+    void queryClient.invalidateQueries({ queryKey: [key] });
+  }
+}
+
 function agentsInTheWay(repoPath: string, target: string, proceed: () => void): boolean {
   const runs = runsOnCheckout(repoPath);
   if (runs.length === 0) {
@@ -415,6 +423,7 @@ export async function checkoutPullRequest(repoPath: string, input: string, nav: 
     const existing = await loadReturnPoint(repoPath);
     const repo = await tauri.openRepo(repoPath);
     const pr = await tauri.checkoutPr(repoPath, input);
+    forgetBranchViews();
     const adopted = !reviewRunning(repoPath, pr.number) && (await tauri.adoptViewedPr(repoPath, pr.number).catch(() => false));
     const landed = await tauri.gitStatus(repoPath).catch(() => null);
     const keep = existing?.prBranch && existing.prBranch === repo.branch ? existing : null;
@@ -428,6 +437,7 @@ export async function checkoutPullRequest(repoPath: string, input: string, nav: 
     useCheckoutState.setState({ progress: { repoPath, title: `Opening pull request #${pr.number}`, step: 'Pulling review comments…' } });
     const target = stayOn && !(adopted && viewedPrNumber(stayOn) === pr.number) ? stayOn : prRefFor(pr);
     const pulled = await pullPrComments(repoPath, pr, target).catch((error) => `Could not pull review comments: ${tauri.errorMessage(error)}`);
+    await queryClient.fetchQuery({ ...repoInfoOptions(target), staleTime: 0 }).catch(() => null);
     openWhenShown(target);
     nav.toDiff(target);
     toast.success(`Checked out #${pr.number}`, { id, description: pulled ? `${pulled}.` : undefined });
@@ -494,6 +504,7 @@ export async function returnFromPullRequest(repoPath: string, nav: SwitchNav) {
   const id = toast.loading(`Switching back to ${label}…`);
   try {
     await tauri.gitCheckout(repoPath, target);
+    forgetBranchViews();
     await saveReturnPoint(repoPath, null);
     // Diffity no longer stashes, but a checkout made by an older version may have; put those changes back.
     const restored = point.stash?.sha
@@ -537,6 +548,7 @@ export async function switchBranch(repoPath: string, branch: string, nav: Switch
   const id = toast.loading(`Switching to ${branch}…`);
   try {
     await tauri.gitCheckout(repoPath, branch);
+    forgetBranchViews();
     queryClient.invalidateQueries();
     await landAfterSwitch(repoPath, nav);
     toast.success(`Switched to ${branch}`, { id });
