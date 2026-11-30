@@ -29,9 +29,9 @@ export function showApproval(requestId: string) {
 }
 
 /** How many of a project's requests wait behind "Later". */
-export function useWaitingApprovals(repoPath: string): number {
+export function useWaitingApprovals(repoPath: string, runIds?: string[]): number {
   const later = useLaterApprovals((state) => state.ids);
-  return useClaude((state) => state.permissions.filter((item) => item.repoPath === repoPath && later.includes(item.requestId)).length);
+  return useClaude((state) => state.permissions.filter((item) => item.repoPath === repoPath && later.includes(item.requestId) && (!runIds || runIds.includes(item.runId))).length);
 }
 
 function isReject(option: PermissionOption) {

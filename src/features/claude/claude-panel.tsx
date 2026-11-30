@@ -4,12 +4,11 @@ import * as tauri from '../../lib/tauri';
 import { goToThread } from '../../lib/thread-location';
 import { useRepoPath } from '../../hooks/use-repo';
 import { useCurrentViewRef } from '../../hooks/use-current-view';
-import { Spinner } from '../../components/icons/spinner';
 import { SidePanel } from '../../components/layout/side-panel';
 import { buttonIcon } from '../../components/ui/button-styles';
 import { ArrowLeftIcon, HistoryIcon, PlusIcon, SparkleIcon, XIcon } from '../../components/ui/icon';
 import { agentMeta } from './agents';
-import { runLabel, runViewLabel, showRun, useRunningRuns } from './claude-runner';
+import { runViewLabel } from './claude-runner';
 import { ChatComposer } from './chat-composer';
 import { ChatStream } from './chat-stream';
 import { addChip, focusComposer } from './composer-state';
@@ -150,7 +149,6 @@ function ClaudePanelBody() {
       {showChat && !viewRef && <RunView repoPath={repoPath} selected={null} />}
       {showChat && viewRef && (
         <>
-          <ElsewhereBanner repoPath={repoPath} viewRef={viewRef} />
           <ChatStream repoPath={repoPath} viewRef={viewRef} chats={chats} loading={chatsQuery.isPending && !!viewRef} agentName={agent.short} />
           <ChatComposer repoPath={repoPath} viewRef={viewRef} />
         </>
@@ -159,30 +157,3 @@ function ClaudePanelBody() {
   );
 }
 
-/** Runs going in other views of the project, which this view's chat would otherwise say nothing about. */
-function ElsewhereBanner(props: { repoPath: string; viewRef: string }) {
-  const { repoPath, viewRef } = props;
-  const runs = useRunningRuns(repoPath).filter((run) => !!run.ref && !sameView(run.ref, viewRef));
-
-  if (runs.length === 0) {
-    return null;
-  }
-  return (
-    <div className="flex flex-col shrink-0 mx-3 mt-3 rounded-lg border border-border bg-bg-secondary divide-y divide-border-muted">
-      {runs.map((run) => {
-        const ref = run.ref ?? 'work';
-        return (
-          <div key={run.id} className="flex items-center gap-2 px-3 py-2">
-            <Spinner className="text-claude" />
-            <span className="flex-1 min-w-0 truncate text-text-secondary">
-              {runLabel(run.action, agentMeta(run.agentId ?? 'claude').short, !!run.context.conversation)} in {runViewLabel(repoPath, ref)}
-            </span>
-            <button type="button" onClick={() => showRun(run)} className="shrink-0 text-text hover:underline cursor-pointer">
-              Go there
-            </button>
-          </div>
-        );
-      })}
-    </div>
-  );
-}

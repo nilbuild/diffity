@@ -571,7 +571,7 @@ function LiveRun(props: { shown: ShownRun; repoPath: string }) {
   const now = useNow(true);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [follow, setFollow] = useState(true);
-  const waiting = useWaitingApprovals(repoPath);
+  const waiting = useWaitingApprovals(repoPath, shown.live ? [shown.live.runId] : []);
 
   useLayoutEffect(() => {
     if (follow && scrollRef.current) {

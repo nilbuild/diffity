@@ -3,7 +3,6 @@ import { useLocation } from 'react-router';
 import { useQueries } from '@tanstack/react-query';
 import { cn } from '../../lib/cn';
 import * as tauri from '../../lib/tauri';
-import { getRepoPathOrNull } from '../../lib/api';
 import { viewedPrNumber } from '../../lib/pr-ref';
 import { goToGuide, goToThread } from '../../lib/thread-location';
 import { repoBase } from '../../hooks/use-repo';
@@ -101,10 +100,7 @@ export function ActivityButton(props: Props) {
   const working = runs.filter((run) => !asking.has(run.id));
   const running = working.filter((run) => run.state === 'running');
   const queued = working.length - running.length;
-  const current = getRepoPathOrNull();
-  const currentProject = current ? parentPathOf(tasks, current) : null;
-  const onlyHere = working.every((run) => parentPathOf(tasks, run.context.repoPath) === currentProject);
-  const visible = permissions.length > 0 || finished.length > 0 || (working.length > 0 && !onlyHere);
+  const visible = permissions.length > 0 || finished.length > 0 || working.length > 0;
 
   useEffect(() => {
     dropSeenFinished();
@@ -152,7 +148,8 @@ export function ActivityButton(props: Props) {
     queued > 0 && `${queued} queued`,
     finished.length > 0 && `${finished.length} new result${finished.length === 1 ? '' : 's'}`,
   ].filter(Boolean).join(' · ');
-  const count = permissions.length + finished.length;
+  const busy = running.length > 0;
+  const count = permissions.length > 0 ? permissions.length : busy ? 0 : finished.length;
 
   return (
     <div className="group relative w-full flex justify-center mb-1">
@@ -164,11 +161,11 @@ export function ActivityButton(props: Props) {
         aria-expanded={menu.open}
         className={cn(
           'relative w-9 h-9 rounded-[10px] flex items-center justify-center hover:bg-hover transition-colors cursor-pointer',
-          running.length > 0 ? 'text-claude' : 'text-text-secondary hover:text-text',
+          busy ? 'text-claude' : 'text-text-secondary hover:text-text',
           menu.open && 'bg-hover',
         )}
       >
-        {running.length > 0 ? <Spinner className="w-5 h-5" /> : <SparkleIcon size="xl" />}
+        {busy ? <Spinner className="w-5 h-5" /> : <SparkleIcon size="xl" />}
         {count > 0 && (
           <span
             className={cn(

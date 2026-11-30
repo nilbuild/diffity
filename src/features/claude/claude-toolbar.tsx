@@ -39,10 +39,19 @@ interface ClaudeToolbarProps {
  * While runs go in the project: what the agent is doing (or how many runs), Stop, and a way back to an approval put
  * aside. Clicking it opens the panel; hovering shows the run, or the list of runs with a way to each.
  */
+function useViewRuns(repoPath: string) {
+  const runs = useRunningRuns(repoPath);
+  const currentRef = useCurrentViewRef();
+  if (currentRef === null) {
+    return runs;
+  }
+  return runs.filter((run) => !!run.ref && sameView(run.ref, currentRef));
+}
+
 export function ClaudeStatus() {
   const repoPath = useRepoPath();
   const waiting = useWaitingApprovals(repoPath);
-  const runs = useRunningRuns(repoPath);
+  const runs = useViewRuns(repoPath);
   const run = runs[0] ?? null;
   const queued = useQueuedCount(repoPath);
   const now = useNow(run !== null);
@@ -170,7 +179,9 @@ function NoComments(props: { agent: string; onReview?: () => void }) {
 export function ClaudeToolbar(props: ClaudeToolbarProps) {
   const { diffRef, sessionId, hasChanges = true, focusedFile, threads = [], formatForCopy } = props;
   const repoPath = useRepoPath();
-  const busy = useRunningRuns(repoPath).length > 0;
+  const viewRuns = useViewRuns(repoPath);
+  const busy = viewRuns.length > 0;
+  const waiting = useWaitingApprovals(repoPath, viewRuns.map((run) => run.id));
   const { enabled: commentsEnabled, prMode } = useReviewState();
   const ownPr = useOwnPr();
   const candidates = useSendCandidates(threads, ownPr);
@@ -247,24 +258,25 @@ export function ClaudeToolbar(props: ClaudeToolbarProps) {
     ? `Chat with ${agent.short} about ${about}, or send it ${plural(count, 'open comment')} (${modKey}L)`
     : `Chat with ${agent.short} about ${about} (${modKey}L)`;
 
-  if (busy) {
-    return (
-      <>
-        <ClaudeStatus />
-        {cardNode}
-      </>
-    );
-  }
-
   return (
     <>
+      {waiting > 0 && (
+        <button
+          onClick={() => showApprovals(repoPath)}
+          className={cn(buttonClaude, 'px-2.5')}
+          title={`${agent.short} is waiting for your approval`}
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-claude" />
+          Approve
+        </button>
+      )}
       <button
         onClick={toggleClaudePanel}
         className={cn(buttonClaude, 'px-2.5', panelOpen && 'bg-claude/16 border-claude/50')}
-        title={title}
+        title={busy ? `${agent.short} is working here · open the chat to follow or stop it` : title}
         aria-pressed={panelOpen}
       >
-        <SparkleIcon size="md" />
+        {busy ? <Spinner className="w-4 h-4" /> : <SparkleIcon size="md" />}
         <span className="@max-3xl/titlebar:hidden">Chat</span>
       </button>
       {cardNode}

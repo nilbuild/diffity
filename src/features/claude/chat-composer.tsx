@@ -145,7 +145,7 @@ export function ChatComposer(props: { repoPath: string; viewRef: string }) {
   return (
     <div className="flex flex-col gap-2 shrink-0 px-3 pb-3 pt-1">
       <div ref={setCardSlot} className={cn(!card && 'hidden', 'max-h-[60vh] overflow-y-auto rounded-xl border border-control-border bg-bg-secondary shadow-lg shadow-black/25')} />
-      <ApprovalBar repoPath={repoPath} agent={agent.short} />
+      <ApprovalBar repoPath={repoPath} viewRef={viewRef} agent={agent.short} />
       <QuickActions viewRef={viewRef} card={card} agent={agent.short} />
       {!card && (
         <div className="flex flex-col">
@@ -232,9 +232,11 @@ export function ChatComposer(props: { repoPath: string; viewRef: string }) {
   );
 }
 
-function ApprovalBar(props: { repoPath: string; agent: string }) {
-  const { repoPath, agent } = props;
-  const waiting = useWaitingApprovals(repoPath);
+function ApprovalBar(props: { repoPath: string; viewRef: string; agent: string }) {
+  const { repoPath, viewRef, agent } = props;
+  const runs = useRunningRuns(repoPath);
+  const runIds = useMemo(() => runs.filter((run) => !!run.ref && sameView(run.ref, viewRef)).map((run) => run.id), [runs, viewRef]);
+  const waiting = useWaitingApprovals(repoPath, runIds);
 
   if (waiting === 0) {
     return null;
