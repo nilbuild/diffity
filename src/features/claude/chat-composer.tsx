@@ -8,17 +8,16 @@ import { diffOptions } from '../../queries/diff';
 import { treePathsOptions } from '../../queries/tree';
 import { modKey } from '../../lib/platform';
 import { MentionTextarea } from '../../components/comments/mention-textarea';
-import { buttonIcon, buttonOutline } from '../../components/ui/button-styles';
+import { buttonOutline } from '../../components/ui/button-styles';
 import { viewedPrNumber } from '../../lib/pr-ref';
 import { useRepoNav } from '../../hooks/use-repo';
 import { checkoutPullRequest } from '../pr/pr-checkout';
-import { ArrowUpIcon, CommentIcon, EyeIcon, HistoryIcon, PencilIcon, StopIcon } from '../../components/ui/icon';
-import { Spinner } from '../../components/icons/spinner';
+import { ArrowUpIcon, CommentIcon, EyeIcon, PencilIcon, StopIcon } from '../../components/ui/icon';
 import { plural } from '../review/review-candidates';
 import { agentMeta } from './agents';
 import { clearDraft, draftKey, useDraft } from './agent-drafts';
 import { showApprovals, useWaitingApprovals } from './claude-approval-modal';
-import { canSteer, commentOf, runViewLabel, stopRun, useClaude, useRunInTheWay, useRunningRuns, waitLabel, type ClaudeRun } from './claude-runner';
+import { canSteer, commentOf, runViewLabel, stopRun, useClaude, useRunInTheWay, useRunningRuns, waitLabel } from './claude-runner';
 import { messageToEdit, sendChatMessage } from './chat-send';
 import { ChipTag } from './chat-stream';
 import { removeChip, setChips, setEditing, useChips, useComposer, useEditing, type Editing } from './composer-state';
@@ -149,7 +148,7 @@ export function ChatComposer(props: { repoPath: string; viewRef: string }) {
       <QuickActions viewRef={viewRef} card={card} agent={agent.short} />
       {!card && (
         <div className="flex flex-col">
-          {!editing && <Notices repoPath={repoPath} viewRef={viewRef} agent={agent.short} target={target} waitsFor={waitsFor} steerable={steerable} />}
+          {!editing && <Notices repoPath={repoPath} viewRef={viewRef} agent={agent.short} target={target} />}
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -209,12 +208,28 @@ export function ChatComposer(props: { repoPath: string; viewRef: string }) {
               className="w-full resize-none bg-transparent border-0 outline-none text-[13px] leading-5 text-text placeholder:text-text-muted"
             />
             <div className="flex items-center gap-1.5">
-              <ModelPicker value={pick} onChange={setPicked} className="-ml-1.5 mr-auto" />
-              {viewRuns.length > 0 && (
-                <button type="button" onClick={() => viewRuns.forEach((run) => void stopRun(run.id))} className={buttonIcon} aria-label="Stop" title={`Stop ${agent.short} here`}>
+              <ModelPicker value={pick} onChange={setPicked} className="-ml-1.5 mr-auto h-7 px-2.5 text-[13px]" />
+              {!editing && text.trim() && (steerable || waitsFor) && (
+                <span
+                  className="min-w-0 truncate text-[11px] text-text-muted"
+                  title={steerable
+                    ? `↵ stops ${agent.short}’s current step and sends your message now; ${modKey}↵ sends it after this turn.`
+                    : `Waits so ${agent.short} builds on the current edits. For unrelated work, start a new task (${modKey}N) on its own branch.`}
+                >
+                  {steerable ? `↵ now · ${modKey}↵ after this turn` : `Sends after ${waitLabel(waitsFor!)}${waitsFor && !sameView(waitsFor.ref, viewRef) ? ` in ${runViewLabel(repoPath, waitsFor.ref ?? 'work')}` : ''}`}
+                </span>
+              )}
+              {viewRuns.length > 0 && !text.trim() && !editing ? (
+                <button
+                  type="button"
+                  onClick={() => viewRuns.forEach((run) => void stopRun(run.id))}
+                  aria-label={`Stop ${agent.short}`}
+                  title={`Stop ${agent.short}`}
+                  className="flex items-center justify-center w-7 h-7 rounded-lg bg-text text-bg hover:opacity-85 transition-opacity cursor-pointer"
+                >
                   <StopIcon size="xs" />
                 </button>
-              )}
+              ) : (
               <button
                 type="submit"
                 disabled={!text.trim() || sending}
@@ -224,6 +239,7 @@ export function ChatComposer(props: { repoPath: string; viewRef: string }) {
               >
                 <ArrowUpIcon size="sm" />
               </button>
+              )}
             </div>
           </form>
         </div>
@@ -268,13 +284,11 @@ interface NoticesProps {
   viewRef: string;
   agent: string;
   target: EditTarget;
-  waitsFor: ClaudeRun | null;
-  steerable: boolean;
 }
 
 /** What to know before sending, as a tab on top of the message box: what the agent can't do here, and when the message sends. */
 function Notices(props: NoticesProps) {
-  const { repoPath, viewRef, agent, target, waitsFor, steerable } = props;
+  const { repoPath, viewRef, agent, target } = props;
   const nav = useRepoNav();
   const notices: Notice[] = [];
   const viewedPr = viewedPrNumber(viewRef);
@@ -288,27 +302,6 @@ function Notices(props: NoticesProps) {
       detail: viewedPr !== null
         ? `This pull request isn’t checked out, so ${agent} reads it from a private copy. Check it out to let ${agent} edit.`
         : `${agent} can’t edit this code because it isn’t checked out. Check out the branch to let it edit.`,
-    });
-  }
-  if (waitsFor) {
-    const where = sameView(waitsFor.ref, viewRef) ? 'here' : `in ${runViewLabel(repoPath, waitsFor.ref ?? 'work')}`;
-    notices.push({
-      key: 'wait',
-      icon: <HistoryIcon size="xs" />,
-      text: `Sends after ${waitLabel(waitsFor)} ${where}`,
-      detail: `Waits so ${agent} builds on the current edits. For unrelated work, start a new task (${modKey}N) on its own branch.`,
-    });
-  }
-  if (steerable) {
-    notices.push({
-      key: 'steer',
-      icon: <Spinner className="text-claude" />,
-      text: `${agent} is working`,
-      detail: `↵ stops ${agent}’s current step and sends your message now; ${modKey}↵ sends it after this turn.`,
-      keys: [
-        { key: '↵', label: 'send now' },
-        { key: `${modKey}↵`, label: 'queue' },
-      ],
     });
   }
   if (notices.length === 0) {
