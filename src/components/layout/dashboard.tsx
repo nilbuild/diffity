@@ -374,13 +374,15 @@ export function Dashboard(props: DashboardProps) {
     }
     onNavigate(ref);
   };
-  const firstCommentGroup = [...threadGroups.entries()][0];
+  const ownCommentGroups = [...threadGroups.entries()].filter(([ref]) => !reviewRefs.has(ref) && viewedPrNumber(ref) === null);
+  const ownCommentCount = ownCommentGroups.reduce((sum, [, group]) => sum + group.count, 0);
+  const firstCommentGroup = ownCommentGroups.find(([ref]) => ref !== prRef);
   if (candidates.length === 0 && firstCommentGroup) {
     const [ref, group] = firstCommentGroup;
     candidates.push({
       key: 'comments', ref, icon: <CommentIcon size="sm" className={group.claude > 0 ? 'text-claude' : undefined} />, eyebrow: 'Open comments',
-      title: `${openThreads.length} open comment${openThreads.length === 1 ? '' : 's'} to address`,
-      explain: `${group.count} in ${group.label}${threadGroups.size > 1 ? ` and more in ${threadGroups.size - 1} other view${threadGroups.size === 2 ? '' : 's'}` : ''}`,
+      title: `${ownCommentCount} open comment${ownCommentCount === 1 ? '' : 's'} to address`,
+      explain: `${group.count} in ${group.label}${ownCommentGroups.length > 1 ? ` and more in ${ownCommentGroups.length - 1} other view${ownCommentGroups.length === 2 ? '' : 's'}` : ''}`,
       summary: null,
       action: 'Go to comments',
       run: () => goToComments(ref),
@@ -414,7 +416,7 @@ export function Dashboard(props: DashboardProps) {
   const statusParts: ReactNode[] = [];
   const uncommittedFiles = work.summary?.files ?? uncommitted;
   statusParts.push(uncommitted > 0 ? `${uncommittedFiles} uncommitted file${uncommittedFiles === 1 ? '' : 's'}` : <span key="clean" className="inline-flex items-center gap-1 text-added"><CheckCircleIcon size="xs" />Working tree clean</span>);
-  statusParts.push(openThreads.length > 0 ? `${openThreads.length} open comment${openThreads.length === 1 ? '' : 's'}` : 'No open comments');
+  statusParts.push(ownCommentCount > 0 ? `${ownCommentCount} open comment${ownCommentCount === 1 ? '' : 's'}` : 'No open comments');
   if (status?.upstream) {
     statusParts.push(<span key="sync" className="tabular-nums">↑{status.ahead} ↓{status.behind} with {status.upstream}</span>);
   }
