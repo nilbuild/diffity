@@ -14,8 +14,10 @@ export const MODEL_PURPOSES: { value: ModelPurpose; label: string; hint: string 
 ];
 
 const STALE_MS = 24 * 60 * 60 * 1000;
+const RETRY_FAILED_MS = 60 * 60 * 1000;
 
 const refreshing = new Map<string, Promise<ModelCatalog | null>>();
+const failedAt = new Map<string, number>();
 
 /** A run's agent plus its model and effort; an unset model or effort keeps the agent's own setting. */
 export interface RunPick extends RunModel {
@@ -79,8 +81,13 @@ export function refreshModelCatalog(agentId: string): Promise<ModelCatalog | nul
   const next = tauri
     .agentModels(agentId, true)
     .then((catalog) => {
+      failedAt.delete(agentId);
       queryClient.setQueryData(catalogKey(agentId), catalog);
       return catalog;
+    })
+    .catch((err: unknown) => {
+      failedAt.set(agentId, Date.now());
+      throw err;
     })
     .finally(() => {
       refreshing.delete(agentId);
@@ -90,7 +97,7 @@ export function refreshModelCatalog(agentId: string): Promise<ModelCatalog | nul
 }
 
 function catalogQuery(agentId: string) {
-  return { queryKey: catalogKey(agentId), queryFn: () => tauri.agentModels(agentId), staleTime: Infinity, retry: false };
+  return { queryKey: catalogKey(agentId), queryFn: () => tauri.agentModels(agentId), staleTime: Infinity, gcTime: Infinity, retry: false };
 }
 
 /** Model lists of several agents at once, in the order given. */
@@ -104,6 +111,9 @@ export function useModelCatalog(agentId: string) {
 
   useEffect(() => {
     if (!fetchedAt || Date.now() - Date.parse(fetchedAt) < STALE_MS) {
+      return;
+    }
+    if (Date.now() - (failedAt.get(agentId) ?? 0) < RETRY_FAILED_MS) {
       return;
     }
     void refreshModelCatalog(agentId).catch(() => undefined);
