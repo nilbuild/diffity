@@ -15,8 +15,6 @@ import { Spinner } from '../../components/icons/spinner';
 import { buttonClaude, buttonGhost, buttonOutline, buttonPrimary } from '../../components/ui/button-styles';
 import { DiffStatBar } from '../../components/ui/diff-stat-bar';
 import { requestAskClaude } from '../claude/review-form';
-import { agentMeta } from '../claude/agents';
-import { useRunPick } from '../claude/model-setting';
 import { useCopy } from '../../hooks/use-copy';
 import type { CommentThread } from '../../components/comments/types';
 import { PrStateIcon, ReviewDecision, headLabel, relative } from './pr-meta';
@@ -205,7 +203,6 @@ function PrDetailsDialog(props: DetailsDialogProps) {
   const ownPr = useOwnPr();
   const back = usePrBack(pr);
   const { syncing, when: syncedWhen, failed: syncFailed } = useLastSynced(pr);
-  const reviewAgent = agentMeta(useRunPick('review', nav.repoPath).agent);
   const synced = threads.filter((thread) => thread.githubThreadId).length;
   const unsynced = Math.max(0, pr.reviewThreadCount - synced);
 
@@ -322,7 +319,7 @@ function PrDetailsDialog(props: DetailsDialogProps) {
             )}
             <button onClick={askClaude} className={cn(buttonClaude, 'self-start')}>
               <SparkleIcon size="sm" />
-              Review changes with {reviewAgent.short}
+              Review changes
             </button>
           </SideSection>
         </aside>

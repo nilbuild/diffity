@@ -135,8 +135,8 @@ interface Candidate {
 }
 
 /** What to look at first, as one bar: what it is and its size on the left, the actions on the right. */
-function Hero(props: { item: Candidate; agentName: string; working: { label: string; open: () => void } | null; onReview: (ref: string) => void; className?: string }) {
-  const { item, agentName, working, onReview, className } = props;
+function Hero(props: { item: Candidate; working: { label: string; open: () => void } | null; onReview: (ref: string) => void; className?: string }) {
+  const { item, working, onReview, className } = props;
   const [asking, setAsking] = useState(false);
   const askRef = useRef<HTMLButtonElement>(null);
 
@@ -163,7 +163,7 @@ function Hero(props: { item: Candidate; agentName: string; working: { label: str
         ) : (
           <button ref={askRef} onClick={() => setAsking(!asking)} className={buttonClaude} aria-expanded={asking}>
             <SparkleIcon size="sm" />
-            Review changes with {agentName}
+            Review changes
           </button>
         )}
         <button onClick={() => (item.run ? item.run() : onReview(item.ref))} className={buttonPrimary}>
@@ -283,7 +283,6 @@ export function Dashboard(props: DashboardProps) {
   const listBudgetSpent = useElapsed(600);
   const localBudgetSpent = useElapsed(3000);
   const hasTasks = useRepoTasks(nav.repoPath).length > 0;
-  const reviewAgent = agentMeta(useRunPick('review', nav.repoPath).agent).short;
   const runs = useRunningRuns(nav.repoPath);
   const runOn = (ref: string) => runs.find((item) => sameView(item.ref, ref) && !commentOf(item.action)) ?? null;
   const workingOn = (ref: string) => {
@@ -452,7 +451,7 @@ export function Dashboard(props: DashboardProps) {
       }
       onClick={() => (hero.run ? hero.run() : onNavigate(hero.ref))}
       tooltip={hero.action}
-      actions={[{ label: `Review changes with ${reviewAgent}`, icon: <SparkleIcon size="sm" className="text-claude" />, onSelect: () => askClaudeFor(hero.ref) }]}
+      actions={[{ label: 'Review changes', icon: <SparkleIcon size="sm" className="text-claude" />, onSelect: () => askClaudeFor(hero.ref) }]}
     />
   ) : null;
 
@@ -490,7 +489,7 @@ export function Dashboard(props: DashboardProps) {
                 <TaskSections repoPath={nav.repoPath} checkoutRow={checkoutRow} />
 
                 {hasTasks ? null : hero ? (
-                  <Hero key={hero.key} item={hero} agentName={reviewAgent} working={heroWorking(hero.ref)} onReview={onNavigate} className={heroUpgraded ? 'reveal' : undefined} />
+                  <Hero key={hero.key} item={hero} working={heroWorking(hero.ref)} onReview={onNavigate} className={heroUpgraded ? 'reveal' : undefined} />
                 ) : (
                   <div className="mt-6 flex items-center gap-3 px-4 py-3 rounded-lg border border-added/25 bg-added/[0.06]">
                     <span className="flex items-center justify-center w-7 h-7 rounded-full bg-added/15 text-added shrink-0">
@@ -534,7 +533,7 @@ export function Dashboard(props: DashboardProps) {
                           tooltip={item.action}
                           actions={[
                             { label: item.action, icon: item.icon, onSelect: () => (item.run ? item.run() : onNavigate(item.ref)) },
-                            { label: `Review changes with ${reviewAgent}`, icon: <SparkleIcon size="sm" className="text-claude" />, onSelect: () => askClaudeFor(item.ref) },
+                            { label: 'Review changes', icon: <SparkleIcon size="sm" className="text-claude" />, onSelect: () => askClaudeFor(item.ref) },
                           ]}
                         />
                       ))}
