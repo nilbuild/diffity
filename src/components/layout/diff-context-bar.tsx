@@ -16,7 +16,8 @@ import { getFilePath } from '../../lib/diff-utils';
 import { useCopy } from '../../hooks/use-copy';
 import { repoBase, useRepoNav } from '../../hooks/use-repo';
 import { gitStatusOptions, useDiffPr, useGitHubPr, useGitStatus, useRepoMeta } from '../../hooks/use-repo-state';
-import { checkoutPullRequest, closeReview, pullPrComments } from '../../features/pr/pr-checkout';
+import { closeReview, pullPrComments } from '../../features/pr/pr-checkout';
+import { CheckoutMenu } from '../../features/pr/checkout-menu';
 import { AuthorAvatar } from './commit-list';
 import { isAllChangesRef, isPrShapedRef, prDiffRef, rangeParts, shortBase, uncommittedTwin } from './ref-menu';
 import { CheckIcon, ChevronDownIcon, CopyIcon, GitCompareIcon, XIcon } from '../ui/icon';
@@ -260,7 +261,7 @@ function PrViewNotice(props: { pr: PullRequest; diffRef: string }) {
           ? <>#{pr.number} has new commits since you opened it. This diff shows <code className="font-mono text-xs text-text">{shown?.slice(0, 7)}</code>.</>
           : checkedOut
             ? <>Also checked out here, on {branchPr?.headRef ?? 'its branch'}.</>
-            : <>Viewing · not checked out. Your branch stays as it is.</>}
+            : <>Read-only. Your branch stays as it is.</>}
       </span>
       {behind && (
         <button onClick={() => void update()} disabled={busy} className={cn(buttonGhost, 'h-6 px-2 text-xs text-text')}>
@@ -269,13 +270,7 @@ function PrViewNotice(props: { pr: PullRequest; diffRef: string }) {
         </button>
       )}
       {!checkedOut && (
-        <button
-          onClick={() => void checkoutPullRequest(nav.repoPath, `#${pr.number}`, nav, diffRef)}
-          className={cn(buttonGhost, 'h-6 px-2 text-xs text-text')}
-          title="Check out its branch to run the code, edit it or let an agent fix comments. Asks first if you have uncommitted changes."
-        >
-          Check out
-        </button>
+        <CheckoutMenu repoPath={nav.repoPath} number={pr.number} stayOn={diffRef} title="Run the code, edit it or let an agent fix comments" />
       )}
       {!checkedOut && (
         <button
