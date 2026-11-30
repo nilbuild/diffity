@@ -13,7 +13,7 @@ import { ConfirmDialog } from '../../components/ui/confirm-dialog';
 import { openInEditor } from '../../lib/api';
 import { repoBase, useRepoPath } from '../../hooks/use-repo';
 import { shortPath } from '../welcome/recent-repos';
-import { archiveMessage, archiveTask, isBusy, updateFromBase, useArchiveCommand, useTaskBase, useTaskForPath, useTaskStatus } from './tasks';
+import { archiveMessage, archiveTask, isBusy, isPrTask, updateFromBase, useArchiveCommand, useTaskBase, useTaskForPath, useTaskStatus } from './tasks';
 import { GrowingTextarea } from '../../components/ui/growing-textarea';
 
 function useEscape(onClose: () => void) {
@@ -210,7 +210,7 @@ export function ShipMenu() {
   }, [menuOpen]);
 
   const busy = isBusy(status);
-  if (!task || (busy && !menu.open && dialog === null)) {
+  if (!task || isPrTask(task) || (busy && !menu.open && dialog === null)) {
     return null;
   }
   const behind = base?.behind ?? 0;

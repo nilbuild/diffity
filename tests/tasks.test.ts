@@ -14,6 +14,7 @@ const task = (patch: Partial<Task> = {}): Task => ({
   prompt: 'Do one',
   agentId: 'claude',
   state: 'idle',
+  kind: 'task',
   owned: true,
   prNumber: null,
   prUrl: null,
@@ -47,6 +48,16 @@ describe('statusOf', () => {
     expect(statusOf(task({ prNumber: 4, state: 'ready' }), [], [])).toBe('ready');
     expect(statusOf(task({ state: 'working', reviewedRound: 1 }), [], [])).toBe('idle');
     expect(statusOf(task({ state: 'settingUp' }), [], [])).toBe('settingUp');
+  });
+
+  it('shows a PR worktree as merged or closed before its rounds', () => {
+    const pr = (patch: Partial<Task> = {}) => task({ kind: 'pr', prNumber: 7, rounds: 2, reviewedRound: 1, ...patch });
+    expect(statusOf(pr(), [], [])).toBe('ready');
+    expect(statusOf(pr({ mergedAt: 'x' }), [], [])).toBe('merged');
+    expect(statusOf(pr(), [], [], 'merged')).toBe('merged');
+    expect(statusOf(pr({ state: 'ready' }), [], [], 'closed')).toBe('closed');
+    expect(statusOf(pr(), [run('/w/r/one', 'running')], [], 'closed')).toBe('working');
+    expect(statusOf(pr({ missing: true }), [], [], 'merged')).toBe('missing');
   });
 
   it('keeps a round you only looked at in review until you mark it reviewed', () => {

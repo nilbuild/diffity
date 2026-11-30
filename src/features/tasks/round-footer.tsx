@@ -12,7 +12,8 @@ import { openClaudePanel, usePanel } from '../claude/panel-store';
 import { requestSendToClaude } from '../claude/send-comments';
 import { plural } from '../review/review-candidates';
 import { requestShipMenu } from './ship-menu';
-import { approveRound, isBusy, isRoundView, roundFooterCopy, useTaskForPath, useTaskStatus } from './tasks';
+import { PrPushBar } from './pr-push-bar';
+import { approveRound, isBusy, isPrTask, isRoundView, roundFooterCopy, useTaskForPath, useTaskStatus } from './tasks';
 
 /** The end of a task's diff: "Looks good" or "Send N comments" closes the round you just read. */
 export function TaskRoundFooter(props: { diffRef: string }) {
@@ -29,10 +30,17 @@ export function TaskRoundFooter(props: { diffRef: string }) {
   // the footer follows you to the task's whole diff, where it says the round is reviewed.
   const [approvedRound, setApprovedRound] = useViewState(`task-round:approved:${task?.id ?? repoPath}`, 0);
 
-  if (!task || task.rounds === 0 || task.mergedAt || isBusy(status) || !(isRoundView(task, diffRef) || approvedRound === task.rounds)) {
+  if (!task || isBusy(status)) {
     return null;
   }
+  const inRound = task.rounds > 0 && !task.mergedAt && (isRoundView(task, diffRef) || approvedRound === task.rounds);
   const reviewed = task.reviewedRound >= task.rounds;
+  if (isPrTask(task) && (status === 'merged' || status === 'closed' || !inRound || reviewed)) {
+    return <PrPushBar task={task} />;
+  }
+  if (!inRound) {
+    return null;
+  }
   const { title, detail } = roundFooterCopy(task, comments, agent);
   const approve = () => {
     setSaving(true);

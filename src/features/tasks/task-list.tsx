@@ -26,12 +26,14 @@ import {
   archiveTask,
   cleanUpMerged,
   isBusy,
+  isPrTask,
   isReadyToShip,
   restoreTask,
   runTask,
   sortTasks,
   useArchiveCommand,
   statusLabel,
+  taskTitle,
   TASKS_KEY,
   useRepoTasks,
   useSetupLog,
@@ -105,17 +107,21 @@ function ArchivedRows(props: { archived: Task[] }) {
 
   return (
     <>
-      {archived.map((task) => (
-        <ListRow
-          key={task.id}
-          icon={<TaskStatusIcon status={task.mergedAt ? 'merged' : 'idle'} />}
-          title={<span className="text-text-secondary">{task.title}</span>}
-          meta={<span className="truncate">Archived {formatRelativeTime(task.archivedAt ?? task.updatedAt)}</span>}
-          onClick={() => void restoreTask(task)}
-          tooltip="Restore: recreate the folder from its branch"
-          stats={<span className="inline-flex items-center gap-1 text-xs text-text-muted"><UndoIcon size="xs" />Restore</span>}
-        />
-      ))}
+      {archived.map((task) => {
+        const worktree = isPrTask(task);
+        const action = worktree ? 'Reopen' : 'Restore';
+        return (
+          <ListRow
+            key={task.id}
+            icon={<TaskStatusIcon status={task.mergedAt ? 'merged' : 'idle'} />}
+            title={<span className="text-text-secondary">{taskTitle(task)}</span>}
+            meta={<span className="truncate">{worktree ? 'Worktree removed' : 'Archived'} {formatRelativeTime(task.archivedAt ?? task.updatedAt)}</span>}
+            onClick={() => void restoreTask(task)}
+            tooltip={worktree ? 'Reopen the worktree with your comments and unpushed edits' : 'Restore: recreate the folder from its branch'}
+            stats={<span className="inline-flex items-center gap-1 text-xs text-text-muted"><UndoIcon size="xs" />{action}</span>}
+          />
+        );
+      })}
     </>
   );
 }
@@ -143,17 +149,18 @@ function ArchivedOnly(props: { repoPath: string }) {
 export function TaskSections(props: { repoPath: string; checkoutRow?: ReactNode }) {
   const { repoPath, checkoutRow } = props;
   const navigate = useNavigate();
-  const tasks = useRepoTasks(repoPath);
+  const repoTasks = useRepoTasks(repoPath);
+  const tasks = repoTasks.filter((task) => !isPrTask(task));
   const statuses = useTaskStatuses(tasks);
   const setupLines = useSetupLog((state) => state.lines);
   const byRun = useRunActivity((state) => state.byRun);
   const [confirming, setConfirming] = useState<Task | null>(null);
   const [cleaningUp, setCleaningUp] = useState(false);
   const [doneOpen, setDoneOpen] = useViewState('home:tasks-done-open', false);
-  const parent = tasks[0]?.repoPath ?? null;
+  const parent = repoTasks[0]?.repoPath ?? null;
   const archived = useArchived(parent ?? repoPath);
   const archiveCommand = useArchiveCommand(parent);
-  const watchPrs = tasks.some((task) => task.prNumber && !task.mergedAt);
+  const watchPrs = repoTasks.some((task) => task.prNumber && !task.mergedAt);
 
   useEffect(() => {
     if (!parent || !watchPrs) {

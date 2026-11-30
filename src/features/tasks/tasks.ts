@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { create } from 'zustand';
 import * as tauri from '../../lib/tauri';
@@ -27,10 +27,10 @@ export const NOTIFY_SETTING = 'tasks.notify';
 export const DEFAULT_LIMIT = 4;
 
 /** What a task row shows: the stored state, overridden by what its agent run is doing right now. */
-export type TaskStatus = 'settingUp' | 'queued' | 'working' | 'needsYou' | 'ready' | 'idle' | 'failed' | 'missing' | 'shipped' | 'merged';
+export type TaskStatus = 'settingUp' | 'queued' | 'working' | 'needsYou' | 'ready' | 'idle' | 'failed' | 'missing' | 'shipped' | 'merged' | 'closed';
 
 /** Most urgent first: the order a task list is sorted in. */
-export const STATUS_ORDER: TaskStatus[] = ['needsYou', 'ready', 'failed', 'missing', 'working', 'settingUp', 'queued', 'idle', 'shipped', 'merged'];
+export const STATUS_ORDER: TaskStatus[] = ['needsYou', 'ready', 'failed', 'missing', 'working', 'settingUp', 'queued', 'idle', 'shipped', 'merged', 'closed'];
 
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   needsYou: 'Needs you',
@@ -43,6 +43,7 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
   idle: 'Reviewed',
   shipped: 'PR open',
   merged: 'Merged',
+  closed: 'Closed',
 };
 
 export function statusLabel(task: Task, status: TaskStatus): string {
@@ -62,6 +63,33 @@ interface SetupLogState {
 }
 
 export const useSetupLog = create<SetupLogState>(() => ({ lines: {} }));
+
+export function isPrTask(task: Task): boolean {
+  return task.kind === 'pr' && !!task.prNumber;
+}
+
+export function prTitleOf(task: Task): string {
+  return task.title.replace(/^#\d+\s*/, '');
+}
+
+export function taskTitle(task: Task): string {
+  if (!isPrTask(task)) {
+    return task.title;
+  }
+  return `#${task.prNumber} ${prTitleOf(task)}`;
+}
+
+export function removeWorktreeMessage(task: Task, archiveCommand: string | null = null): string {
+  if (!task.owned) {
+    return "Stops tracking this worktree. Diffity didn't create it, so its folder stays as it is.";
+  }
+  const command = archiveCommand ? ` First runs \`${archiveCommand}\` in the folder, as this repository's .diffity/workspace.json asks.` : '';
+  return `Removes this worktree. Your comments are kept, and opening #${task.prNumber} in a worktree again brings it back.${command}`;
+}
+
+export function prSubtitle(task: Task, headLabel: string | null | undefined): string {
+  return headLabel ? `#${task.prNumber} · ${headLabel}` : `#${task.prNumber}`;
+}
 
 export function useAllTasks(): Task[] {
   const { data } = useQuery({ queryKey: TASKS_KEY, queryFn: () => tauri.listTasks(null), staleTime: 30_000 });
@@ -95,7 +123,9 @@ export function useRepoTasks(repoPath: string): Task[] {
   return tasks.filter((task) => task.repoPath === parent);
 }
 
-export function statusOf(task: Task, runs: ClaudeRun[], permissions: ClaudePermission[]): TaskStatus {
+export type PrEnd = 'merged' | 'closed' | null;
+
+export function statusOf(task: Task, runs: ClaudeRun[], permissions: ClaudePermission[], ended: PrEnd = null): TaskStatus {
   if (task.missing) {
     return 'missing';
   }
@@ -109,8 +139,19 @@ export function statusOf(task: Task, runs: ClaudeRun[], permissions: ClaudePermi
   if (own.length > 0) {
     return 'queued';
   }
+  if (isPrTask(task)) {
+    if (task.mergedAt || ended === 'merged') {
+      return 'merged';
+    }
+    if (ended === 'closed') {
+      return 'closed';
+    }
+  }
   if (task.state === 'settingUp' || task.state === 'failed' || task.state === 'ready') {
     return task.state;
+  }
+  if (isPrTask(task)) {
+    return task.rounds > task.reviewedRound ? 'ready' : 'idle';
   }
   if (task.mergedAt) {
     return 'merged';
@@ -129,16 +170,33 @@ export function isReadyToShip(task: Task, status: TaskStatus): boolean {
   return status === 'idle' && task.rounds > 0 && !task.prNumber && !task.mergedAt;
 }
 
+const STATUS_STALE = 60_000;
+
+function checksEnd(task: Task): boolean {
+  return isPrTask(task) && !task.mergedAt && !task.missing;
+}
+
 export function useTaskStatuses(tasks: Task[]): Map<string, TaskStatus> {
   const runs = useClaude((state) => state.runs);
   const permissions = useClaude((state) => state.permissions);
-  return new Map(tasks.map((task) => [task.id, statusOf(task, runs, permissions)]));
+  const checked = tasks.filter(checksEnd);
+  const results = useQueries({
+    queries: checked.map((task) => ({
+      queryKey: prWorktreeStatusKey(task.id),
+      queryFn: () => tauri.prWorktreeStatus(task.id),
+      staleTime: STATUS_STALE,
+      retry: false,
+    })),
+  });
+  const ends = new Map(checked.map((task, index) => [task.id, results[index]?.data?.ended ?? null]));
+  return new Map(tasks.map((task) => [task.id, statusOf(task, runs, permissions, ends.get(task.id) ?? null)]));
 }
 
 export function useTaskStatus(task: Task | null): TaskStatus | null {
   const runs = useClaude((state) => state.runs);
   const permissions = useClaude((state) => state.permissions);
-  return task ? statusOf(task, runs, permissions) : null;
+  const { data } = usePrWorktreeInfo(task);
+  return task ? statusOf(task, runs, permissions, data?.ended ?? null) : null;
 }
 
 export function sortTasks(tasks: Task[], statuses: Map<string, TaskStatus>): Task[] {
@@ -171,6 +229,11 @@ function conflictPrompt(task: Task, files: string[]): string {
   return `Diffity merged \`${task.baseRef}\` into this task's branch and these files have conflicts:\n\n${list}\n\nResolve every conflict marker, keeping both the task's changes and what \`${task.baseRef}\` added, and make sure the code still builds. Don't run \`git merge --continue\` or commit; Diffity concludes the merge when you finish.`;
 }
 
+function pullConflictPrompt(task: Task, files: string[]): string {
+  const list = files.map((file) => `- \`${file}\``).join('\n');
+  return `Pulling the latest commits from #${task.prNumber} into this worktree stopped on merge conflicts in these files:\n\n${list}\n\nResolve every conflict marker, keeping the intent of both sides, and make sure the code still builds. Don't run \`git merge --continue\` or commit; Diffity concludes the merge when you finish.`;
+}
+
 /** Starts (or continues) the task's agent in its folder; the run shows in that folder's activity like any other. */
 export async function runTask(task: Task, pick?: RunPick, text?: string) {
   const session = await tauri.getSession(task.path, task.baseRef);
@@ -190,7 +253,7 @@ export async function setUpAndRun(task: Task, setup: string | null, pick?: RunPi
         useSetupLog.setState((state) => ({ lines: { ...state.lines, [task.id]: line } }));
       });
     } catch (error) {
-      toast.error(`Setup failed for ${task.title}`, {
+      toast.error(`Setup failed for ${taskTitle(task)}`, {
         description: tauri.errorMessage(error).split('\n').slice(-4).join('\n'),
         duration: 20_000,
         action: { label: 'Retry', onClick: () => void setUpAndRun(task, setup, pick) },
@@ -219,7 +282,7 @@ export async function startTask(input: { repoPath: string; prompt: string; title
   });
   queryClient.setQueryData<Task[]>(TASKS_KEY, (tasks) => [task, ...(tasks ?? []).filter((item) => item.id !== task.id)]);
   void setUpAndRun(task, input.setup, input.pick).catch((error) => {
-    toast.error(`Could not start ${task.title}`, { description: tauri.errorMessage(error) });
+    toast.error(`Could not start ${taskTitle(task)}`, { description: tauri.errorMessage(error) });
   });
   return task;
 }
@@ -291,16 +354,48 @@ export function archiveMessage(task: Task, folder: string, archiveCommand: strin
   return `Removes the folder ${folder}. Anything not yet in a round is saved as one first, and the branch ${task.branch}, its rounds and comments are kept.${command}`;
 }
 
-export async function archiveTask(task: Task): Promise<boolean> {
+export type ArchiveResult = { status: 'done' } | { status: 'unsaved'; count: string } | { status: 'failed' };
+
+export async function tryArchive(task: Task, options: { force?: boolean; quiet?: boolean } = {}): Promise<ArchiveResult> {
+  const { force = false, quiet = false } = options;
+  const worktree = isPrTask(task);
   try {
-    await tauri.archiveTask(task.id);
+    await tauri.archiveTask(task.id, force);
     queryClient.setQueryData<Task[]>(TASKS_KEY, (tasks) => (tasks ?? []).filter((item) => item.id !== task.id));
     void queryClient.invalidateQueries({ queryKey: ['archived-tasks'] });
-    return true;
+    if (worktree && !quiet) {
+      toast.success(`Removed the worktree for #${task.prNumber}`, {
+        description: force
+          ? `Opening #${task.prNumber} in a worktree again brings back your comments and unpushed edits.`
+          : `Opening #${task.prNumber} in a worktree again brings back your comments.`,
+      });
+    }
+    return { status: 'done' };
   } catch (error) {
-    toast.error(`Could not archive ${task.title}`, { description: tauri.errorMessage(error) });
+    if (worktree) {
+      if (tauri.isAppError(error) && error.code === 'unsaved') {
+        return { status: 'unsaved', count: error.message };
+      }
+      const busy = tauri.isAppError(error) && error.code === 'busy';
+      toast.error('Could not remove the worktree', { description: busy ? 'An agent is still working in it. Stop it first.' : tauri.errorMessage(error) });
+      return { status: 'failed' };
+    }
+    toast.error(`Could not archive ${taskTitle(task)}`, { description: tauri.errorMessage(error) });
+    return { status: 'failed' };
+  }
+}
+
+export async function archiveTask(task: Task): Promise<boolean> {
+  const result = await tryArchive(task);
+  if (result.status === 'unsaved') {
+    toast.error(`#${task.prNumber} has unsaved work`, { description: result.count });
     return false;
   }
+  return result.status === 'done';
+}
+
+export function unsavedMessage(count: string, localBranch: string): string {
+  return `${count}. They stay on branch ${localBranch} locally, and reopening the worktree brings them back.`;
 }
 
 export async function restoreTask(task: Task): Promise<boolean> {
@@ -308,10 +403,10 @@ export async function restoreTask(task: Task): Promise<boolean> {
     await tauri.restoreTask(task.id);
     invalidateTasks();
     void queryClient.invalidateQueries({ queryKey: ['archived-tasks'] });
-    toast.success(`Restored ${task.title}`);
+    toast.success(isPrTask(task) ? `Restored the worktree for #${task.prNumber}` : `Restored ${taskTitle(task)}`);
     return true;
   } catch (error) {
-    toast.error(`Could not restore ${task.title}`, { description: tauri.errorMessage(error) });
+    toast.error(isPrTask(task) ? 'Could not restore the worktree' : `Could not restore ${taskTitle(task)}`, { description: tauri.errorMessage(error) });
     return false;
   }
 }
@@ -319,14 +414,49 @@ export async function restoreTask(task: Task): Promise<boolean> {
 export async function cleanUpMerged(tasks: Task[]) {
   const merged = tasks.filter((task) => task.mergedAt);
   let done = 0;
+  let kept = 0;
   for (const task of merged) {
-    if (await archiveTask(task)) {
+    const result = await tryArchive(task, { quiet: true });
+    if (result.status === 'done') {
       done += 1;
+    }
+    if (result.status === 'unsaved') {
+      kept += 1;
     }
   }
   if (done > 0) {
-    toast.success(`Archived ${done} merged task${done === 1 ? '' : 's'}`);
+    const worktrees = merged.every(isPrTask);
+    toast.success(`${worktrees ? 'Removed' : 'Archived'} ${done} merged ${worktrees ? 'worktree' : 'task'}${done === 1 ? '' : 's'}`, {
+      description: kept > 0 ? `Kept ${kept} with unpushed edits.` : undefined,
+    });
+    return;
   }
+  if (kept > 0) {
+    toast.info(`Kept ${kept} with unpushed edits`);
+  }
+}
+
+export function useUnsavedWorktrees(tasks: Task[], statuses: Map<string, TaskStatus>): Set<string> {
+  const ended = tasks.filter((task) => {
+    const status = statuses.get(task.id);
+    return isPrTask(task) && !task.missing && (status === 'merged' || status === 'closed');
+  });
+  const results = useQueries({
+    queries: ended.map((task) => ({
+      queryKey: prWorktreeStatusKey(task.id),
+      queryFn: () => tauri.prWorktreeStatus(task.id),
+      staleTime: STATUS_STALE,
+      retry: false,
+    })),
+  });
+  const unsaved = new Set<string>();
+  ended.forEach((task, index) => {
+    const data = results[index]?.data;
+    if (data && (data.dirty || data.unpushed > 0)) {
+      unsaved.add(task.id);
+    }
+  });
+  return unsaved;
 }
 
 /** Merges the base into the task; conflicts go to the agent, and its round concludes the merge. */
@@ -335,7 +465,7 @@ export async function updateFromBase(task: Task) {
     const update = await tauri.updateTaskFromBase(task.id);
     void queryClient.invalidateQueries({ queryKey: ['task-base', task.id] });
     if (update.conflicts.length === 0) {
-      toast.success(`Updated ${task.title} from ${task.baseRef}`);
+      toast.success(`Updated ${taskTitle(task)} from ${task.baseRef}`);
       return;
     }
     toast.info(`${update.conflicts.length} conflict${update.conflicts.length === 1 ? '' : 's'} sent to the agent`, {
@@ -343,8 +473,63 @@ export async function updateFromBase(task: Task) {
     });
     await runTask(task, undefined, conflictPrompt(task, update.conflicts));
   } catch (error) {
-    toast.error(`Could not update ${task.title}`, { description: tauri.errorMessage(error) });
+    toast.error(`Could not update ${taskTitle(task)}`, { description: tauri.errorMessage(error) });
   }
+}
+
+export function prWorktreeStatusKey(taskId: string) {
+  return ['pr-worktree-status', taskId];
+}
+
+export function refreshPrWorktree(task: Task) {
+  void queryClient.invalidateQueries({ queryKey: prWorktreeStatusKey(task.id) });
+  void queryClient.invalidateQueries({ queryKey: ['commits'] });
+  void queryClient.invalidateQueries({ queryKey: ['task-base', task.id] });
+}
+
+export async function resolvePullConflicts(task: Task, known?: string[]) {
+  try {
+    const files = known && known.length > 0 ? known : (await tauri.prWorktreeStatus(task.id)).conflicts;
+    if (files.length === 0) {
+      refreshPrWorktree(task);
+      return;
+    }
+    await runTask(task, undefined, pullConflictPrompt(task, files));
+  } catch (error) {
+    toast.error('Could not start the agent', { description: tauri.errorMessage(error) });
+  }
+}
+
+export function usePrWorktreeInfo(task: Task | null) {
+  return useQuery({
+    queryKey: prWorktreeStatusKey(task?.id ?? ''),
+    queryFn: () => tauri.prWorktreeStatus(task!.id),
+    enabled: !!task && checksEnd(task),
+    staleTime: STATUS_STALE,
+    retry: false,
+  });
+}
+
+export function usePrWorktreeStatus(task: Task) {
+  const taskId = task.id;
+  const query = useQuery({
+    queryKey: prWorktreeStatusKey(taskId),
+    queryFn: () => tauri.prWorktreeStatus(taskId),
+    staleTime: 10_000,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+  const { refetch } = query;
+
+  useEffect(() => {
+    const onFocus = () => {
+      void refetch();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refetch]);
+
+  return query;
 }
 
 export function useTaskBase(task: Task | null) {
@@ -439,18 +624,19 @@ export function useTaskEvents() {
           invalidateTasks();
           void queryClient.invalidateQueries({ queryKey: ['commits'] });
           void queryClient.invalidateQueries({ queryKey: ['task-base', task.id] });
+          void queryClient.invalidateQueries({ queryKey: prWorktreeStatusKey(task.id) });
           if (end.outcome === 'failed') {
-            void announce(task, `${task.title} stopped`, 'The agent stopped with an error.', { label: 'Open', onClick: open });
+            void announce(task, `${taskTitle(task)} stopped`, 'The agent stopped with an error.', { label: 'Open', onClick: open });
             return;
           }
           if (end.outcome === 'done') {
-            const [title, detail] = round ? [`${task.title} is ready`, `Round ${round.round} is ready for review`] : [`${task.title} finished`, 'The agent made no changes'];
+            const [title, detail] = round ? [`${taskTitle(task)} is ready`, `Round ${round.round} is ready for review`] : [`${taskTitle(task)} finished`, 'The agent made no changes'];
             void announce(task, title, detail, { label: round ? 'Review' : 'Open', onClick: open });
           }
         })
         .catch((error) => {
           invalidateTasks();
-          void announce(task, `Could not save the round for ${task.title}`, tauri.errorMessage(error), { label: 'Open', onClick: open });
+          void announce(task, `Could not save the round for ${taskTitle(task)}`, tauri.errorMessage(error), { label: 'Open', onClick: open });
         });
     });
     let known = new Set<string>();
@@ -468,7 +654,7 @@ export function useTaskEvents() {
       for (const permission of fresh) {
         const task = taskForPath(tasks, permission.repoPath);
         if (task) {
-          void announce(task, `${task.title} needs approval`, permission.title, undefined, false);
+          void announce(task, `${taskTitle(task)} needs approval`, permission.title, undefined, false);
         }
       }
     };
