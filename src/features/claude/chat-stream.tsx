@@ -9,13 +9,14 @@ import { MarkdownContent } from '../../components/layout/markdown-content';
 import { Spinner } from '../../components/icons/spinner';
 import { AlertCircleIcon, ChevronRightIcon, CommentIcon, PencilIcon, XIcon } from '../../components/ui/icon';
 import { plural } from '../review/review-candidates';
-import { blockerOf, cancelQueuedRun, isCommentChat, openRunResult, useClaude, waitLabel, type ClaudeRun } from './claude-runner';
+import { isCommentChat, openRunResult, stopRun, useClaude, type ClaudeRun } from './claude-runner';
 import { defaultSince, isConversation, sameView, useConversation } from './conversation';
 import { setLastSent, useEditing } from './composer-state';
 import { useEditTarget, whereEditsShow } from './edit-target';
-import { ChatSkeleton, Timeline, ToolRow, actionTitle, useNow } from './run-details';
+import { ChatSkeleton, Timeline, ToolRow, actionTitle, formatElapsed, useNow } from './run-details';
 import { Skeleton } from '../../components/ui/skeleton';
 import { applyEvents, logFromMessages, projectActivities, toolCount, useRunActivity, wrapUp, type ActivityLog, type RunActivity } from './run-activity';
+import { agentMeta } from './agents';
 import { chipLabel } from './selection-chip';
 import { describeTool } from './tool-label';
 import { KeyLabel } from '../../components/ui/key-label';
@@ -387,21 +388,20 @@ function SavedReply(props: SavedReplyProps) {
   );
 }
 
-/** What a run was asked to do, as the message it stands for: "Review these changes · Security". */
-function requestText(chat: Chat | null, actionKind: string): string {
+function runTitle(chat: Chat | null, actionKind: string): string {
   const title = chat?.title ?? '';
   const review = title.match(/^Review(?: \((.*)\))? · /);
   if (review || (!chat && actionKind === 'review')) {
-    return review?.[1] ? `Review these changes · ${review[1]}` : 'Review these changes';
+    return review?.[1] ? `Review · ${review[1]}` : 'Review';
   }
   if (title.startsWith('Guide · ') || (!chat && actionKind === 'guide')) {
-    return 'Write a guide';
+    return 'Guide';
   }
   if (title === 'Resolve all comments' || (!chat && actionKind === 'resolve')) {
-    return 'Answer or fix the open comments';
+    return 'Comments';
   }
   if (title === 'Address review' || (!chat && actionKind === 'reviewFeedback')) {
-    return 'Address my review';
+    return 'Your review';
   }
   return title || actionTitle(actionKind);
 }
@@ -429,30 +429,34 @@ function RunTurn(props: { repoPath: string; viewRef: string; chat: Chat | null; 
     <SavedReply repoPath={repoPath} viewRef={viewRef} log={saved} stopped={false} editsElsewhere={editsElsewhere} />
   );
 
+  const now = useNow(running);
+  const agent = agentMeta(live?.agentId ?? chat?.agentId).short;
+
   return (
-    <ChatTurn
-      repoPath={repoPath}
-      viewRef={viewRef}
-      text={requestText(chat, live?.actionKind ?? 'review')}
-      chips={[]}
-      sentAs={null}
-      editing={null}
-      reply={
-        <>
-          {reply}
-          {commentIds.length > 0 && ref && (
-            <button
-              type="button"
-              onClick={() => openRunResult(repoPath, ref, commentIds)}
-              className="self-start flex items-center gap-1.5 h-6 px-2 rounded-md border border-control-border bg-raised text-text hover:bg-control-hover cursor-pointer"
-            >
-              <CommentIcon size="xs" className="text-text-muted" />
-              {commentIds.length === 1 ? 'Show comment' : `Show ${commentIds.length} comments`}
-            </button>
-          )}
-        </>
-      }
-    />
+    <div className="flex flex-col gap-2.5 px-3 py-2.5 rounded-lg border border-border bg-bg-secondary">
+      <div className="flex items-center gap-1.5 h-6 text-text-secondary">
+        <span className="min-w-0 truncate font-medium text-text">{runTitle(chat, live?.actionKind ?? 'review')}</span>
+        <span aria-hidden className="text-text-muted">·</span>
+        <span className="shrink-0 text-text-muted">{agent}</span>
+        {live && running && <span className="ml-auto shrink-0 tabular-nums text-text-muted">{formatElapsed(now - live.startedAt)}</span>}
+        {live && running && (
+          <button type="button" onClick={() => void stopRun(live.runId)} className="shrink-0 -mr-1 px-1.5 h-6 rounded-md text-text-secondary hover:text-text hover:bg-hover cursor-pointer">
+            Stop
+          </button>
+        )}
+      </div>
+      {reply}
+      {commentIds.length > 0 && ref && (
+        <button
+          type="button"
+          onClick={() => openRunResult(repoPath, ref, commentIds)}
+          className="self-start flex items-center gap-1.5 h-6 px-2 rounded-md border border-control-border bg-raised text-text hover:bg-control-hover cursor-pointer"
+        >
+          <CommentIcon size="xs" className="text-text-muted" />
+          {commentIds.length === 1 ? 'Show comment' : `Show ${commentIds.length} comments`}
+        </button>
+      )}
+    </div>
   );
 }
 
