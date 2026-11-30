@@ -1,12 +1,14 @@
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { ChevronRightIcon, EllipsisIcon } from './icon';
-import { ContextMenu, MenuItem, Popover, useMenu } from './popover';
+import { ContextMenu, MenuItem, MenuSeparator, Popover, useMenu } from './popover';
 import { Skeleton } from './skeleton';
 
 export const ROW_GRID = 'grid grid-cols-[20px_minmax(0,1fr)_auto_28px] items-center gap-3';
 
 export interface RowAction {
   label: string;
+  title?: string;
+  separated?: boolean;
   icon?: ReactNode;
   onSelect: () => void;
 }
@@ -28,16 +30,19 @@ export function ListRow(props: ListRowProps) {
   const [contextAt, setContextAt] = useState<{ x: number; y: number } | null>(null);
   const hasActions = actions.length > 0;
 
-  const renderItems = (close: () => void) => actions.map((action) => (
-    <MenuItem
-      key={action.label}
-      icon={action.icon}
-      label={action.label}
-      onSelect={() => {
-        close();
-        action.onSelect();
-      }}
-    />
+  const renderItems = (close: () => void) => actions.map((action, index) => (
+    <Fragment key={action.label}>
+      {action.separated && index > 0 && <MenuSeparator />}
+      <MenuItem
+        icon={action.icon}
+        label={action.label}
+        title={action.title}
+        onSelect={() => {
+          close();
+          action.onSelect();
+        }}
+      />
+    </Fragment>
   ));
 
   return (

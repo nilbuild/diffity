@@ -156,6 +156,7 @@ export function useMenu() {
 interface MenuItemProps {
   icon?: ReactNode;
   label: ReactNode;
+  title?: string;
   hint?: ReactNode;
   checked?: boolean;
   disabled?: boolean;
@@ -163,11 +164,12 @@ interface MenuItemProps {
 }
 
 export function MenuItem(props: MenuItemProps) {
-  const { icon, label, hint, checked, disabled, onSelect } = props;
+  const { icon, label, title, hint, checked, disabled, onSelect } = props;
 
   return (
     <button
       role="menuitem"
+      title={title}
       disabled={disabled}
       onClick={onSelect}
       className="flex items-center gap-2.5 w-full h-8 px-2.5 rounded-md text-left text-[13px] text-text hover:bg-hover transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-default disabled:hover:bg-transparent"

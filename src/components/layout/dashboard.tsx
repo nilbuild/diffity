@@ -8,7 +8,7 @@ import { diffOptions } from '../../queries/diff';
 import { ReviewPopover, requestAskClaude } from '../../features/claude/review-form';
 import { agentMeta } from '../../features/claude/agents';
 import { usePullRequests } from '../../features/pr/pull-requests-dialog';
-import { checkoutPullRequest, openPullRequestIn, openViewedReview, reviewEnded, useViewedPrs } from '../../features/pr/pr-checkout';
+import { checkoutPullRequest, openPrWorktree, openPullRequestIn, openViewedReview, reviewEnded, useMergeLeftoverReview, usePrWorkMode, useViewedPrs } from '../../features/pr/pr-checkout';
 import { prViewRefFor, viewedPrNumber } from '../../lib/pr-ref';
 import { WorkingBadge } from '../ui/working-badge';
 import { BranchSwitcher } from '../../features/pr/branch-switcher';
@@ -18,7 +18,10 @@ import { CommitList, commitListOptions } from './commit-list';
 import { DiffStatBar } from '../ui/diff-stat-bar';
 import { ListRow, ListRowSkeleton, StatCell } from '../ui/list-row';
 import { NewTaskButton, TaskSections } from '../../features/tasks/task-list';
-import { useRepoTasks } from '../../features/tasks/tasks';
+import { RemoveWorktreeDialog } from '../../features/tasks/remove-worktree';
+import { isBusy, isPrTask, prTitleOf, statusLabel, useRepoTasks, useTaskStatuses, useUnsavedWorktrees } from '../../features/tasks/tasks';
+import { openTask } from '../../features/tasks/task-menu';
+import type { Task } from '../../lib/types';
 import { Skeleton, useElapsed, useLatch, useRevealClass } from '../ui/skeleton';
 import { HomeSkeletonBody } from './home-skeleton';
 import { relative } from '../../features/pr/pr-meta';
@@ -34,7 +37,7 @@ import { isOpenThread, useRepoThreads } from '../../hooks/use-repo-threads';
 import { openSettingsAt } from '../../lib/ui-store';
 import { cn } from '../../lib/cn';
 import { buttonClaude, buttonGhost, buttonOutline, buttonPrimary, inputField } from '../ui/button-styles';
-import { ArrowLeftIcon, ChangesIcon, CheckCircleIcon, ChevronDownIcon, CommentIcon, GitCommitIcon, EditorIcon, FilesIcon, GitCompareIcon, GitHubIcon, GitPullRequestIcon, SearchIcon, SparkleIcon, XIcon } from '../ui/icon';
+import { ArrowLeftIcon, ChangesIcon, CheckCircleIcon, ChevronDownIcon, CommentIcon, GitCommitIcon, EditorIcon, FilesIcon, FolderSimpleIcon, GitCompareIcon, GitHubIcon, GitPullRequestIcon, SearchIcon, SparkleIcon, TrashIcon, XIcon } from '../ui/icon';
 import { Popover } from '../ui/popover';
 import { Panel } from '../ui/panel';
 import { CompareForm } from './compare-form';
@@ -282,7 +285,20 @@ export function Dashboard(props: DashboardProps) {
   const prBudgetSpent = useElapsed(expectPr ? 1500 : 600);
   const listBudgetSpent = useElapsed(600);
   const localBudgetSpent = useElapsed(3000);
-  const hasTasks = useRepoTasks(nav.repoPath).length > 0;
+  const repoTasks = useRepoTasks(nav.repoPath);
+  const hasTasks = repoTasks.some((task) => !isPrTask(task));
+  const worktrees = repoTasks.filter(isPrTask);
+  const worktreeNumbers = new Set(worktrees.map((task) => task.prNumber));
+  const worktreeStatuses = useTaskStatuses(worktrees);
+  const unsavedWorktrees = useUnsavedWorktrees(worktrees, worktreeStatuses);
+  const { mode: workMode } = usePrWorkMode();
+  const workActions = (number: number, stayOn?: string) => {
+    const worktree = { label: 'Open in worktree', title: 'Edit in a separate folder; your branch stays as it is', icon: <FolderSimpleIcon size="sm" />, onSelect: () => void openPrWorktree(nav.repoPath, number, nav) };
+    const checkout = { label: 'Check out', title: 'Switch this folder to the PR’s branch to edit it', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${number}`, nav, stayOn) };
+    return workMode === 'checkout' ? [{ ...checkout, separated: true }, worktree] : [{ ...worktree, separated: true }, checkout];
+  };
+  const githubAction = (url: string) => ({ label: 'Open on GitHub', icon: <GitHubIcon size="sm" />, separated: true, onSelect: () => void openUrl(url) });
+  const [removing, setRemoving] = useState<Task | null>(null);
   const runs = useRunningRuns(nav.repoPath);
   const runOn = (ref: string) => runs.find((item) => sameView(item.ref, ref) && !commentOf(item.action)) ?? null;
   const workingOn = (ref: string) => {
@@ -316,8 +332,9 @@ export function Dashboard(props: DashboardProps) {
   const prs = usePullRequests(hasRemote && !!auth?.authenticated);
   const prsLoading = hasRemote && !!auth?.authenticated && prs.isPending && !prs.isError;
   const viewedQuery = useViewedPrs(nav.repoPath, hasRemote, true);
+  useMergeLeftoverReview(nav.repoPath, viewedQuery.data, details?.prNumber ?? null);
   const viewedReviews = (viewedQuery.data ?? []).filter((pr) => pr.number !== details?.prNumber);
-  const openReviews = viewedReviews.filter((pr) => !reviewEnded(pr));
+  const openReviews = viewedReviews.filter((pr) => !reviewEnded(pr) && !worktreeNumbers.has(pr.number));
   const reviewRef = (pr: { number: number; baseRef: string; baseRemote: string | null }) => (pr.baseRef ? prViewRefFor(pr) : null);
   const reviewRefs = new Set(viewedReviews.map(reviewRef).filter((ref): ref is string => !!ref));
   const reviewNumbers = new Set(viewedReviews.map((pr) => pr.number));
@@ -402,7 +419,7 @@ export function Dashboard(props: DashboardProps) {
     firstHeroKey.current = hero?.key ?? null;
   }
   const heroUpgraded = ready && firstHeroKey.current !== (hero?.key ?? null);
-  const otherPrs = signedOutEarly ? [] : (prs.data ?? []).filter((pr) => pr.number !== details?.prNumber && !reviewNumbers.has(pr.number)).slice(0, 5);
+  const otherPrs = signedOutEarly ? [] : (prs.data ?? []).filter((pr) => pr.number !== details?.prNumber && !reviewNumbers.has(pr.number) && !worktreeNumbers.has(pr.number)).slice(0, 5);
   const prPlaceholderRows = prsLoading ? readPrRows(nav.repoPath) : 0;
 
   useEffect(() => {
@@ -416,14 +433,18 @@ export function Dashboard(props: DashboardProps) {
   const uncommittedFiles = work.summary?.files ?? uncommitted;
   statusParts.push(uncommitted > 0 ? `${uncommittedFiles} uncommitted file${uncommittedFiles === 1 ? '' : 's'}` : <span key="clean" className="inline-flex items-center gap-1 text-added"><CheckCircleIcon size="xs" />Working tree clean</span>);
   statusParts.push(ownCommentCount > 0 ? `${ownCommentCount} open comment${ownCommentCount === 1 ? '' : 's'}` : 'No open comments');
-  if (status?.upstream) {
-    statusParts.push(<span key="sync" className="tabular-nums">↑{status.ahead} ↓{status.behind} with {status.upstream}</span>);
+  if (status?.upstream && (status.ahead > 0 || status.behind > 0)) {
+    const sync = [
+      status.ahead > 0 ? `${status.ahead} commit${status.ahead === 1 ? '' : 's'} to push` : null,
+      status.behind > 0 ? `${status.behind} to pull` : null,
+    ].filter(Boolean).join(' · ');
+    statusParts.push(<span key="sync" className="tabular-nums" title={`Compared with ${status.upstream}`}>{sync}</span>);
   }
 
   const signedOut = signedOutEarly;
   const checkedOutPr = details && prRef ? details : null;
   const checkedOutComments = prRef ? threadGroups.get(prRef)?.count ?? 0 : 0;
-  const prCount = (checkedOutPr ? 1 : 0) + openReviews.length + otherPrs.length;
+  const prCount = (checkedOutPr ? 1 : 0) + worktrees.length + openReviews.length + otherPrs.length;
   const heroComments = hero ? threadGroups.get(hero.ref)?.count ?? 0 : 0;
   const checkoutRow = hasTasks && hero ? (
     <ListRow
@@ -550,7 +571,7 @@ export function Dashboard(props: DashboardProps) {
                   </Panel>
                 )}
 
-                {(checkedOutPr || openReviews.length > 0 || otherPrs.length > 0 || signedOut || prPlaceholderRows > 0) && (
+                {(checkedOutPr || worktrees.length > 0 || openReviews.length > 0 || otherPrs.length > 0 || signedOut || prPlaceholderRows > 0) && (
                   <Panel title="Pull requests" icon={<GitPullRequestIcon size="sm" />} count={prCount > 0 ? `${prCount} open` : undefined}>
                     <ul>
                       {checkedOutPr && prRef && (
@@ -580,6 +601,43 @@ export function Dashboard(props: DashboardProps) {
                           ]}
                         />
                       )}
+                      {worktrees.map((task) => {
+                        const live = prs.data?.find((item) => item.number === task.prNumber);
+                        const url = task.prUrl ?? live?.url ?? null;
+                        const status = worktreeStatuses.get(task.id);
+                        const ended = status === 'merged' || status === 'closed';
+                        const unsaved = ended && unsavedWorktrees.has(task.id);
+                        const tag = status === 'missing' ? 'Folder missing' : ended ? `${statusLabel(task, status)}${unsaved ? ' · unpushed edits' : ''}` : 'In worktree';
+                        const tagClass = status === 'missing' ? 'bg-deleted/12 text-deleted' : unsaved ? 'bg-modified/12 text-modified' : ended ? 'bg-fill text-text-secondary' : 'bg-accent/12 text-accent';
+                        const tagTitle = status === 'missing'
+                          ? 'Its folder was deleted. Opening it restores the worktree'
+                          : unsaved
+                            ? `#${task.prNumber} is ${status}. This worktree has edits that weren’t pushed`
+                            : ended
+                              ? `#${task.prNumber} is ${status}. You can remove the worktree`
+                              : `#${task.prNumber} is open in a worktree, so your branch stays as it is`;
+                        const remove = isBusy(status) ? [] : [{ label: 'Remove worktree', icon: <TrashIcon size="sm" />, onSelect: () => setRemoving(task) }];
+                        const open = { label: status === 'missing' ? 'Restore worktree' : 'Open worktree', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void openTask(task, nav.navigate) };
+                        const github = url ? [{ label: 'Open on GitHub', icon: <GitHubIcon size="sm" />, onSelect: () => void openUrl(url) }] : [];
+                        return (
+                          <ListRow
+                            key={`worktree-${task.id}`}
+                            icon={<GitPullRequestIcon size="sm" className={live?.isDraft || ended ? 'text-text-muted' : 'text-added'} />}
+                            title={prTitleOf(task)}
+                            meta={
+                              <>
+                                <span className="tabular-nums">#{task.prNumber}</span>
+                                {live?.author && <><span aria-hidden>·</span><span className="truncate">{live.author}</span></>}
+                                <span className={cn('shrink-0 px-1.5 rounded-full text-[10px] font-medium', tagClass)} title={tagTitle}>{tag}</span>
+                              </>
+                            }
+                            stats={status === 'working' ? <WorkingBadge label="Working" /> : undefined}
+                            tooltip={status === 'missing' ? 'Restore the worktree' : 'Open the worktree'}
+                            onClick={() => void openTask(task, nav.navigate)}
+                            actions={ended ? [...remove, open, ...github] : [open, ...github, ...remove]}
+                          />
+                        );
+                      })}
                       {openReviews.map((pr) => {
                         const ref = reviewRef(pr);
                         const comments = ref ? threadGroups.get(ref)?.count ?? 0 : 0;
@@ -607,12 +665,12 @@ export function Dashboard(props: DashboardProps) {
                                 {(pr.additions > 0 || pr.deletions > 0) && <StatCell additions={pr.additions} deletions={pr.deletions} bar={<DiffStatBar additions={pr.additions} deletions={pr.deletions} />} />}
                               </span>
                             }
-                            tooltip="Continue reviewing"
-                            onClick={() => openViewedReview(nav.repoPath, pr, nav)}
+                            tooltip="Open read-only"
+                            onClick={() => void openViewedReview(nav.repoPath, pr, nav)}
                             actions={[
                               ...(ref ? [{ label: 'Review changes', icon: <SparkleIcon size="sm" className="text-claude" />, onSelect: () => askClaudeFor(ref) }] : []),
-                              { label: 'Check out', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${pr.number}`, nav, ref ?? undefined) },
-                              ...(pr.url ? [{ label: 'Open on GitHub', icon: <GitHubIcon size="sm" />, onSelect: () => void openUrl(pr.url) }] : []),
+                              ...workActions(pr.number, ref ?? undefined),
+                              ...(pr.url ? [githubAction(pr.url)] : []),
                             ]}
                           />
                         );
@@ -643,11 +701,11 @@ export function Dashboard(props: DashboardProps) {
                             </>
                           }
                           stats={<StatCell additions={pr.additions} deletions={pr.deletions} bar={<DiffStatBar additions={pr.additions} deletions={pr.deletions} />} />}
-                          tooltip="Review this pull request"
+                          tooltip="Open read-only"
                           onClick={() => void openPullRequestIn(nav.repoPath, `#${pr.number}`, nav)}
                           actions={[
-                            { label: 'Check out', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${pr.number}`, nav) },
-                            { label: 'Open on GitHub', icon: <GitHubIcon size="sm" />, onSelect: () => void openUrl(pr.url) },
+                            ...workActions(pr.number),
+                            githubAction(pr.url),
                           ]}
                         />
                       ))}
@@ -710,6 +768,7 @@ export function Dashboard(props: DashboardProps) {
         </main>
       </Workspace>
       <StatusBar />
+      {removing && <RemoveWorktreeDialog task={removing} onClose={() => setRemoving(null)} />}
     </div>
   );
 }
