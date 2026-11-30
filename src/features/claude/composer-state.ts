@@ -10,13 +10,11 @@ import { closeClaudeCard, openClaudePanel } from './panel-store';
  */
 
 /**
- * `queued` hasn't started: saving changes it in place. `running` is what the agent is working on: saving stops it and
- * sends the new version instead. `copy` was already answered: what it did can't be taken back, so saving sends a new
- * message.
+ * `running` is what the agent is working on: saving stops it and sends the new version instead. `copy` was already
+ * answered: what it did can't be taken back, so saving sends a new message.
  */
 export interface Editing {
-  kind: 'queued' | 'running' | 'copy';
-  /** The queued or running run; for a copy, the saved message's key. */
+  kind: 'running' | 'copy';
   id: string;
   /** What the box held before, put back on Cancel. */
   draft: string;

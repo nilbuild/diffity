@@ -19,6 +19,7 @@ export interface QueueEntry {
   /** Works on the checked-out code: always for edits; for reads, when the view is checked out. */
   onCheckout: boolean;
   inTask: boolean;
+  held?: boolean;
 }
 
 /** Two runs that mustn't overlap: in the same checkout, and one of them may change it. */
@@ -31,19 +32,19 @@ export function startable(entries: QueueEntry[], taskLimit: number): string[] {
   const going = entries.filter((entry) => entry.state === 'running');
   let taskSlots = taskLimit - going.filter((entry) => entry.inTask).length;
   // Projects with an edit waiting: later reviews of the checkout wait behind it, so a stream of reviews can't starve it.
-  const held = new Set<string>();
+  const behind = new Set<string>();
   const ids: string[] = [];
   for (const entry of entries) {
-    if (entry.state !== 'queued') {
+    if (entry.state !== 'queued' || entry.held) {
       continue;
     }
     if (entry.inTask && taskSlots <= 0) {
       continue;
     }
-    const blocked = going.some((other) => conflicts(entry, other)) || (entry.onCheckout && held.has(entry.repoPath));
+    const blocked = going.some((other) => conflicts(entry, other)) || (entry.onCheckout && behind.has(entry.repoPath));
     if (blocked) {
       if (entry.lane === 'edit') {
-        held.add(entry.repoPath);
+        behind.add(entry.repoPath);
       }
       continue;
     }

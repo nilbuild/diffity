@@ -19,6 +19,12 @@ describe('laneOf', () => {
 });
 
 describe('startable', () => {
+  it('never starts a held run, and a held edit blocks nothing', () => {
+    expect(startable([entry('e1', { held: true })], 4)).toEqual([]);
+    expect(startable([entry('e1', { held: true }), review('r1')], 4)).toEqual(['r1']);
+    expect(startable([entry('e1', { held: true }), entry('e2')], 4)).toEqual(['e2']);
+  });
+
   it('runs one edit at a time per project, in order', () => {
     expect(startable([entry('e1'), entry('e2')], 4)).toEqual(['e1']);
     expect(startable([entry('e1', { state: 'running' }), entry('e2')], 4)).toEqual([]);

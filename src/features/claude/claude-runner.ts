@@ -78,6 +78,7 @@ export interface ClaudeRun {
   interrupted?: boolean;
   /** Works on the checked-out code, so it doesn't overlap a run that may change it (see `run-queue`). */
   onCheckout: boolean;
+  held?: boolean;
 }
 
 export type RunOutcome = 'done' | 'failed' | 'stopped';
@@ -376,15 +377,39 @@ function againAction(runId: string) {
   return { label: 'Run again', onClick: () => void runAgain(runId) };
 }
 
-/** Drops a run that has not started yet; a running one keeps going. */
-/** False when it has already started. */
-export function updateQueuedMessage(runId: string, text: string, chips: ContextChip[]): boolean {
+export function takeQueuedMessage(runId: string): { text: string; chips: ContextChip[] } | null {
   const run = useClaude.getState().runs.find((item) => item.id === runId);
-  if (!run || run.state !== 'queued') {
-    return false;
+  if (!run || run.state !== 'queued' || !run.context.conversation) {
+    return null;
   }
-  patchRun(runId, { context: { ...run.context, text, chips } });
-  return true;
+  cancelQueuedRun(runId);
+  return { text: run.context.text ?? '', chips: run.context.chips ?? [] };
+}
+
+function inView(run: ClaudeRun, repoPath: string, ref: string | null): boolean {
+  return run.context.repoPath === repoPath && !!run.context.conversation && sameView(run.ref, ref);
+}
+
+export function queuedMessagesFor(runs: ClaudeRun[], repoPath: string, ref: string | null): ClaudeRun[] {
+  return runs.filter((run) => run.state === 'queued' && run.context.repoPath === repoPath && sameView(run.ref, ref));
+}
+
+export async function sendQueuedNow(runId: string, interrupt = true) {
+  const run = useClaude.getState().runs.find((item) => item.id === runId && item.state === 'queued');
+  if (!run) {
+    return;
+  }
+  const turn = interrupt && run.context.conversation ? steerTarget(run.context.repoPath, run.ref) : null;
+  useClaude.setState((state) => {
+    const rest = state.runs.filter((item) => item.id !== runId);
+    const at = rest.findIndex((item) => item.state === 'queued' && item.context.repoPath === run.context.repoPath);
+    const released = { ...run, held: false };
+    return { runs: at === -1 ? [...rest, released] : [...rest.slice(0, at), released, ...rest.slice(at)] };
+  });
+  schedule();
+  if (turn) {
+    await interruptRun(turn.id);
+  }
 }
 
 /** The running turn of the chat open in this view, which a message typed now stops and goes ahead of (a steer). */
@@ -403,7 +428,7 @@ export function canSteer(repoPath: string, ref: string | null): boolean {
 
 function entryOf(run: ClaudeRun): QueueEntry {
   const repoPath = run.context.repoPath;
-  return { id: run.id, state: run.state, repoPath, lane: laneOf(run.action.kind), onCheckout: run.onCheckout, inTask: isTaskPath(repoPath) };
+  return { id: run.id, state: run.state, repoPath, lane: laneOf(run.action.kind), onCheckout: run.onCheckout, inTask: isTaskPath(repoPath), held: run.held };
 }
 
 /** The running run a new one would wait for, given what it does: an edit, or a review of the checked-out code. */
@@ -447,6 +472,11 @@ export async function stopRun(runId: string) {
   if (run.state === 'queued') {
     cancelQueuedRun(runId);
     return;
+  }
+  if (run.context.conversation) {
+    useClaude.setState((state) => ({
+      runs: state.runs.map((item) => (item.state === 'queued' && inView(item, run.context.repoPath, run.ref) ? { ...item, held: true } : item)),
+    }));
   }
   await cancelRunning(run);
 }

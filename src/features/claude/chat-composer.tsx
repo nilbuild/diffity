@@ -7,7 +7,6 @@ import { TREE_REF, type ContextChip } from '../../lib/types';
 import { getFilePath } from '../../lib/diff-utils';
 import { diffOptions } from '../../queries/diff';
 import { treePathsOptions } from '../../queries/tree';
-import { modKey } from '../../lib/platform';
 import { MentionTextarea } from '../../components/comments/mention-textarea';
 import { buttonOutline } from '../../components/ui/button-styles';
 import { viewedPrNumber } from '../../lib/pr-ref';
@@ -19,9 +18,10 @@ import { plural } from '../review/review-candidates';
 import { agentMeta } from './agents';
 import { clearDraft, draftKey, useDraft } from './agent-drafts';
 import { showApprovals, useWaitingApprovals } from './claude-approval-modal';
-import { canSteer, commentOf, runViewLabel, stopRun, useClaude, useRunInTheWay, useRunningRuns, waitLabel } from './claude-runner';
+import { canSteer, queuedMessagesFor, steerTarget, stopRun, takeQueuedMessage, useClaude, useRunInTheWay, useRunningRuns, waitLabel } from './claude-runner';
 import { messageToEdit, sendChatMessage } from './chat-send';
 import { ChipTag } from './chat-stream';
+import { QueuedMessages } from './queued-messages';
 import { removeChip, setChips, setEditing, useChips, useComposer, useEditing, type Editing } from './composer-state';
 import { useEditTarget, type EditTarget } from './edit-target';
 import { sameView, viewKey } from './conversation';
@@ -54,9 +54,6 @@ function useMentionFiles(viewRef: string): string[] {
 }
 
 function editingLabel(kind: Editing['kind'], agent: string): string {
-  if (kind === 'queued') {
-    return 'Editing your queued message';
-  }
   if (kind === 'running') {
     return `Editing · ${agent} switches to this version`;
   }
@@ -81,7 +78,7 @@ export function ChatComposer(props: { repoPath: string; viewRef: string }) {
   const files = useMentionFiles(viewRef);
   const inTheWay = useRunInTheWay(repoPath, 'edit', target !== 'none');
   const steerable = useClaude(() => canSteer(repoPath, viewRef));
-  const viewRuns = useRunningRuns(repoPath).filter((run) => sameView(run.ref, viewRef) && !commentOf(run.action));
+  const turn = useClaude(() => steerTarget(repoPath, viewRef));
   const waitsFor = !steerable ? inTheWay : null;
   const savedPick = useRunPick('fix', repoPath);
   const [picked, setPicked] = useState<RunPick | null>(null);
@@ -95,11 +92,26 @@ export function ChatComposer(props: { repoPath: string; viewRef: string }) {
     textRef.current?.focus();
   }, [focus]);
 
-  const placeholder = steerable
-    ? `Tell ${agent.short} something now…`
-    : hasLastSent
-        ? `Message ${agent.short}… (↑ to edit your last)`
-        : `Message ${agent.short}…`;
+  const placeholder = hasLastSent ? `Message ${agent.short}… (↑ to edit your last)` : `Message ${agent.short}…`;
+
+  const pullBack = (id: string) => {
+    const taken = takeQueuedMessage(id);
+    if (!taken) {
+      return;
+    }
+    setText(text.trim() ? `${taken.text}\n\n${text}` : taken.text);
+    setChips(repoPath, viewRef, [...taken.chips, ...(chips ?? [])]);
+    textRef.current?.focus();
+  };
+
+  const pullBackLast = (): boolean => {
+    const last = queuedMessagesFor(useClaude.getState().runs, repoPath, viewRef).filter((run) => !!run.context.conversation).pop();
+    if (!last) {
+      return false;
+    }
+    pullBack(last.id);
+    return true;
+  };
 
   const startEditing = (): boolean => {
     const found = messageToEdit(repoPath, viewRef);
@@ -168,7 +180,7 @@ export function ChatComposer(props: { repoPath: string; viewRef: string }) {
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              void send(false);
+              void send(true);
             }}
             className={cn(
               'relative flex flex-col gap-2 px-2.5 pt-2 pb-2 rounded-xl border bg-raised',
@@ -206,7 +218,7 @@ export function ChatComposer(props: { repoPath: string; viewRef: string }) {
                   return;
                 }
                 const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
-                if (event.key === 'ArrowUp' && plain && !text && !editing && startEditing()) {
+                if (event.key === 'ArrowUp' && plain && !text && !editing && (pullBackLast() || startEditing())) {
                   event.preventDefault();
                   return;
                 }
@@ -216,46 +228,41 @@ export function ChatComposer(props: { repoPath: string; viewRef: string }) {
                   stopEditing();
                   return;
                 }
+                if (event.key === 'Escape' && turn) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  void stopRun(turn.id);
+                  return;
+                }
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();
-                  void send(event.metaKey || event.ctrlKey);
+                  void send(!(event.metaKey || event.ctrlKey));
                 }
               }}
               className="w-full resize-none bg-transparent border-0 outline-none text-[13px] leading-5 text-text placeholder:text-text-muted"
             />
             <div className="flex items-center gap-1.5">
               <ModelPicker value={pick} onChange={setPicked} className="-ml-1.5 mr-auto h-7 px-2.5 text-[13px]" />
-              {!editing && text.trim() && (steerable || waitsFor) && (
-                <span
-                  className="min-w-0 truncate text-[11px] text-text-muted"
-                  title={steerable
-                    ? `↵ stops ${agent.short}’s current step and sends your message now; ${modKey}↵ sends it after this turn.`
-                    : `Waits so ${agent.short} builds on the current edits. For unrelated work, start a new task (${modKey}N) on its own branch.`}
-                >
-                  {steerable ? `↵ now · ${modKey}↵ after this turn` : `Sends after ${waitLabel(waitsFor!)}${waitsFor && !sameView(waitsFor.ref, viewRef) ? ` in ${runViewLabel(repoPath, waitsFor.ref ?? 'work')}` : ''}`}
-                </span>
-              )}
-              {viewRuns.length > 0 && !text.trim() && !editing ? (
+              {turn && (
                 <button
                   type="button"
-                  onClick={() => viewRuns.forEach((run) => void stopRun(run.id))}
+                  onClick={() => void stopRun(turn.id)}
                   aria-label={`Stop ${agent.short}`}
-                  title={`Stop ${agent.short}`}
+                  title={`Stop ${agent.short} (Esc)`}
                   className="flex items-center justify-center w-7 h-7 rounded-lg bg-text text-bg hover:opacity-85 transition-opacity cursor-pointer"
                 >
                   <StopIcon size="xs" />
                 </button>
-              ) : (
+              )}
               <button
                 type="submit"
                 disabled={!text.trim() || sending}
-                aria-label={editing ? 'Save' : steerable ? 'Send now' : waitsFor ? 'Queue message' : 'Send'}
-                title={editing ? 'Save (↵)' : steerable ? `Send now (↵) · queue (${modKey}↵)` : waitsFor ? `Queue for after ${waitLabel(waitsFor)} (↵)` : 'Send (↵)'}
+                aria-label={editing ? 'Save' : turn || waitsFor ? 'Queue message' : 'Send'}
+                title={editing ? 'Save (↵)' : turn ? 'Send after this reply (↵)' : waitsFor ? `Send after ${waitLabel(waitsFor)} (↵)` : 'Send (↵)'}
                 className="flex items-center justify-center w-7 h-7 rounded-lg bg-claude text-white disabled:opacity-40 disabled:cursor-default hover:bg-claude-hover transition-colors cursor-pointer"
               >
                 <ArrowUpIcon size="sm" />
               </button>
-              )}
             </div>
           </form>
         </div>

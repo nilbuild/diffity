@@ -78,7 +78,6 @@ export function ChatStream(props: { repoPath: string; viewRef: string; chats: Ch
   const conversation = useConversation(repoPath, viewRef);
   const byRun = useRunActivity((state) => state.byRun);
   const runs = useClaude((state) => state.runs);
-  const queued = useMemo(() => runs.filter((run) => run.state === 'queued' && run.context.repoPath === repoPath && sameView(run.ref, viewRef)), [runs, repoPath, viewRef]);
   const queuedElsewhere = runs.filter((run) => run.state === 'queued' && run.context.repoPath === repoPath && !sameView(run.ref, viewRef)).length;
   const editsElsewhere = useEditTarget(repoPath, viewRef) === 'working-copy';
   const editing = useEditing(repoPath, viewRef);
@@ -143,7 +142,7 @@ export function ChatStream(props: { repoPath: string; viewRef: string; chats: Ch
   const scrollRef = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const settling = loading || messages.some((list) => list === undefined);
-  const empty = entries.length === 0 && queued.length === 0;
+  const empty = entries.length === 0;
   const showing = !settling && !empty;
 
   useLayoutEffect(() => {
@@ -225,31 +224,6 @@ export function ChatStream(props: { repoPath: string; viewRef: string; chats: Ch
           );
         }
         return <RunTurn key={entry.key} repoPath={repoPath} viewRef={viewRef} chat={entry.chat} live={entry.live} editsElsewhere={editsElsewhere} />;
-      })}
-      {queued.map((run) => {
-        const changing = editing?.kind === 'queued' && editing.id === run.id;
-        return (
-          <div key={run.id} className="self-end flex flex-col items-end gap-1 max-w-[88%]">
-            <div
-              className={cn(
-                'px-3 py-2 rounded-xl border border-dashed text-[13px] leading-5 text-text-secondary whitespace-pre-wrap [overflow-wrap:anywhere]',
-                changing ? 'border-claude/70 bg-claude/6' : 'border-control-border',
-              )}
-            >
-              {run.context.conversation ? run.context.text : queuedTitle(run)}
-            </div>
-            {changing ? (
-              <span className="flex items-center gap-1 text-[11px] text-claude"><PencilIcon size="xs" />Editing below</span>
-            ) : (
-              <span className="text-[11px] text-text-muted">
-                {queuedNote(blockerOf(runs, run))} ·{' '}
-                <button type="button" onClick={() => cancelQueuedRun(run.id)} className="text-text-secondary hover:text-text hover:underline cursor-pointer">
-                  Remove
-                </button>
-              </span>
-            )}
-          </div>
-        );
       })}
       {queuedElsewhere > 0 && <span className="self-end text-[11px] text-text-muted">{plural(queuedElsewhere, 'more message')} queued in other views</span>}
     </div>
@@ -482,11 +456,7 @@ function RunTurn(props: { repoPath: string; viewRef: string; chat: Chat | null; 
   );
 }
 
-function queuedNote(blocker: ClaudeRun | null): string {
-  return blocker ? `Queued · sends after ${waitLabel(blocker)}` : 'Queued';
-}
-
-function queuedTitle(run: ClaudeRun): string {
+export function queuedTitle(run: ClaudeRun): string {
   const comments = run.threadIds.length;
   switch (run.action.kind) {
     case 'review':
