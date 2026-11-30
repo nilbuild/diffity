@@ -2,6 +2,7 @@ import { useGitHubPr, useGitStatus, useRepoMeta } from '../../hooks/use-repo-sta
 import { BranchSwitcher } from '../../features/pr/branch-switcher';
 import { GitSyncActions } from './git-sync-actions';
 import { prDiffRef } from './ref-menu';
+import { isPrRef } from '../../lib/pr-ref';
 import { useRepoNav } from '../../hooks/use-repo';
 import { StaleNotice } from './stale-notice';
 import { shortPath } from '../../features/welcome/recent-repos';
@@ -39,12 +40,12 @@ function Tracking() {
   if (!meta?.remoteUrl) {
     return <span>Local only</span>;
   }
-  if (!status.upstream) {
+  if (!status.upstream || status.upstream === `origin/${status.branch}`) {
     return null;
   }
   return (
-    <span className="truncate font-mono text-[11px] text-text-muted" title={`Tracking ${status.upstream}`}>
-      {status.upstream}
+    <span className="truncate font-mono text-[11px] text-text-muted" title={`Pull and Push use ${status.upstream}`}>
+      tracks {status.upstream}
     </span>
   );
 }
@@ -132,6 +133,16 @@ export function StatusBar(props: StatusBarProps) {
       ) : (
         <span className={cn('flex items-center gap-1.5 min-w-0', reveal)}>
           <BranchSwitcher branch={branch} className={`${itemClass} text-text-secondary`} />
+          {details && !isPrRef(diffRef, details.pr) && (
+            <button
+              onClick={() => nav.toDiff(prDiffRef(details))}
+              className={`${itemClass} shrink-0 hover:bg-hover hover:text-text cursor-pointer ${prReveal}`}
+              title={`This branch’s pull request: ${details.prTitle}`}
+            >
+              <GitPullRequestIcon className="w-3 h-3 shrink-0" />
+              <span className="tabular-nums">PR #{details.prNumber}</span>
+            </button>
+          )}
           <span className={itemClass}>
             <Tracking />
           </span>
@@ -140,18 +151,6 @@ export function StatusBar(props: StatusBarProps) {
       )}
       {stale && <StaleNotice onRefresh={stale.onRefresh} message={stale.message} />}
       <span className="flex-1" />
-      {details && diffRef !== prDiffRef(details) && (
-        <button
-          onClick={() => nav.toDiff(prDiffRef(details))}
-          className={`${itemClass} hover:bg-hover hover:text-text cursor-pointer ${prReveal}`}
-          title={`Review pull request #${details.prNumber}: ${details.prTitle}`}
-        >
-          <GitPullRequestIcon className="w-3 h-3 shrink-0" />
-          <span className="truncate max-w-[280px]">
-            <span className="tabular-nums">#{details.prNumber}</span> {details.prTitle}
-          </span>
-        </button>
-      )}
       <GroupPill repoPath={nav.repoPath} />
       <RepoPathButton label={path} path={fullPath} />
     </div>
