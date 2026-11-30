@@ -3,9 +3,11 @@ import { createPortal } from 'react-dom';
 import { TREE_REF } from '../../lib/types';
 import { commentOf, runLabel, runViewLabel, showRun, stopProject, useQueuedCount, useRunningRuns } from './claude-runner';
 import { sameView } from './conversation';
-import { useCanEditRef } from './edit-target';
+import { canEditRef, useCanEditRef } from './edit-target';
 import { useCurrentViewRef } from '../../hooks/use-current-view';
-import { useRepoPath } from '../../hooks/use-repo';
+import { useRepoNav, useRepoPath } from '../../hooks/use-repo';
+import { viewedPrNumber } from '../../lib/pr-ref';
+import { openPrWorktree, useAutoWorktree, useCheckoutState } from '../pr/pr-checkout';
 import { buttonClaude, buttonOutline } from '../../components/ui/button-styles';
 import { ReviewForm, useAskClaudeRequest } from './review-form';
 import { SendCommentsPanel, useSendCandidates, useSendRequest } from './send-comments';
@@ -142,16 +144,23 @@ export function ClaudeStatus() {
 }
 
 /** Shown where the agent can't edit: the view isn't the checked-out code. */
-function NotCheckedOut(props: { agent: string; onCopy?: () => void; onReview?: () => void }) {
-  const { agent, onCopy, onReview } = props;
+function NotCheckedOut(props: { agent: string; pr: { repoPath: string; number: number } | null; onCopy?: () => void; onReview?: () => void }) {
+  const { agent, pr, onCopy, onReview } = props;
+  const nav = useRepoNav();
+  const busy = useCheckoutState((state) => state.busy !== null);
 
   return (
     <div className="px-4 py-3.5">
       <p className="text-xs leading-5 text-text-secondary">
-        {agent} can review these changes but not edit them: they aren’t checked out.
+        {pr ? 'This PR is read-only. Open in worktree to let the agent edit.' : `${agent} can review these changes but not edit them: they aren’t checked out.`}
       </p>
-      {(onCopy || onReview) && (
-        <div className="flex gap-1.5 mt-2.5">
+      {(pr || onCopy || onReview) && (
+        <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+          {pr && (
+            <button type="button" disabled={busy} onClick={() => void openPrWorktree(pr.repoPath, pr.number, nav, { card: 'fix' })} className={cn(buttonOutline, 'h-6 px-2 text-xs')}>
+              Open in worktree
+            </button>
+          )}
           {onCopy && <button type="button" onClick={onCopy} className={cn(buttonOutline, 'h-6 px-2 text-xs')}><CopyIcon size="xs" />Copy comments</button>}
           {onReview && <button type="button" onClick={onReview} className={cn(buttonOutline, 'h-6 px-2 text-xs')}>Review instead</button>}
         </div>
@@ -198,6 +207,28 @@ export function ClaudeToolbar(props: ClaudeToolbarProps) {
   const count = commentsEnabled ? candidates.count : 0;
   const agent = agentMeta(useRunPick('fix', repoPath).agent);
   const close = closeClaudeCard;
+  const nav = useRepoNav();
+  const navRef = useRef(nav);
+  navRef.current = nav;
+  const { always } = useAutoWorktree();
+  const viewedPr = viewedPrNumber(diffRef);
+
+  useEffect(() => {
+    if (!always || card !== 'fix' || editable || viewedPr === null || !commentsEnabled || count === 0) {
+      return;
+    }
+    let cancelled = false;
+    void canEditRef(repoPath, diffRef).then((canEdit) => {
+      if (cancelled || canEdit || useCheckoutState.getState().busy !== null) {
+        return;
+      }
+      closeClaudeCard();
+      void openPrWorktree(repoPath, viewedPr, navRef.current, { auto: true, card: 'fix' });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [always, card, editable, viewedPr, commentsEnabled, count, repoPath, diffRef]);
 
   useEffect(() => {
     publishViewActions({ ref: viewRef, reviewable: !!reviewRef, fixCount: editable ? count : 0 });
@@ -239,7 +270,7 @@ export function ClaudeToolbar(props: ClaudeToolbarProps) {
   const form = () => {
     if (card === 'fix') {
       if (!editable) {
-        return <NotCheckedOut agent={agent.short} onCopy={copyComments} onReview={toReview} />;
+        return <NotCheckedOut agent={agent.short} pr={viewedPr !== null ? { repoPath, number: viewedPr } : null} onCopy={copyComments} onReview={toReview} />;
       }
       if (count === 0) {
         return <NoComments agent={agent.short} onReview={toReview} />;

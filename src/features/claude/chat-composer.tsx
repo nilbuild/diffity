@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import * as tauri from '../../lib/tauri';
 import { useSearchParams } from 'react-router';
 import { cn } from '../../lib/cn';
 import { TREE_REF, type ContextChip } from '../../lib/types';
@@ -10,9 +11,10 @@ import { modKey } from '../../lib/platform';
 import { MentionTextarea } from '../../components/comments/mention-textarea';
 import { buttonOutline } from '../../components/ui/button-styles';
 import { viewedPrNumber } from '../../lib/pr-ref';
+import { openPrWorktree, useCheckoutState } from '../pr/pr-checkout';
+import { isPrTask, prWorktreeStatusKey, useRepoTasks, useTaskForPath } from '../tasks/tasks';
 import { useRepoNav } from '../../hooks/use-repo';
-import { checkoutPullRequest } from '../pr/pr-checkout';
-import { ArrowUpIcon, CommentIcon, EyeIcon, PencilIcon, StopIcon } from '../../components/ui/icon';
+import { ArrowUpIcon, CommentIcon, EyeIcon, InfoIcon, PencilIcon, StopIcon } from '../../components/ui/icon';
 import { plural } from '../review/review-candidates';
 import { agentMeta } from './agents';
 import { clearDraft, draftKey, useDraft } from './agent-drafts';
@@ -148,7 +150,21 @@ export function ChatComposer(props: { repoPath: string; viewRef: string }) {
       <QuickActions viewRef={viewRef} card={card} agent={agent.short} />
       {!card && (
         <div className="flex flex-col">
-          {!editing && <Notices repoPath={repoPath} viewRef={viewRef} agent={agent.short} target={target} />}
+          <QueuedMessages repoPath={repoPath} viewRef={viewRef} onEdit={pullBack} />
+          {!editing && (
+            <Notices
+              repoPath={repoPath}
+              viewRef={viewRef}
+              agent={agent.short}
+              target={target}
+              draft={text.trim()}
+              pick={pick}
+              onDraftSent={() => {
+                clearDraft(textKey);
+                setChips(repoPath, viewRef, []);
+              }}
+            />
+          )}
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -284,31 +300,79 @@ interface NoticesProps {
   viewRef: string;
   agent: string;
   target: EditTarget;
+  draft: string;
+  pick: RunPick;
+  onDraftSent: () => void;
+}
+
+function ReadOnlyPr(props: { repoPath: string; number: number; agent: string; draft: string; pick: RunPick; onDraftSent: () => void }) {
+  const { repoPath, number, agent, draft, pick, onDraftSent } = props;
+  const nav = useRepoNav();
+  const busy = useCheckoutState((state) => state.busy !== null);
+  const existing = useRepoTasks(repoPath).some((task) => isPrTask(task) && task.prNumber === number && !task.archivedAt);
+  const open = () => {
+    void openPrWorktree(repoPath, number, nav, { draft: draft ? { text: draft, pick, clear: onDraftSent } : undefined });
+  };
+
+  return (
+    <div
+      className="flex items-center gap-2 min-h-8 px-2.5 py-1 text-[11.5px] leading-4"
+      title={`This pull request isn’t checked out, so ${agent} reads it from a private copy. A worktree gives ${agent} the code to edit without touching your branch.`}
+    >
+      <span className="flex shrink-0 text-text-muted"><EyeIcon size="xs" /></span>
+      <span className="flex-1 min-w-0 truncate text-text-secondary">Read-only: {agent} can review, not edit</span>
+      <button type="button" onClick={open} disabled={busy} className="shrink-0 h-6 px-2 -mr-1 rounded-md text-[11.5px] font-medium text-claude hover:bg-hover cursor-pointer disabled:opacity-45">
+        {existing ? 'Open worktree' : 'Edit in worktree'}
+      </button>
+    </div>
+  );
 }
 
 /** What to know before sending, as a tab on top of the message box: what the agent can't do here, and when the message sends. */
 function Notices(props: NoticesProps) {
-  const { repoPath, viewRef, agent, target } = props;
-  const nav = useRepoNav();
+  const { repoPath, viewRef, agent, target, draft, pick, onDraftSent } = props;
+  const task = useTaskForPath(repoPath);
+  const prTask = task && isPrTask(task) ? task : null;
+  const { data: prStatus } = useQuery({
+    queryKey: prWorktreeStatusKey(prTask?.id ?? ''),
+    queryFn: () => tauri.prWorktreeStatus(prTask!.id),
+    enabled: !!prTask,
+    staleTime: 10_000,
+    retry: false,
+  });
   const notices: Notice[] = [];
   const viewedPr = viewedPrNumber(viewRef);
+  const readOnlyPr = target === 'none' ? viewedPr : null;
 
-  if (target === 'none') {
+  if (target === 'none' && viewedPr === null) {
     notices.push({
       key: 'where',
       icon: <EyeIcon size="xs" />,
       text: `Read-only: ${agent} can review, not edit`,
-      action: viewedPr !== null ? { label: 'Check out', run: () => void checkoutPullRequest(repoPath, `#${viewedPr}`, nav, viewRef) } : undefined,
-      detail: viewedPr !== null
-        ? `This pull request isn’t checked out, so ${agent} reads it from a private copy. Check it out to let ${agent} edit.`
-        : `${agent} can’t edit this code because it isn’t checked out. Check out the branch to let it edit.`,
+      detail: `${agent} can’t edit this code because it isn’t checked out. Check out the branch to let it edit.`,
     });
   }
-  if (notices.length === 0) {
+  if (prTask) {
+    notices.push(prStatus?.fork
+      ? {
+        key: 'dependencies',
+        icon: <InfoIcon size="xs" />,
+        text: `From a fork: ${agent} can edit, but can’t run commands or tests here.`,
+        detail: `Code from a fork is untrusted, so ${agent} never runs its scripts. CI runs the checks after you push.`,
+      }
+      : {
+        key: 'dependencies',
+        icon: <InfoIcon size="xs" />,
+        text: 'No dependencies installed, so tests and typecheck don’t run here.',
+        detail: `This worktree has no installed dependencies. ${agent} can read and edit the code, and CI runs the checks after you push.`,
+      });
+  }
+  if (notices.length === 0 && readOnlyPr === null) {
     return null;
   }
   return (
     <div className="mx-2 rounded-t-lg border border-b-0 border-control-border bg-bg-secondary divide-y divide-border-muted">
+      {readOnlyPr !== null && <ReadOnlyPr repoPath={repoPath} number={readOnlyPr} agent={agent} draft={draft} pick={pick} onDraftSent={onDraftSent} />}
       {notices.map((notice) => (
         <div key={notice.key} title={notice.detail} className="flex items-center gap-2 min-h-8 px-2.5 py-1 text-[11.5px] leading-4">
           <span className="flex shrink-0 text-text-muted">{notice.icon}</span>
