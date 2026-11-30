@@ -415,7 +415,41 @@ fn migrate_v13(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-const SCHEMA_VERSION: i64 = 13;
+/// Terminal agents reviewing a PR in its review copy used to file their comments under a session of the copy's
+/// folder, which no view shows. Moves them to the session of the repo the copy was made from.
+fn migrate_v14(conn: &Connection) -> Result<()> {
+    let sessions = {
+        let mut stmt = conn.prepare("SELECT id, repo_path, ref, scope FROM review_sessions")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let repos: std::collections::BTreeSet<&str> = sessions.iter().map(|(_, repo, _, _)| repo.as_str()).collect();
+    for (id, copy, r#ref, scope) in &sessions {
+        let Some(repo) = crate::core::review_copy::source_among(copy, repos.iter().copied()) else {
+            continue;
+        };
+        let twin: Option<String> = conn
+            .query_row(
+                "SELECT id FROM review_sessions WHERE repo_path = ?1 AND ref = ?2 AND scope = ?3",
+                params![repo, r#ref, scope],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match twin {
+            Some(into) => {
+                conn.execute("UPDATE OR IGNORE guides SET session_id = ?2 WHERE session_id = ?1", params![id, into])?;
+                conn.execute("DELETE FROM guides WHERE session_id = ?1", [id])?;
+                merge_sessions(conn, id, &into)?;
+            }
+            None => {
+                conn.execute("UPDATE review_sessions SET repo_path = ?2 WHERE id = ?1", params![id, repo])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+const SCHEMA_VERSION: i64 = 14;
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -492,6 +526,9 @@ impl Store {
             }
             if version < 13 {
                 migrate_v13(conn)?;
+            }
+            if version < 14 {
+                migrate_v14(conn)?;
             }
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             Ok(())
@@ -2105,6 +2142,35 @@ mod tests {
         assert_eq!(store.list_threads("s1", None).unwrap().len(), 1);
         let fk: bool = store.conn().unwrap().pragma_query_value(None, "foreign_keys", |r| r.get(0)).unwrap();
         assert!(fk);
+    }
+
+    #[test]
+    fn v14_moves_review_copy_sessions_to_their_repo() {
+        let store = Store::open_in_memory().unwrap();
+        let copies = Path::new("/data/review-copies");
+        let copy = crate::core::review_copy::path_for(copies, Path::new("/r"), 220);
+        let copy = copy.to_str().unwrap();
+        let other = crate::core::review_copy::path_for(copies, Path::new("/r"), 221);
+        let other = other.to_str().unwrap();
+        let pr = "origin/main...refs/diffity/pr/220";
+        {
+            let conn = store.conn().unwrap();
+            conn.execute(
+                "INSERT INTO review_sessions (id, repo_path, ref, scope, created_at) VALUES
+                   ('real', '/r', ?1, '', 'x'), ('copy', ?2, ?1, '', 'x'), ('lone', ?3, 'origin/main...refs/diffity/pr/221', '', 'x')",
+                params![pr, copy, other],
+            )
+            .unwrap();
+            conn.execute_batch(
+                "INSERT INTO threads (id, session_id, file_path, side, start_line, end_line, status, created_at, updated_at) VALUES
+                   ('t1', 'copy', 'a.rs', 'new', 1, 1, 'open', 'x', 'x'), ('t2', 'lone', 'a.rs', 'new', 1, 1, 'open', 'x', 'x');",
+            )
+            .unwrap();
+            migrate_v14(&conn).unwrap();
+        }
+        assert!(store.get_session_by_id("copy").is_err());
+        assert_eq!(store.list_threads("real", None).unwrap().len(), 1);
+        assert_eq!(store.get_session_by_id("lone").unwrap().repo_path, "/r");
     }
 
     #[test]

@@ -95,6 +95,27 @@ pub fn ensure(repo: &Path, root: &Path, dir: &Path, sha: &str) -> Result<()> {
     Ok(())
 }
 
+/// The `pr-<n>` number and copies root of a path laid out like `path_for`'s, before checking whose copy it is.
+fn copy_parts(dir: &Path) -> Option<(&Path, u64)> {
+    let number = dir.file_name()?.to_str()?.strip_prefix("pr-")?.parse().ok()?;
+    let root = dir.parent()?.parent()?;
+    (root.file_name()? == "review-copies").then_some((root, number))
+}
+
+/// Which of `repos` `dir` is the review copy of.
+pub fn source_among<'a>(dir: &str, repos: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let (root, number) = copy_parts(Path::new(dir))?;
+    repos.into_iter().find(|repo| path_for(root, Path::new(repo), number) == Path::new(dir))
+}
+
+/// The repository `dir` is a review copy of; `None` when it isn't one. Agents run in the copy, so anything they
+/// name by their working folder belongs to this repository.
+pub fn source_repo(dir: &Path) -> Option<PathBuf> {
+    copy_parts(dir)?;
+    let common = git::run_trim(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).ok()?;
+    Path::new(&common).parent().map(Path::to_path_buf)
+}
+
 pub fn is_copy(root: &Path, path: &Path) -> bool {
     let root = canonical(root).unwrap_or_else(|| root.to_path_buf());
     let path = canonical(path).unwrap_or_else(|| path.to_path_buf());

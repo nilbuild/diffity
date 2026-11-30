@@ -79,6 +79,9 @@ pub async fn resolve(backend: &dyn ReviewBackend, client: &TerminalClient, args:
     if !repo.starts_with('/') || !std::path::Path::new(repo).is_dir() {
         return Err(AppError::invalid(format!("{repo} isn't inside a git repository.")));
     }
+    // An agent reviewing a PR runs in its review copy; its comments belong to the repo the PR view is open in.
+    let source = crate::core::review_copy::source_repo(std::path::Path::new(repo));
+    let repo = source.as_deref().and_then(|p| p.to_str()).unwrap_or(repo);
     let asked = args.get("ref").and_then(Value::as_str).map(str::trim).filter(|r| !r.is_empty());
     if let Some(r) = asked.filter(|r| !is_safe_ref(r)) {
         return Err(AppError::invalid(format!("invalid ref `{r}`")));
