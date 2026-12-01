@@ -51,6 +51,7 @@ export function CodeScrollbar(props: { tableRef: RefObject<HTMLTableElement | nu
       const overflow = overflowOf(table);
       spacer.style.width = `calc(100% + ${overflow}px)`;
       bar.hidden = overflow === 0;
+      bar.toggleAttribute('data-overlay', !bar.hidden && bar.offsetHeight === bar.clientHeight);
       if (bar.hidden) {
         bar.scrollLeft = 0;
       }
@@ -108,7 +109,7 @@ export function CodeScrollbar(props: { tableRef: RefObject<HTMLTableElement | nu
     return null;
   }
   return (
-    <div ref={barRef} hidden className="sticky bottom-0 z-[1] overflow-x-auto overflow-y-hidden bg-bg">
+    <div ref={barRef} hidden className="sticky bottom-0 z-[1] overflow-x-auto overflow-y-hidden bg-bg data-[overlay]:bg-transparent">
       <div ref={spacerRef} className="h-px" />
     </div>
   );
