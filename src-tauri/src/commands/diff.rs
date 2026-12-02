@@ -23,9 +23,11 @@ pub async fn get_diff(
     r#ref: String,
     ignore_whitespace: bool,
     show_ignored: Option<bool>,
+    context_lines: Option<u32>,
 ) -> Result<DiffResult, AppError> {
     let opts = diff::DiffOptions {
         show_ignored: show_ignored.unwrap_or(false),
+        context_lines: context_lines.unwrap_or(diff::DEFAULT_CONTEXT_LINES),
         ..diff::DiffOptions::new(ignore_whitespace)
     };
     blocking(move || diff::get_diff_with(Path::new(&repo_path), &r#ref, &opts)).await
@@ -49,8 +51,13 @@ pub async fn get_file_patch(
     path: String,
     old_path: Option<String>,
     ignore_whitespace: bool,
+    context_lines: Option<u32>,
 ) -> Result<String, AppError> {
-    blocking(move || diff::get_file_patch(Path::new(&repo_path), &r#ref, &path, old_path.as_deref(), ignore_whitespace)).await
+    let context_lines = context_lines.unwrap_or(diff::DEFAULT_CONTEXT_LINES);
+    blocking(move || {
+        diff::get_file_patch(Path::new(&repo_path), &r#ref, &path, old_path.as_deref(), ignore_whitespace, context_lines)
+    })
+    .await
 }
 
 #[tauri::command]

@@ -57,6 +57,7 @@ import { diffLineKey } from '../../lib/find';
 import { SinceViewedBadge, SinceViewedDiff, type SinceViewedInfo } from './since-viewed';
 import { CodeScrollbar } from './code-scroll';
 import { useTypography } from '../../lib/typography';
+import { useDiffContext } from '../../lib/diff-context';
 import { chord } from '../../lib/shortcuts';
 import { usePrNotOnDisk } from '../../hooks/use-repo-state';
 
@@ -237,8 +238,9 @@ export const FileBlock = memo(function FileBlock(props: FileBlockProps) {
   const loaded = useHeldBackLoaded(filePath);
   const hasThreads = useMemo(() => threads.some((thread) => thread.filePath === filePath), [threads, filePath]);
   const heldBack = !!reason && !loaded && !hasThreads;
+  const contextLines = useDiffContext((state) => state.lines);
   const patch = useQuery({
-    ...filePatchOptions(file, hideWhitespace, baseRef),
+    ...filePatchOptions(file, hideWhitespace, baseRef, contextLines),
     enabled: !!file.patchOmitted && !heldBack && !collapsed,
   });
   const effectiveFile = file.patchOmitted && patch.data ? patch.data : file;

@@ -1,6 +1,7 @@
 mod common;
 
 use common::Repo;
+use diffity_desktop_lib::core::diff;
 use diffity_desktop_lib::core::repo_threads::{commit_ref, list_repo_threads};
 use diffity_desktop_lib::core::types::{AuthorType, NewThread, RepoThread, Side, ThreadAnchor, TREE_REF};
 use diffity_desktop_lib::core::Store;
@@ -59,7 +60,7 @@ fn anchors_and_labels_threads_across_views() {
         .create_thread(&thread(&gone.id, "src/lib.rs", Side::New, (1, 1), None, "lost"))
         .unwrap();
 
-    let threads = list_repo_threads(&store, &path).unwrap();
+    let threads = list_repo_threads(&store, &path, diff::DEFAULT_CONTEXT_LINES).unwrap();
     assert_eq!(threads.len(), 6);
     let t = find(&threads, &on_line.id);
     assert_eq!(t.anchor, ThreadAnchor::Current);
@@ -78,7 +79,7 @@ fn anchors_and_labels_threads_across_views() {
     assert_eq!(find(&threads, &gone_thread.id).anchor, ThreadAnchor::Unknown);
 
     let sha = repo.commit("rename b");
-    let threads = list_repo_threads(&store, &path).unwrap();
+    let threads = list_repo_threads(&store, &path, diff::DEFAULT_CONTEXT_LINES).unwrap();
     let t = find(&threads, &on_line.id);
     assert_eq!(t.anchor, ThreadAnchor::ViewEmpty);
     let moved = t.moved_to.as_ref().expect("points at the new commit");

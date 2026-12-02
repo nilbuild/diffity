@@ -21,6 +21,7 @@ import { PreferencesGroup, PreferencesPane, PreferencesRow, SegmentedControl, St
 import { DiffIgnoreRow } from './diff-ignore-row';
 import { isMac } from '../../lib/platform';
 import { setDiffViewMode, useDiffLayout } from '../../lib/diff-layout';
+import { CONTEXT_LINE_STEPS, DEFAULT_CONTEXT_LINES, setContextLines, useDiffContext } from '../../lib/diff-context';
 import type { ViewMode } from '../../lib/diff-utils';
 
 const PALETTES = {
@@ -197,6 +198,23 @@ function DiffLayoutRow() {
   );
 }
 
+function ContextLinesRow() {
+  const lines = useDiffContext((state) => state.lines);
+
+  return (
+    <PreferencesRow label="Context lines" hint="Unchanged lines shown around each change.">
+      <Stepper
+        ariaLabel="Context lines"
+        value={lines}
+        steps={CONTEXT_LINE_STEPS}
+        defaultValue={DEFAULT_CONTEXT_LINES}
+        format={(value) => String(value)}
+        onChange={setContextLines}
+      />
+    </PreferencesRow>
+  );
+}
+
 function useInstalledFonts() {
   return useQuery({ queryKey: ['installed-fonts'], queryFn: installedFonts, staleTime: Infinity });
 }
@@ -320,6 +338,7 @@ export function GeneralPane() {
       <TypographyGroup />
       <PreferencesGroup label="Diffs">
         <DiffLayoutRow />
+        <ContextLinesRow />
         <WrapLinesRow />
         <DiffIgnoreRow />
       </PreferencesGroup>

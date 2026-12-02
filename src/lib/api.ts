@@ -153,8 +153,8 @@ export function parseGitHubRemote(url: string | null): GitHubRemote | null {
   return { owner: match[1], repo: match[2] };
 }
 
-export async function fetchDiff(hideWhitespace: boolean, ref?: string, showIgnored = false): Promise<ParsedDiff> {
-  const result = await tauri.getDiff(getRepoPath(), ref || 'work', hideWhitespace, showIgnored);
+export async function fetchDiff(hideWhitespace: boolean, ref?: string, showIgnored = false, contextLines?: number): Promise<ParsedDiff> {
+  const result = await tauri.getDiff(getRepoPath(), ref || 'work', hideWhitespace, showIgnored, contextLines);
   const diff = parseDiff(result.patch);
   diff.hiddenFiles = result.hiddenFiles ?? [];
   diff.fingerprint = result.fingerprint;
@@ -186,10 +186,10 @@ export async function fetchDiff(hideWhitespace: boolean, ref?: string, showIgnor
 }
 
 /** The full hunks of a file `fetchDiff` received without them (`patchOmitted`), parsed on its own. */
-export async function fetchFilePatch(file: DiffFile, hideWhitespace: boolean, ref?: string): Promise<DiffFile> {
+export async function fetchFilePatch(file: DiffFile, hideWhitespace: boolean, ref?: string, contextLines?: number): Promise<DiffFile> {
   const path = file.status === 'deleted' ? file.oldPath : file.newPath;
   const oldPath = file.oldPath && file.oldPath !== path && file.oldPath !== '/dev/null' ? file.oldPath : null;
-  const patch = await tauri.getFilePatch(getRepoPath(), ref || 'work', path, oldPath, hideWhitespace);
+  const patch = await tauri.getFilePatch(getRepoPath(), ref || 'work', path, oldPath, hideWhitespace, contextLines);
   const parsed = parseDiff(patch).files[0];
   if (!parsed) {
     return { ...file, patchOmitted: false };

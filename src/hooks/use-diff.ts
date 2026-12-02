@@ -1,8 +1,8 @@
 import { useSuspenseQuery } from '@tanstack/react-query';
 import { diffOptions } from '../queries/diff';
 
-export function useDiff(hideWhitespace = false, ref?: string, showIgnored = false) {
-  const { data, error } = useSuspenseQuery(diffOptions(hideWhitespace, ref, showIgnored));
+export function useDiff(hideWhitespace = false, ref?: string, showIgnored = false, contextLines?: number) {
+  const { data, error } = useSuspenseQuery(diffOptions(hideWhitespace, ref, showIgnored, contextLines));
 
   return {
     data,

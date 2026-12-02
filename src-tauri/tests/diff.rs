@@ -493,7 +493,7 @@ fn untracked_patches_match_git_no_index() {
             .unwrap();
         let expected = String::from_utf8_lossy(&out.stdout).into_owned();
         assert_eq!(without_index_lines(&file_patch(&res.patch, name)), without_index_lines(&expected), "{name}");
-        assert_eq!(without_index_lines(&diff::get_file_patch(&repo.path, "work", name, None, false).unwrap()), without_index_lines(&expected), "{name}");
+        assert_eq!(without_index_lines(&diff::get_file_patch(&repo.path, "work", name, None, false, diff::DEFAULT_CONTEXT_LINES).unwrap()), without_index_lines(&expected), "{name}");
     }
     assert_eq!(file(&res, "multi.txt").additions, 3);
 }
@@ -514,9 +514,9 @@ fn large_file_patches_are_withheld_and_fetched_per_file() {
     assert!(res.patch.contains("diff --git a/big.txt b/big.txt"));
     assert!(!res.patch.contains("changed 5"));
     assert!(res.patch.contains("+b"));
-    let full = diff::get_file_patch(&repo.path, "work", "big.txt", None, false).unwrap();
+    let full = diff::get_file_patch(&repo.path, "work", "big.txt", None, false, diff::DEFAULT_CONTEXT_LINES).unwrap();
     assert!(full.contains("+changed 199"));
-    let untracked = diff::get_file_patch(&repo.path, "work", "new big.txt", None, false).unwrap();
+    let untracked = diff::get_file_patch(&repo.path, "work", "new big.txt", None, false, diff::DEFAULT_CONTEXT_LINES).unwrap();
     assert!(untracked.contains("+new 199"));
     let full_res = diff::get_diff(&repo.path, "work", false).unwrap();
     assert!(full_res.files.iter().all(|f| !f.patch_omitted));
@@ -689,4 +689,28 @@ fn diff_is_empty_sees_changes_new_files_and_gone_refs() {
     assert!(diff::diff_is_empty(&repo.path, "work").unwrap());
     assert!(!diff::diff_is_empty(&repo.path, &format!("{head}~1..{head}")).unwrap());
     assert!(diff::diff_is_empty(&repo.path, "no-such-branch...HEAD").is_err());
+}
+
+#[test]
+fn context_lines_widen_hunks() {
+    let repo = Repo::with_commit();
+    let base: String = (1..=30).map(|i| format!("line {i}\n")).collect();
+    repo.write("ctx.txt", &base);
+    repo.commit("base");
+    repo.write("ctx.txt", &base.replace("line 15\n", "changed 15\n"));
+    let narrow = diff::get_diff(&repo.path, "work", false).unwrap();
+    assert!(narrow.patch.contains("@@ -12,7 +12,7 @@"));
+    let wide = diff::get_diff_with(
+        &repo.path,
+        "work",
+        &diff::DiffOptions {
+            context_lines: 10,
+            ..diff::DiffOptions::new(false)
+        },
+    )
+    .unwrap();
+    assert!(wide.patch.contains("@@ -5,21 +5,21 @@"));
+    assert_eq!(file(&wide, "ctx.txt").additions, 1);
+    let single = diff::get_file_patch(&repo.path, "work", "ctx.txt", None, false, 0).unwrap();
+    assert!(single.contains("@@ -14,3 +14,3 @@"));
 }

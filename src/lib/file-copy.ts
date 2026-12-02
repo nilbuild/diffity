@@ -5,6 +5,7 @@ import { getRepoPath, parseCommitRef } from './api';
 import { queryClient } from './query-client';
 import { viewedPrNumber } from './pr-ref';
 import { filePatchOptions } from '../queries/diff';
+import { useDiffContext } from './diff-context';
 
 const LARGE_BYTES = 1024 * 1024;
 const WORKING_REFS = new Set(['work', 'staged', 'unstaged', '.', '__tree__']);
@@ -131,7 +132,7 @@ export async function copyFileDiff(file: DiffFile, hideWhitespace = false, ref?:
     return;
   }
   try {
-    const full = file.patchOmitted ? await queryClient.ensureQueryData(filePatchOptions(file, hideWhitespace, ref)) : file;
+    const full = file.patchOmitted ? await queryClient.ensureQueryData(filePatchOptions(file, hideWhitespace, ref, useDiffContext.getState().lines)) : file;
     const lines = full.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0);
     await writeClipboard(filePatch(full), `diff (${lines} line${lines === 1 ? '' : 's'})`);
   } catch (error) {

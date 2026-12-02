@@ -28,9 +28,14 @@ pub async fn list_threads(state: State<'_, AppState>, session_id: String) -> Res
 /// Every thread of the repo across its views (uncommitted, commits, ranges, file browser), with a label for
 /// the view and whether the thread is still anchored in that view's current diff.
 #[tauri::command]
-pub async fn list_repo_threads(state: State<'_, AppState>, repo_path: String) -> Result<Vec<RepoThread>, AppError> {
+pub async fn list_repo_threads(
+    state: State<'_, AppState>,
+    repo_path: String,
+    context_lines: Option<u32>,
+) -> Result<Vec<RepoThread>, AppError> {
     let store = state.store.clone();
-    blocking(move || repo_threads::list_repo_threads(&store, &repo_path)).await
+    let context_lines = context_lines.unwrap_or(crate::core::diff::DEFAULT_CONTEXT_LINES);
+    blocking(move || repo_threads::list_repo_threads(&store, &repo_path, context_lines)).await
 }
 
 #[tauri::command]

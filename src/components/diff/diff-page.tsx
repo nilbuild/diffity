@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useTransition } from 'react';
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useTransition, useDeferredValue } from 'react';
 import { SuggestionTargetContext } from '../../features/suggestions/suggestion-block';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import type { DiffFile } from '@/lib/diff-parser';
@@ -48,6 +48,7 @@ import { enterLargeDiffScope } from '../../lib/large-diff';
 import { readViewMemory, writeViewMemory } from '../../lib/view-memory';
 import { readViewState, usePersistedViewState, useViewState, writeViewState } from '../../lib/view-state';
 import { setDiffViewMode, setGuideViewMode, useDiffLayout } from '../../lib/diff-layout';
+import { useDiffContext } from '../../lib/diff-context';
 import { MovedComposer, selectionInDiff } from '../comments/moved-composer';
 import { Workspace } from '../layout/title-bar';
 import { ReviewStateProvider } from '../../features/review/review-state';
@@ -102,7 +103,8 @@ export function DiffPage(props: DiffPageProps) {
   const [optionsPending, startOptionsTransition] = useTransition();
   const setHideWhitespace = useCallback((hide: boolean) => startOptionsTransition(() => storeHideWhitespace(hide)), [storeHideWhitespace]);
   const setShowIgnored = useCallback((show: boolean) => startOptionsTransition(() => storeShowIgnored(show)), [storeShowIgnored]);
-  const { data: rawDiff, error } = useDiff(hideWhitespace, refParam, showIgnored);
+  const contextLines = useDeferredValue(useDiffContext((state) => state.lines));
+  const { data: rawDiff, error } = useDiff(hideWhitespace, refParam, showIgnored, contextLines);
   useLayoutEffect(() => {
     enterLargeDiffScope(`${getRepoPath()}\u0000${refParam}`);
   }, [refParam]);
@@ -626,7 +628,7 @@ export function DiffPage(props: DiffPageProps) {
   const findOpen = useFind((state) => state.open);
   const omittedFiles = useMemo(() => (findOpen && diff ? diff.files.filter((file) => file.patchOmitted) : []), [findOpen, diff]);
   const omittedPatches = useQueries({
-    queries: omittedFiles.map((file) => filePatchOptions(file, hideWhitespace, refParam)),
+    queries: omittedFiles.map((file) => filePatchOptions(file, hideWhitespace, refParam, contextLines)),
     combine: patchData,
   });
   const activeFileRef = useRef(activeFile);
@@ -913,7 +915,7 @@ export function DiffPage(props: DiffPageProps) {
               initialScrollTop={initialScrollTop}
               onScrollTopChange={handleScrollTop}
               hideWhitespace={hideWhitespace}
-              memoryKey={`diff:${refParam}:${hideWhitespace}`}
+              memoryKey={`diff:${refParam}:${hideWhitespace}:${contextLines}`}
               footer={<TaskRoundFooter diffRef={refParam} />}
             />
             )}

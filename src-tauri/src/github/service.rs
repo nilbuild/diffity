@@ -751,7 +751,7 @@ impl GithubService {
                 .map(|t| t.file_path.as_str())
                 .collect();
             for path in commented {
-                if let Ok(patch) = crate::core::diff::get_file_patch(repo_dir, &pr_ref, path, None, false) {
+                if let Ok(patch) = crate::core::diff::get_file_patch(repo_dir, &pr_ref, path, None, false, crate::core::diff::DEFAULT_CONTEXT_LINES) {
                     if let Some(file) = crate::core::repo_threads::index_patch(&patch).remove(path) {
                         lines.insert(path.to_string(), file);
                     }

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import * as tauri from '../lib/tauri';
 import type { RepoThread } from '../lib/types';
 import { useRepoPath } from './use-repo';
+import { useDiffContext } from '../lib/diff-context';
 
 export function repoThreadsKey(repoPath: string) {
   return ['repo-threads', repoPath];
@@ -11,7 +12,7 @@ export function useRepoThreads() {
   const repoPath = useRepoPath();
   return useQuery<RepoThread[]>({
     queryKey: repoThreadsKey(repoPath),
-    queryFn: () => tauri.listRepoThreads(repoPath),
+    queryFn: () => tauri.listRepoThreads(repoPath, useDiffContext.getState().lines),
     enabled: !!repoPath,
     staleTime: 5_000,
   });

@@ -149,12 +149,12 @@ export const setSetting = (key: string, value: string) => invoke<void>('set_sett
 // diff
 export const resolveRef = (repoPath: string, ref: string) => invoke<ResolvedRef>('resolve_ref', { repoPath, ref });
 export const refInCheckout = (repoPath: string, ref: string) => invoke<boolean>('ref_in_checkout', { repoPath, ref });
-export const getDiff = (repoPath: string, ref: string, ignoreWhitespace: boolean, showIgnored = false) =>
-  invoke<DiffResult>('get_diff', { repoPath, ref, ignoreWhitespace, showIgnored });
+export const getDiff = (repoPath: string, ref: string, ignoreWhitespace: boolean, showIgnored = false, contextLines?: number) =>
+  invoke<DiffResult>('get_diff', { repoPath, ref, ignoreWhitespace, showIgnored, contextLines });
 export const getDiffIgnoreRules = (repoPath: string) => invoke<string>('get_diff_ignore_rules', { repoPath });
 export const setDiffIgnoreRules = (repoPath: string, rules: string) => invoke<void>('set_diff_ignore_rules', { repoPath, rules });
-export const getFilePatch = (repoPath: string, ref: string, path: string, oldPath: string | null, ignoreWhitespace: boolean) =>
-  invoke<string>('get_file_patch', { repoPath, ref, path, oldPath, ignoreWhitespace });
+export const getFilePatch = (repoPath: string, ref: string, path: string, oldPath: string | null, ignoreWhitespace: boolean, contextLines?: number) =>
+  invoke<string>('get_file_patch', { repoPath, ref, path, oldPath, ignoreWhitespace, contextLines });
 export const getFileVersions = (repoPath: string, ref: string, path: string, oldPath?: string | null) =>
   invoke<FileVersions>('get_file_versions', { repoPath, ref, path, oldPath: oldPath ?? null });
 export const getBinaryVersions = (repoPath: string, ref: string, path: string, oldPath: string | null, withData: boolean) =>
@@ -182,7 +182,7 @@ export const readFileBase64 = (repoPath: string, path: string, pr: number | null
 // comments
 export const getSession = (repoPath: string, ref: string) => invoke<ReviewSession>('get_session', { repoPath, ref });
 export const listThreads = (sessionId: string) => invoke<Thread[]>('list_threads', { sessionId });
-export const listRepoThreads = (repoPath: string) => invoke<RepoThread[]>('list_repo_threads', { repoPath });
+export const listRepoThreads = (repoPath: string, contextLines?: number) => invoke<RepoThread[]>('list_repo_threads', { repoPath, contextLines });
 export const createThread = (input: NewThread) => invoke<Thread>('create_thread', { input });
 export const addReply = (
   threadId: string,

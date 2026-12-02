@@ -627,8 +627,16 @@ pub fn diff_fingerprint(repo: &Path, r: &str, show_ignored: bool) -> Result<Stri
     fingerprint_with(repo, &plan, &untracked, rules.rules_hash())
 }
 
+pub const DEFAULT_CONTEXT_LINES: u32 = 3;
+const MAX_CONTEXT_LINES: u32 = 100;
+
+fn unified_arg(context_lines: u32) -> String {
+    format!("-U{}", context_lines.clamp(1, MAX_CONTEXT_LINES))
+}
+
 pub struct DiffOptions {
     pub ignore_whitespace: bool,
+    pub context_lines: u32,
     /// Include files `.diffityignore` hides.
     pub show_ignored: bool,
     /// Per-file patch size above which the patch is withheld (see `LARGE_FILE_PATCH_BYTES`).
@@ -639,6 +647,7 @@ impl DiffOptions {
     pub fn new(ignore_whitespace: bool) -> DiffOptions {
         DiffOptions {
             ignore_whitespace,
+            context_lines: DEFAULT_CONTEXT_LINES,
             show_ignored: false,
             limit: LARGE_FILE_PATCH_BYTES,
         }
@@ -669,6 +678,7 @@ pub fn get_diff_with_limit(repo: &Path, r: &str, ignore_whitespace: bool, limit:
 
 pub fn get_diff_with(repo: &Path, r: &str, opts: &DiffOptions) -> Result<DiffResult> {
     let ignore_whitespace = opts.ignore_whitespace;
+    let unified = unified_arg(opts.context_lines);
     let limit = opts.limit;
     let mut plan = plan(repo, r)?;
     let mut untracked = untracked_for(repo, &plan)?;
@@ -682,7 +692,7 @@ pub fn get_diff_with(repo: &Path, r: &str, opts: &DiffOptions) -> Result<DiffRes
     // instead of being missed.
     let fingerprint = fingerprint_with(repo, &plan, &untracked, rules.rules_hash())?;
     let (tracked_patch, files, untracked_entries) = std::thread::scope(|scope| {
-        let patch = scope.spawn(|| git::run(repo, &diff_args(&plan, &[], ignore_whitespace)));
+        let patch = scope.spawn(|| git::run(repo, &diff_args(&plan, &[&unified], ignore_whitespace)));
         let entries = scope.spawn(|| Ok(untracked.iter().map(|f| untracked_entry(repo, f)).collect::<Vec<_>>()));
         let files = file_summaries(repo, &plan, ignore_whitespace).and_then(|mut files| {
             if let Some(drop) = &hidden.drop_after {
@@ -737,12 +747,20 @@ pub fn get_diff_with(repo: &Path, r: &str, opts: &DiffOptions) -> Result<DiffRes
 }
 
 /// The full patch of one file for a ref (used for files `get_diff` withheld as too large).
-pub fn get_file_patch(repo: &Path, r: &str, path: &str, old_path: Option<&str>, ignore_whitespace: bool) -> Result<String> {
+pub fn get_file_patch(
+    repo: &Path,
+    r: &str,
+    path: &str,
+    old_path: Option<&str>,
+    ignore_whitespace: bool,
+    context_lines: u32,
+) -> Result<String> {
     let plan = plan(repo, r)?;
     if plan.include_untracked && untracked_for(repo, &plan)?.iter().any(|f| f == path) {
         return Ok(untracked_entry(repo, path).1);
     }
-    let mut args = diff_args(&plan, &[], ignore_whitespace);
+    let unified = unified_arg(context_lines);
+    let mut args = diff_args(&plan, &[&unified], ignore_whitespace);
     args.push("--");
     if let Some(old) = old_path.filter(|old| *old != path) {
         args.push(old);
