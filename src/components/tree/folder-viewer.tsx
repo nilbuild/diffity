@@ -45,25 +45,23 @@ export function FolderViewer(props: FolderViewerProps) {
     return <FolderReadme key={readme.path} entry={readme} />;
   }
   return (
-    <div className="flex flex-col gap-4">
-      <ul className={sorted.length > 12 ? '-mx-2 columns-[240px] gap-x-4' : '-mx-2 max-w-xl'}>
-        {sorted.map((entry) => {
-          const status = entry.type === 'blob' ? statuses?.get(entry.path) : undefined;
-          return (
-            <li key={entry.path} className="break-inside-avoid">
-              <button
-                className="flex items-center gap-2 w-full h-7 px-2 rounded-md text-left text-[13px] text-text hover:bg-hover transition-colors cursor-pointer"
-                onClick={() => onNavigate(entry.path, entry.type === 'tree' ? 'dir' : 'file')}
-                title={entry.path}
-              >
-                {entry.type === 'tree' ? <FolderIcon open={false} /> : <FileIcon className="w-3.5 h-3.5 shrink-0 text-text-muted" />}
-                <span className="min-w-0 truncate">{entry.name}</span>
-                {status && <StatusLetter status={status} />}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-    </div>
+    <ul className="border border-border rounded-md overflow-hidden divide-y divide-border-muted">
+      {sorted.map((entry) => {
+        const status = entry.type === 'blob' ? statuses?.get(entry.path) : undefined;
+        return (
+          <li key={entry.path}>
+            <button
+              className="flex items-center gap-2.5 w-full h-9 px-3.5 text-left text-[13px] text-text hover:bg-hover transition-colors cursor-pointer"
+              onClick={() => onNavigate(entry.path, entry.type === 'tree' ? 'dir' : 'file')}
+              title={entry.path}
+            >
+              {entry.type === 'tree' ? <FolderIcon open={false} /> : <FileIcon className="w-3.5 h-3.5 shrink-0 text-text-muted" />}
+              <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+              {status && <StatusLetter status={status} />}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
