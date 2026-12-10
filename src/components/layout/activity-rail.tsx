@@ -43,8 +43,6 @@ export function useInsideRail() {
 }
 
 const ORDER_KEY = 'diffity-rail-order';
-const MAX_PROJECTS = 9;
-
 function readOrder(): string[] {
   try {
     const parsed = JSON.parse(localStorage.getItem(ORDER_KEY) ?? '[]');
@@ -103,13 +101,36 @@ function HelpButton() {
   );
 }
 
+function usePinnedToParent() {
+  const ref = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const element = ref.current;
+    const parent = element?.parentElement;
+    if (!element || !parent) {
+      return;
+    }
+    const place = () => {
+      const rect = parent.getBoundingClientRect();
+      element.style.left = `${rect.right - 2}px`;
+      element.style.top = `${rect.top + rect.height / 2}px`;
+    };
+    place();
+    parent.addEventListener('pointerenter', place);
+    return () => parent.removeEventListener('pointerenter', place);
+  }, []);
+  return ref;
+}
+
 function RailTooltip(props: { title: string; detail?: string; shortcut?: string | null }) {
   const { title, detail, shortcut } = props;
+  const ref = usePinnedToParent();
 
   return (
     <span
+      ref={ref}
       role="tooltip"
-      className="pointer-events-none absolute left-[calc(100%-2px)] top-1/2 -translate-y-1/2 z-50 flex flex-col gap-0.5 max-w-[280px] px-2.5 py-1.5 rounded-md bg-overlay border border-overlay-border text-left whitespace-nowrap opacity-0 invisible transition-opacity duration-100 group-hover:opacity-100 group-hover:visible group-hover:delay-300"
+      className="pointer-events-none fixed -translate-y-1/2 z-50 flex flex-col gap-0.5 max-w-[280px] px-2.5 py-1.5 rounded-md bg-overlay border border-overlay-border text-left whitespace-nowrap opacity-0 invisible transition-opacity duration-100 group-hover:opacity-100 group-hover:visible group-hover:delay-300"
     >
       <span className="flex items-center gap-2 text-[13px] font-medium text-text">
         {title}
@@ -268,11 +289,12 @@ function useFlip(listRef: RefObject<HTMLElement | null>) {
     }
     const pending = from.current;
     from.current = null;
+    const origin = list.getBoundingClientRect().top;
     const next = new Map<string, number>();
     list.querySelectorAll<HTMLElement>('[data-flip]').forEach((element) => {
       const key = element.dataset.flip ?? '';
       const shift = shiftOf(element);
-      const top = element.getBoundingClientRect().top - shift;
+      const top = element.getBoundingClientRect().top - origin - shift;
       next.set(key, top);
       const before = tops.current.get(key);
       const start = pending?.key === key ? pending.top : before === undefined || Math.abs(before - top) < 0.5 ? null : before + shift;
@@ -333,19 +355,7 @@ function useProjectOrder(currentPath: string, openingPath: string | null) {
     writeOrder(projects);
   }, [projects, order, recent.loading]);
 
-  const visible = useMemo(() => {
-    const shown = shownOrder(projects, groups);
-    if (shown.length <= MAX_PROJECTS) {
-      return shown;
-    }
-    const currentGroup = groupOf(groups, currentPath);
-    const current = currentGroup?.collapsed ? shown.find((path) => currentGroup.paths.includes(path)) ?? currentPath : currentPath;
-    const head = shown.slice(0, MAX_PROJECTS);
-    if (head.includes(current)) {
-      return head;
-    }
-    return [...head.slice(0, MAX_PROJECTS - 1), current];
-  }, [projects, groups, currentPath]);
+  const visible = useMemo(() => shownOrder(projects, groups), [projects, groups]);
 
   /** Moves a tile (or a collapsed group's stack) to `toIndex` among the tiles on the rail. */
   const move = useCallback((fromPath: string, toIndex: number) => {
@@ -405,8 +415,9 @@ function ActivityRail() {
   const { projects, all, move, remove } = useProjectOrder(currentPath, openingPath);
   const groups = useGroups((state) => state.groups);
   const navRef = useRef<HTMLElement>(null);
-  const [drag, setDrag] = useState<{ from: number; startY: number; dy: number; active: boolean; geometry: RailGeometry; left: number; width: number } | null>(null);
+  const [drag, setDrag] = useState<{ from: number; startY: number; startScroll: number; pointerY: number; scrolled: number; dy: number; active: boolean; geometry: RailGeometry; left: number; width: number } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
   const [picker, setPicker] = useState<{ path: string; at: { x: number; y: number } } | null>(null);
   const [groupMenu, setGroupMenu] = useState<{ groupId: string; at: { x: number; y: number } } | null>(null);
@@ -425,6 +436,11 @@ function ActivityRail() {
   useEffect(() => {
     clearLinkedChanges(currentPath);
   }, [currentPath, changedProjects]);
+
+  useEffect(() => {
+    const tile = listRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    tile?.scrollIntoView({ block: 'nearest' });
+  }, [currentPath, openingPath, projects.length]);
 
   const editProject = (path: string) => {
     const tile = navRef.current?.querySelector<HTMLElement>(`[data-flip="${CSS.escape(path)}"]`);
@@ -556,7 +572,8 @@ function ActivityRail() {
       boxes[box.dataset.groupId ?? ''] = { top: rect.top, bottom: rect.bottom };
     });
     const nav = navRef.current.getBoundingClientRect();
-    setDrag({ from: index, startY: event.clientY, dy: 0, active: false, geometry: { tiles, boxes }, left: nav.left, width: nav.width });
+    const startScroll = scrollRef.current?.scrollTop ?? 0;
+    setDrag({ from: index, startY: event.clientY, startScroll, pointerY: event.clientY, scrolled: 0, dy: 0, active: false, geometry: { tiles, boxes }, left: nav.left, width: nav.width });
   };
 
   const dragging = drag !== null;
@@ -564,28 +581,57 @@ function ActivityRail() {
     if (!dragging) {
       return;
     }
-    const onMove = (event: PointerEvent) => {
+    const update = (pointerY: number) => {
       const current = dragRef.current;
       if (!current) {
         return;
       }
-      const dy = event.clientY - current.startY;
-      if (!current.active && Math.abs(dy) < 4) {
+      const scrolled = (scrollRef.current?.scrollTop ?? 0) - current.startScroll;
+      const dy = pointerY - current.startY + scrolled;
+      if (!current.active && Math.abs(pointerY - current.startY) < 4) {
         return;
       }
       suppressClick.current = true;
       const { tiles } = current.geometry;
       const min = tiles[0].top - tiles[current.from].top - 24;
       const max = tiles[tiles.length - 1].bottom - tiles[current.from].bottom + 24;
-      setDrag({ ...current, dy: Math.max(min, Math.min(max, dy)), active: true });
+      const next = { ...current, pointerY, scrolled, dy: Math.max(min, Math.min(max, dy)), active: true };
+      dragRef.current = next;
+      setDrag(next);
     };
+    const onMove = (event: PointerEvent) => update(event.clientY);
+    const onScroll = () => {
+      const current = dragRef.current;
+      if (current) {
+        update(current.pointerY);
+      }
+    };
+    let frame = 0;
+    const autoScroll = () => {
+      frame = requestAnimationFrame(autoScroll);
+      const current = dragRef.current;
+      const scroller = scrollRef.current;
+      if (!current?.active || !scroller) {
+        return;
+      }
+      const box = scroller.getBoundingClientRect();
+      const edge = 32;
+      const speed = current.pointerY < box.top + edge ? -(box.top + edge - current.pointerY) : current.pointerY > box.bottom - edge ? current.pointerY - (box.bottom - edge) : 0;
+      if (speed !== 0) {
+        scroller.scrollTop += Math.max(-12, Math.min(12, speed / 3));
+      }
+    };
+    frame = requestAnimationFrame(autoScroll);
+    const scroller = scrollRef.current;
+    scroller?.addEventListener('scroll', onScroll);
     const settleGhost = (path: string) => {
       const ghost = ghostRef.current?.getBoundingClientRect();
       if (!ghost) {
         return;
       }
       const stack = groupOf(getGroups(), path);
-      flipFrom.current = { key: stack?.collapsed ? `group:${stack.id}` : path, top: ghost.top };
+      const origin = listRef.current?.getBoundingClientRect().top ?? 0;
+      flipFrom.current = { key: stack?.collapsed ? `group:${stack.id}` : path, top: ghost.top - origin };
     };
     const finish = () => {
       setDrag(null);
@@ -628,6 +674,8 @@ function ActivityRail() {
     window.addEventListener('pointercancel', onUp);
     window.addEventListener('keydown', onKey, true);
     return () => {
+      cancelAnimationFrame(frame);
+      scroller?.removeEventListener('scroll', onScroll);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -695,7 +743,8 @@ function ActivityRail() {
       }}
     >
       <div data-tauri-drag-region className="h-11 w-full shrink-0" />
-      <div ref={listRef} className="flex flex-col items-center gap-2.5 w-full pt-1.5">
+      <div ref={scrollRef} className="min-h-0 w-full overflow-y-auto overscroll-contain scrollbar-none">
+      <div ref={listRef} className="flex flex-col items-center gap-2.5 w-full pt-1.5 pb-2">
         {railSegments(view.projects, view.groups).map((segment) => {
           const group = segment.group;
           if (group?.collapsed) {
@@ -740,11 +789,12 @@ function ActivityRail() {
           <RailTooltip title="Open…" detail="A folder, a recent project or a GitHub URL" shortcut={`${modKey}O`} />
         </div>
       </div>
+      </div>
       {drag?.active && draggedPath && (
         <div
           ref={ghostRef}
           className="fixed z-50 pointer-events-none"
-          style={{ left: drag.left, width: drag.width, top: drag.geometry.tiles[drag.from].top + drag.dy }}
+          style={{ left: drag.left, width: drag.width, top: drag.geometry.tiles[drag.from].top + drag.dy - drag.scrolled }}
         >
           {draggedStack?.collapsed ? stackTile(draggedStack, draggedPath, true) : projectTile(draggedPath, true)}
         </div>
