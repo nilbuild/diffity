@@ -110,6 +110,16 @@ export function parseCommitRef(ref: string): string | null {
   return match ? match[1] : null;
 }
 
+const COMMIT_RANGE = /^([0-9a-f]{7,40})~1\.\.([0-9a-f]{7,40})$/i;
+
+export function parseCommitRange(ref: string): { from: string; to: string } | null {
+  const match = COMMIT_RANGE.exec(ref);
+  if (!match || match[1] === match[2]) {
+    return null;
+  }
+  return { from: match[1], to: match[2] };
+}
+
 export function isWorkingTreeRef(ref: string): boolean {
   return ref in WORKING_TREE_LABELS;
 }
@@ -126,6 +136,10 @@ export function descriptionForRef(ref: string): string {
   const pr = viewedPrNumber(ref);
   if (pr !== null) {
     return `Pull request #${pr}`;
+  }
+  const range = parseCommitRange(ref);
+  if (range) {
+    return `Commits ${range.from.slice(0, 7)} → ${range.to.slice(0, 7)}`;
   }
   if (ref.includes('..')) {
     const [base, head] = ref.split(/\.{2,3}/);

@@ -5,7 +5,7 @@ import dayjs from 'dayjs';
 import { Skeleton, useLatch } from '../ui/skeleton';
 import { SegmentedToggle } from '../ui/segmented-toggle';
 import { buttonGhost } from '../ui/button-styles';
-import { fetchCommit, fetchDiff, parseCommitRef } from '../../lib/api';
+import { fetchCommit, fetchDiff, parseCommitRange, parseCommitRef } from '../../lib/api';
 import * as tauri from '../../lib/tauri';
 import { queryClient } from '../../lib/query-client';
 import type { PullRequest } from '../../lib/types';
@@ -376,12 +376,23 @@ export function DiffContextHeader(props: { diffRef: string }) {
   const { details, loading: prLoading, viewing } = useDiffPr(diffRef);
   const { data: status } = useGitStatus();
   const commitSha = parseCommitRef(diffRef);
+  const commitRange = parseCommitRange(diffRef);
   const isPr = details !== null && diffRef === prDiffRef(details);
   const mayBePr = prLoading && isPrShapedRef(diffRef);
   const showsRoundBar = useShowsRoundBar(diffRef);
 
   if (commitSha) {
     return <CommitHeader sha={commitSha} />;
+  }
+  if (commitRange) {
+    return (
+      <div className="flex items-center gap-2 min-w-0 min-h-7 text-xs text-text-secondary">
+        <GitCompareIcon size="sm" className="text-text-muted" />
+        <span className="truncate">
+          Commits <code className="font-mono text-text">{commitRange.from.slice(0, 7)}</code> to <code className="font-mono text-text">{commitRange.to.slice(0, 7)}</code>, both included
+        </span>
+      </div>
+    );
   }
   if (showsRoundBar) {
     return <TaskRoundBar diffRef={diffRef} />;

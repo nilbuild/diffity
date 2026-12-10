@@ -197,6 +197,12 @@ fn commit_ref_sha(r: &str) -> Option<&str> {
     (valid && left == right).then_some(left)
 }
 
+fn commit_range(r: &str) -> Option<(&str, &str)> {
+    let (left, right) = r.split_once("~1..")?;
+    let is_sha = |s: &str| (7..=40).contains(&s.len()) && s.chars().all(|c| c.is_ascii_hexdigit());
+    (is_sha(left) && is_sha(right) && left != right).then_some((left, right))
+}
+
 pub fn commit_ref(sha: &str) -> String {
     format!("{sha}~1..{sha}")
 }
@@ -223,6 +229,9 @@ pub fn ref_label(repo: &Path, r: &str) -> String {
     }
     if let Some(number) = crate::core::review_copy::viewed_pr_number(r) {
         return format!("Pull request #{number}");
+    }
+    if let Some((from, to)) = commit_range(r) {
+        return format!("Commits {} → {}", &from[..7], &to[..7]);
     }
     if let Some((base, head)) = r.split_once("...").or_else(|| r.split_once("..")) {
         let head = if head.is_empty() || head == "HEAD" {

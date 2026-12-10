@@ -2,7 +2,7 @@ mod common;
 
 use common::Repo;
 use diffity_desktop_lib::core::diff;
-use diffity_desktop_lib::core::repo_threads::{commit_ref, list_repo_threads};
+use diffity_desktop_lib::core::repo_threads::{commit_ref, list_repo_threads, ref_label};
 use diffity_desktop_lib::core::types::{AuthorType, NewThread, RepoThread, Side, ThreadAnchor, TREE_REF};
 use diffity_desktop_lib::core::Store;
 
@@ -89,4 +89,12 @@ fn anchors_and_labels_threads_across_views() {
     assert_eq!(find(&threads, &far.id).moved_to, None);
     assert_eq!(find(&threads, &untouched.id).anchor, ThreadAnchor::ViewEmpty);
     assert_eq!(find(&threads, &untouched.id).moved_to, None);
+}
+
+#[test]
+fn labels_a_range_of_picked_commits() {
+    let repo = Repo::with_commit();
+    let a = "a".repeat(40);
+    let b = "b".repeat(40);
+    assert_eq!(ref_label(&repo.path, &format!("{a}~1..{b}")), "Commits aaaaaaa → bbbbbbb");
 }
