@@ -313,6 +313,33 @@ function useFlip(listRef: RefObject<HTMLElement | null>) {
   return from;
 }
 
+function useScrollEdges(scrollRef: RefObject<HTMLElement | null>, listRef: RefObject<HTMLElement | null>) {
+  const [edges, setEdges] = useState({ above: false, below: false });
+
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    const list = listRef.current;
+    if (!scroller || !list) {
+      return;
+    }
+    const measure = () => {
+      const above = scroller.scrollTop > 1;
+      const below = scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1;
+      setEdges((current) => (current.above === above && current.below === below ? current : { above, below }));
+    };
+    measure();
+    scroller.addEventListener('scroll', measure, { passive: true });
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    observer.observe(list);
+    return () => {
+      scroller.removeEventListener('scroll', measure);
+      observer.disconnect();
+    };
+  }, [scrollRef, listRef]);
+  return edges;
+}
+
 function DropGap() {
   return <div aria-hidden className={cn(tileBase, 'border border-dashed border-control-border bg-hover')} />;
 }
@@ -546,6 +573,7 @@ function ActivityRail() {
   const dropGroup = drop?.onto && drop.group && !drop.group.collapsed ? drop.group : null;
   const draggedStack = draggedPath ? groupOf(groups, draggedPath) : null;
   const flipFrom = useFlip(listRef);
+  const edges = useScrollEdges(scrollRef, listRef);
 
   const dragRef = useRef(drag);
   dragRef.current = drag;
@@ -743,6 +771,8 @@ function ActivityRail() {
       }}
     >
       <div data-tauri-drag-region className="h-11 w-full shrink-0" />
+      <div className="relative min-h-0 w-full flex flex-col">
+      <div aria-hidden className={cn('pointer-events-none absolute inset-x-0 top-0 z-10 h-8 bg-linear-to-b from-frame to-transparent transition-opacity duration-150', edges.above ? 'opacity-100' : 'opacity-0')} />
       <div ref={scrollRef} className="min-h-0 w-full overflow-y-auto overscroll-contain scrollbar-none">
       <div ref={listRef} className="flex flex-col items-center gap-2.5 w-full pt-1.5 pb-2">
         {railSegments(view.projects, view.groups).map((segment) => {
@@ -789,6 +819,8 @@ function ActivityRail() {
           <RailTooltip title="Open…" detail="A folder, a recent project or a GitHub URL" shortcut={`${modKey}O`} />
         </div>
       </div>
+      </div>
+      <div aria-hidden className={cn('pointer-events-none absolute inset-x-0 bottom-0 z-10 h-10 bg-linear-to-t from-frame to-transparent transition-opacity duration-150', edges.below ? 'opacity-100' : 'opacity-0')} />
       </div>
       {drag?.active && draggedPath && (
         <div
