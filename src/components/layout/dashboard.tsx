@@ -16,6 +16,7 @@ import { useEditorNameState } from '../../hooks/use-editor-name';
 import { TREE_REF } from '../../lib/types';
 import { CommitList, commitListOptions } from './commit-list';
 import { PickBar } from '../../features/commit-picks/pick-bar';
+import { usePicked } from '../../features/commit-picks/commit-picks';
 import { DiffStatBar } from '../ui/diff-stat-bar';
 import { ListRow, ListRowSkeleton, StatCell } from '../ui/list-row';
 import { NewTaskButton, TaskSections } from '../../features/tasks/task-list';
@@ -274,6 +275,7 @@ export function Dashboard(props: DashboardProps) {
   const branch = status?.branch ?? info?.branch ?? null;
   const { base, pending: basePending } = useBaseBranchState(details?.pr ?? null, branch);
   const [search, setSearch] = useViewState('home:search', '');
+  const picking = usePicked(nav.repoPath).length > 0;
   const [searching, setSearching] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
   useRestoredScroll(mainRef, 'home:scroll');
@@ -721,8 +723,9 @@ export function Dashboard(props: DashboardProps) {
                   collapsible={{ open: showHistory, onToggle: () => setHistoryOpen(!showHistory) }}
                   right={
                     <>
+                      {showHistory && <PickBar />}
                       {showHistory && (
-                        <div className="relative w-[200px]">
+                        <div className={cn('relative', picking ? 'w-[160px]' : 'w-[200px]')}>
                           <SearchIcon size="sm" className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
                           <input
                             autoComplete="off"
@@ -751,7 +754,7 @@ export function Dashboard(props: DashboardProps) {
                           )}
                         </div>
                       )}
-                      <ComparePopover onNavigate={onNavigate} defaultBase={base} />
+                      {!(showHistory && picking) && <ComparePopover onNavigate={onNavigate} defaultBase={base} />}
                     </>
                   }
                 >
@@ -763,7 +766,6 @@ export function Dashboard(props: DashboardProps) {
                     onCompareFrom={(hash) => onNavigate(`${hash}..HEAD`)}
                     pickRepo={nav.repoPath}
                   />
-                  <PickBar />
                 </Panel>
               </div>
             )}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import { repoBase, useRepoNav } from '../../hooks/use-repo';
 import { buttonGhost, buttonPrimary } from '../../components/ui/button-styles';
+import { cn } from '../../lib/cn';
 import { clearPicks, commitRuns, usePicked } from './commit-picks';
 
 function plural(count: number, word: string) {
@@ -44,22 +45,16 @@ export function PickBar() {
   const refs = runs.map((run) => run.ref);
 
   return (
-    <div className="flex items-center gap-3 h-11 pl-3.5 pr-2 border-t border-border bg-bg-secondary text-[13px]">
-      <span className="font-medium text-text tabular-nums">{plural(picked.length, 'commit')} picked</span>
-      {runs.length > 1 && (
-        <span className="text-xs text-text-muted" title="Commits in between weren’t picked, so each run of back-to-back commits opens as its own tab">
-          in {runs.length} groups
-        </span>
-      )}
-      <span className="text-xs text-text-muted">⇧-click picks every commit in between</span>
-      <div className="ml-auto flex items-center gap-1.5">
-        <button type="button" onClick={() => clearPicks(nav.repoPath)} className={buttonGhost}>
-          Clear
-        </button>
-        <button type="button" onClick={() => openRuns(nav.navigate, nav.repoPath, refs, refs[0])} className={buttonPrimary}>
-          View changes
-        </button>
-      </div>
+    <div className="flex items-center gap-2 shrink-0">
+      <span className="text-xs text-text-secondary tabular-nums whitespace-nowrap" title={runs.length > 1 ? 'Commits between groups weren’t picked, so each group opens as its own tab' : undefined}>
+        <span className="font-medium text-text">{plural(picked.length, 'commit')}</span> picked{runs.length > 1 ? ` · ${runs.length} groups` : ''}
+      </span>
+      <button type="button" onClick={() => clearPicks(nav.repoPath)} className={cn(buttonGhost, 'h-7 px-2 text-xs')}>
+        Clear
+      </button>
+      <button type="button" onClick={() => openRuns(nav.navigate, nav.repoPath, refs, refs[0])} className={cn(buttonPrimary, 'text-xs')}>
+        View changes
+      </button>
     </div>
   );
 }
