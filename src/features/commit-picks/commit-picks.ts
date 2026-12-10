@@ -81,10 +81,6 @@ export function commitRuns(picked: PickedCommit[]): CommitRun[] {
   return runs;
 }
 
-export function runsParam(runs: CommitRun[]): string {
-  return runs.map((run) => run.ref).join(',');
-}
-
 export function parseRunsParam(value: string | null): string[] {
   if (!value) {
     return [];

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { clearPicks, commitRuns, parseRunsParam, pickRange, runsParam, togglePick, useCommitPicks, type PickedCommit } from '../src/features/commit-picks/commit-picks';
+import { clearPicks, commitRuns, parseRunsParam, pickRange, togglePick, useCommitPicks, type PickedCommit } from '../src/features/commit-picks/commit-picks';
 
 const hash = (name: string) => name.repeat(40).slice(0, 40);
 
@@ -83,8 +83,8 @@ describe('picking', () => {
 
 describe('runs param', () => {
   it('round-trips and drops anything that is not a commit range', () => {
-    const runs = commitRuns([b, e, d]);
-    expect(parseRunsParam(runsParam(runs))).toEqual(runs.map((run) => run.ref));
+    const refs = commitRuns([b, e, d]).map((run) => run.ref);
+    expect(parseRunsParam(refs.join(','))).toEqual(refs);
     expect(parseRunsParam('main..HEAD,work')).toEqual([]);
     expect(parseRunsParam(null)).toEqual([]);
   });

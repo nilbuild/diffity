@@ -15,6 +15,7 @@ import { BranchSwitcher } from '../../features/pr/branch-switcher';
 import { useEditorNameState } from '../../hooks/use-editor-name';
 import { TREE_REF } from '../../lib/types';
 import { CommitList, commitListOptions } from './commit-list';
+import { PickBar } from '../../features/commit-picks/pick-bar';
 import { DiffStatBar } from '../ui/diff-stat-bar';
 import { ListRow, ListRowSkeleton, StatCell } from '../ui/list-row';
 import { NewTaskButton, TaskSections } from '../../features/tasks/task-list';
@@ -760,7 +761,9 @@ export function Dashboard(props: DashboardProps) {
                     onFetchingChange={setSearching}
                     onOpen={(commit) => onNavigate(commitRef(commit.hash))}
                     onCompareFrom={(hash) => onNavigate(`${hash}..HEAD`)}
+                    pickRepo={nav.repoPath}
                   />
+                  <PickBar />
                 </Panel>
               </div>
             )}

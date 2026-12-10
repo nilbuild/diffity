@@ -8,6 +8,7 @@ import { ContextMenu, MenuItem, Popover, useMenu } from '../ui/popover';
 import { Skeleton, useRevealClass } from '../ui/skeleton';
 import { useHasGitHubRemote } from '../../hooks/use-repo-state';
 import { cn } from '../../lib/cn';
+import { pickRange, togglePick, usePicked } from '../../features/commit-picks/commit-picks';
 
 interface CommitListProps {
   search: string;
@@ -18,6 +19,7 @@ interface CommitListProps {
   onLoaded?: (commits: Commit[]) => void;
   /** Shows only the newest commits until "Show more history"; a search always shows every match. */
   limit?: number;
+  pickRepo?: string;
 }
 
 const PAGE_SIZE = 40;
@@ -107,8 +109,8 @@ export function AuthorAvatar(props: { name: string; email?: string }) {
 }
 
 /** One line per commit: hash, message, author, line counts. Right-click or ⋯ for more. */
-function CommitRow(props: { commit: Commit; onOpen: () => void; onCompareFrom: () => void }) {
-  const { commit, onOpen, onCompareFrom } = props;
+function CommitRow(props: { commit: Commit; onOpen: () => void; onCompareFrom: () => void; pick: { picked: boolean; showing: boolean; onPick: (range: boolean) => void } | null }) {
+  const { commit, onOpen, onCompareFrom, pick } = props;
   const menu = useMenu();
   const [contextAt, setContextAt] = useState<{ x: number; y: number } | null>(null);
   const renderItems = (close: () => void) => (
@@ -133,6 +135,11 @@ function CommitRow(props: { commit: Commit; onOpen: () => void; onCompareFrom: (
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             onOpen();
+            return;
+          }
+          if (event.key === ' ' && pick) {
+            event.preventDefault();
+            pick.onPick(event.shiftKey);
           }
         }}
         onContextMenu={(event) => {
@@ -140,8 +147,25 @@ function CommitRow(props: { commit: Commit; onOpen: () => void; onCompareFrom: (
           setContextAt({ x: event.clientX, y: event.clientY });
         }}
         title={`${commit.message}\n${commit.author} · ${dayjs(commit.date).format('YYYY-MM-DD HH:mm')}`}
-        className={`grid grid-cols-[64px_minmax(0,1fr)_auto_auto_28px] items-center gap-3 h-9 pl-3.5 pr-1.5 text-left hover:bg-hover focus-visible:bg-hover outline-none transition-colors cursor-pointer ${contextAt ? 'bg-hover' : ''}`}
+        className={cn(
+          'grid items-center gap-3 h-9 pl-3.5 pr-1.5 text-left hover:bg-hover focus-visible:bg-hover outline-none transition-colors cursor-pointer',
+          pick ? 'grid-cols-[14px_64px_minmax(0,1fr)_auto_auto_28px]' : 'grid-cols-[64px_minmax(0,1fr)_auto_auto_28px]',
+          contextAt && 'bg-hover',
+          pick?.picked && 'bg-accent/10 hover:bg-accent/15',
+        )}
       >
+        {pick && (
+          <input
+            type="checkbox"
+            checked={pick.picked}
+            onClick={(event) => event.stopPropagation()}
+            onChange={(event) => pick.onPick((event.nativeEvent as MouseEvent).shiftKey)}
+            onKeyDown={(event) => event.stopPropagation()}
+            aria-label={pick.picked ? `Unpick ${commit.shortHash}` : `Pick ${commit.shortHash}`}
+            title="Pick to view with other commits · ⇧-click picks every commit in between"
+            className={cn('accent-accent w-3.5 h-3.5 m-0 cursor-pointer transition-opacity', !pick.showing && !pick.picked && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
+          />
+        )}
         <code className="font-mono text-[11px] text-text-muted">{commit.shortHash}</code>
         <span className="truncate text-[13px] text-text">{commit.message}</span>
         <span className="hidden @[560px]/commits:flex items-center gap-1.5 min-w-0 max-w-[180px] text-xs text-text-muted">
@@ -196,7 +220,9 @@ export function commitListOptions(term: string) {
 }
 
 export function CommitList(props: CommitListProps) {
-  const { search, header, onOpen, onCompareFrom, onFetchingChange, onLoaded, limit } = props;
+  const { search, header, onOpen, onCompareFrom, onFetchingChange, onLoaded, limit, pickRepo } = props;
+  const picked = usePicked(pickRepo ?? '');
+  const pickedHashes = useMemo(() => new Set(picked.map((commit) => commit.hash)), [picked]);
   const [expanded, setExpanded] = useState(false);
   const term = useDebounced(search.trim(), 250);
   const sentinel = useRef<HTMLDivElement>(null);
@@ -287,6 +313,17 @@ export function CommitList(props: CommitListProps) {
               commit={commit}
               onOpen={() => onOpen(commit)}
               onCompareFrom={() => onCompareFrom(commit.hash)}
+              pick={pickRepo ? {
+                picked: pickedHashes.has(commit.hash),
+                showing: picked.length > 0,
+                onPick: (range) => {
+                  if (range) {
+                    pickRange(pickRepo, commits, commit);
+                    return;
+                  }
+                  togglePick(pickRepo, commit);
+                },
+              } : null}
             />
           ))}
         </ul>
