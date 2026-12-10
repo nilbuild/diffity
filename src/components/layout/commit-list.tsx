@@ -160,7 +160,6 @@ function CommitRow(props: { commit: Commit; onOpen: () => void; onCompareFrom: (
             role="checkbox"
             aria-checked={pick.picked}
             aria-label={pick.picked ? `Unpick ${commit.shortHash}` : `Pick ${commit.shortHash}`}
-            title="Pick to view with other commits · ⇧-click picks every commit in between"
             onMouseDown={(event) => {
               if (event.shiftKey) {
                 event.preventDefault();
