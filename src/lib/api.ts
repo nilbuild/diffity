@@ -75,6 +75,7 @@ export interface Commit {
   authorEmail: string;
   date: string;
   relativeDate: string;
+  parents: string[];
   filesChanged: number;
   additions: number;
   deletions: number;
@@ -257,6 +258,7 @@ function toCommit(commit: tauri.CommitRecord): Commit {
     authorEmail: commit.authorEmail ?? '',
     date: commit.date,
     relativeDate: dayjs(commit.date).fromNow(),
+    parents: commit.parents ?? [],
     filesChanged: commit.filesChanged ?? 0,
     additions: commit.additions ?? 0,
     deletions: commit.deletions ?? 0,

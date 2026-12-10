@@ -172,6 +172,8 @@ pub struct Commit {
     pub author_email: String,
     pub date: String,
     #[serde(default)]
+    pub parents: Vec<String>,
+    #[serde(default)]
     pub files_changed: u32,
     #[serde(default)]
     pub additions: u32,

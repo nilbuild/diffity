@@ -85,6 +85,7 @@ export interface Commit {
   author: string;
   authorEmail: string;
   date: string;
+  parents?: string[];
   filesChanged: number;
   additions: number;
   deletions: number;

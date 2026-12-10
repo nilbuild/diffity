@@ -375,6 +375,7 @@ const commits: Commit[] = Array.from({ length: 40 }, (_, i) => ({
   author: i % 3 === 0 ? 'Kamran Ahmed' : 'Jane Doe',
   authorEmail: i % 3 === 0 ? 'kamranahmed.se@gmail.com' : 'jane@example.com',
   date: new Date(Date.now() - i * 3600_000 * 7).toISOString(),
+  parents: i < 39 ? [`${(0xabcdef0 + (i + 1) * 7919).toString(16)}${'0'.repeat(33)}`] : [],
   filesChanged: (i % 4) + 1,
   additions: (i * 13) % 90 + 2,
   deletions: (i * 7) % 40,

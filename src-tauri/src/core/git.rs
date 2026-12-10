@@ -306,7 +306,7 @@ pub fn repo_info(path: &Path) -> Result<RepoInfo> {
     })
 }
 
-const LOG_FORMAT: &str = "--format=%x1e%H%x1f%h%x1f%s%x1f%an%x1f%ae%x1f%aI";
+const LOG_FORMAT: &str = "--format=%x1e%H%x1f%h%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%P";
 
 fn parse_shortstat(line: &str) -> (u32, u32, u32) {
     let mut stats = (0, 0, 0);
@@ -344,6 +344,7 @@ fn parse_log(out: &str) -> Vec<Commit> {
                 author: parts.next()?.to_string(),
                 author_email: parts.next()?.to_string(),
                 date: parts.next()?.to_string(),
+                parents: parts.next().unwrap_or("").split_whitespace().map(str::to_string).collect(),
                 files_changed,
                 additions,
                 deletions,
