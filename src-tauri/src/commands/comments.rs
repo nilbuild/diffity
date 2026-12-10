@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::core::types::{
-    AuthorType, Guide, NewThread, RepoThread, Review, ReviewSession, ReviewVerdict, Thread, ThreadSnapshot, ThreadStatus, ViewedFile,
+    AuthorType, ClearedReview, Guide, NewThread, RepoThread, Review, ReviewSession, ReviewVerdict, Thread, ThreadSnapshot, ThreadStatus, ViewedFile,
     TREE_REF,
 };
 use crate::core::{diff, repo_threads};
@@ -110,6 +110,20 @@ pub async fn keep_thread_on_branch(app: AppHandle, state: State<'_, AppState>, t
     emit_threads_changed(&app, &from);
     emit_threads_changed(&app, &into);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn clear_review(app: AppHandle, state: State<'_, AppState>, session_id: String) -> Result<ClearedReview, AppError> {
+    let cleared = state.store.clear_review(&session_id)?;
+    emit_threads_changed(&app, &session_id);
+    Ok(cleared)
+}
+
+#[tauri::command]
+pub async fn restore_review(app: AppHandle, state: State<'_, AppState>, cleared: ClearedReview) -> Result<(), AppError> {
+    let result = state.store.restore_review(&cleared);
+    emit_threads_changed(&app, &cleared.session_id);
+    result
 }
 
 #[tauri::command]

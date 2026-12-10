@@ -1,11 +1,10 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { cn } from '../../lib/cn';
 import type { ViewMode } from '../../lib/diff-utils';
 import { SegmentedToggle } from '../ui/segmented-toggle';
 import { buttonIconOutline } from '../ui/button-styles';
 import { CollapseAllIcon, CopyIcon, EllipsisIcon, EyeIcon, EyeOffIcon, ExpandAllIcon, SplitViewIcon, TrashIcon, UnifiedViewIcon, WrapIcon, XIcon } from '../ui/icon';
 import { MenuItem, MenuSeparator, Popover, useMenu } from '../ui/popover';
-import { ConfirmDialog } from '../ui/confirm-dialog';
 import { toast } from 'sonner';
 import { setWrapLines, useTypography } from '../../lib/typography';
 
@@ -24,8 +23,9 @@ interface DiffBarProps {
   commentNav?: ReactNode;
   /** Shown first, e.g. where the reader is in the guide. */
   leading?: ReactNode;
-  /** Copy / delete-all for the comments in this view, shown in ⋯ when there are any. */
-  comments?: { count: number; formatForCopy: () => string; onDeleteAll: () => void };
+  /** Copy for the comments in this view, shown in ⋯ when there are any. */
+  comments?: { count: number; formatForCopy: () => string };
+  onClearReview?: () => void;
 }
 
 export const SPLIT_NO_ROOM = 'Not enough room for split';
@@ -69,9 +69,8 @@ function IgnoredFilesChip(props: { hiddenCount: number; showing: boolean; onShow
 }
 
 export function DiffBar(props: DiffBarProps) {
-  const { viewMode, splitUnavailable = false, onViewModeChange, hideWhitespace, onHideWhitespaceChange, ignored, onExpandAll, onCollapseAll, commentNav, leading, comments } = props;
+  const { viewMode, splitUnavailable = false, onViewModeChange, hideWhitespace, onHideWhitespaceChange, ignored, onExpandAll, onCollapseAll, commentNav, leading, comments, onClearReview } = props;
   const menu = useMenu();
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const wrapLines = useTypography((state) => state.wrapLines);
   const run = (action: () => void) => () => {
     menu.close();
@@ -125,33 +124,21 @@ export function DiffBar(props: DiffBarProps) {
         <MenuSeparator />
         <MenuItem icon={<ExpandAllIcon size="sm" />} label="Expand all files" onSelect={run(onExpandAll)} />
         <MenuItem icon={<CollapseAllIcon size="sm" />} label="Collapse all files" hint="⇧X" onSelect={run(onCollapseAll)} />
+        {((comments && comments.count > 0) || onClearReview) && <MenuSeparator />}
         {comments && comments.count > 0 && (
-          <>
-            <MenuSeparator />
-            <MenuItem icon={<CopyIcon size="sm" />} label="Copy comments as Markdown" onSelect={run(() => {
-              const text = comments.formatForCopy();
-              if (!text) {
-                toast.info('No open comments to copy');
-                return;
-              }
-              void navigator.clipboard.writeText(text).then(() => toast.success('Copied open comments'));
-            })} />
-            <MenuItem icon={<TrashIcon size="sm" />} label="Delete all comments…" onSelect={run(() => setConfirmDelete(true))} />
-          </>
+          <MenuItem icon={<CopyIcon size="sm" />} label="Copy comments as Markdown" onSelect={run(() => {
+            const text = comments.formatForCopy();
+            if (!text) {
+              toast.info('No open comments to copy');
+              return;
+            }
+            void navigator.clipboard.writeText(text).then(() => toast.success('Copied open comments'));
+          })} />
+        )}
+        {onClearReview && (
+          <MenuItem icon={<TrashIcon size="sm" />} label="Clear review" title="Delete this view’s comments, Viewed marks and guide. You can undo it" onSelect={run(onClearReview)} />
         )}
       </Popover>
-      {confirmDelete && comments && (
-        <ConfirmDialog
-          title="Delete all comments"
-          message="Delete every comment in this view, including resolved ones and drafts? This cannot be undone."
-          confirmLabel="Delete all"
-          onConfirm={() => {
-            comments.onDeleteAll();
-            setConfirmDelete(false);
-          }}
-          onCancel={() => setConfirmDelete(false)}
-        />
-      )}
     </div>
   );
 }

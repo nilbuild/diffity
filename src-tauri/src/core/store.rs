@@ -8,7 +8,7 @@ use crate::core::error::{AppError, Result};
 use crate::core::git;
 use crate::core::mentions;
 use crate::core::types::{
-    AuthorType, Comment, Guide, GuideContent, NewThread, ProjectData, RecentRepo, Review, ReviewSession, ReviewState, ReviewVerdict, Severity, Side,
+    AuthorType, ClearedReview, Comment, Guide, GuideContent, NewThread, ProjectData, RecentRepo, Review, ReviewSession, ReviewState, ReviewVerdict, Severity, Side,
     Thread, ThreadSnapshot, ThreadStatus, ViewedFile, TREE_REF,
 };
 
@@ -886,6 +886,37 @@ fn touch_thread(conn: &Connection, thread_id: &str, ts: &str) -> Result<()> {
 }
 
 /// Records the GitHub ids of the threads matching `filter` (`?1` bound to `value`) as deleted in Diffity.
+fn load_guide(conn: &Connection, session_id: &str) -> Result<Option<Guide>> {
+    let row = conn
+        .query_row(
+            "SELECT ref, fingerprint, agent_name, content_json, created_at FROM guides WHERE session_id = ?1",
+            [session_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((r#ref, fingerprint, agent_name, content, created_at)) = row else {
+        return Ok(None);
+    };
+    let content: GuideContent =
+        serde_json::from_str(&content).map_err(|e| AppError::internal(format!("decode guide: {e}")))?;
+    Ok(Some(Guide {
+        session_id: session_id.to_string(),
+        r#ref,
+        fingerprint,
+        agent_name,
+        created_at,
+        content,
+    }))
+}
+
 fn remember_deleted_github(conn: &Connection, filter: &str, value: &str) -> Result<()> {
     conn.execute(
         &format!(
@@ -1457,6 +1488,63 @@ impl Store {
         Ok(n)
     }
 
+    pub fn clear_review(&self, session_id: &str) -> Result<ClearedReview> {
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        let ids: Vec<(String, Option<i64>)> = tx
+            .prepare("SELECT id, github_comment_id FROM threads WHERE session_id = ?1 ORDER BY created_at, rowid")?
+            .query_map([session_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let threads = ids
+            .iter()
+            .map(|(id, github_comment_id)| Ok(ThreadSnapshot { thread: load_thread(&tx, id)?, github_comment_id: *github_comment_id }))
+            .collect::<Result<Vec<_>>>()?;
+        let viewed: Vec<ViewedFile> = tx
+            .prepare("SELECT file_path, content_hash, blob_id FROM viewed_files WHERE session_id = ?1 ORDER BY file_path")?
+            .query_map([session_id], |r| Ok(ViewedFile { file_path: r.get(0)?, content_hash: r.get(1)?, blob_id: r.get(2)? }))?
+            .collect::<rusqlite::Result<_>>()?;
+        let guide = load_guide(&tx, session_id)?;
+        remember_deleted_github(&tx, "session_id = ?1", session_id)?;
+        tx.execute("DELETE FROM threads WHERE session_id = ?1", [session_id])?;
+        tx.execute("DELETE FROM viewed_files WHERE session_id = ?1", [session_id])?;
+        tx.execute("DELETE FROM guides WHERE session_id = ?1", [session_id])?;
+        tx.commit()?;
+        Ok(ClearedReview { session_id: session_id.to_string(), threads, viewed, guide })
+    }
+
+    pub fn restore_review(&self, cleared: &ClearedReview) -> Result<()> {
+        let mut first_error = None;
+        for snapshot in &cleared.threads {
+            let exists = self.conn()?.prepare("SELECT 1 FROM threads WHERE id = ?1")?.exists([&snapshot.thread.id])?;
+            if exists {
+                continue;
+            }
+            if let Err(error) = self.restore_thread(snapshot) {
+                first_error.get_or_insert(error);
+            }
+        }
+        {
+            let mut conn = self.conn()?;
+            let tx = conn.transaction()?;
+            for file in &cleared.viewed {
+                tx.execute(
+                    "INSERT OR IGNORE INTO viewed_files (session_id, file_path, content_hash, blob_id) VALUES (?1, ?2, ?3, ?4)",
+                    params![cleared.session_id, file.file_path, file.content_hash, file.blob_id],
+                )?;
+            }
+            tx.commit()?;
+        }
+        if let Some(guide) = &cleared.guide {
+            if self.get_guide(&cleared.session_id)?.is_none() {
+                self.save_guide(guide)?;
+            }
+        }
+        match first_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
     /// Marks a reviewer's thread as handled by an agent: it stays open (the reviewer resolves it) and gets the
     /// agent's summary as a reply.
     pub fn mark_addressed(&self, thread_id: &str, summary: Option<&str>, agent_name: &str) -> Result<Thread> {
@@ -1763,35 +1851,8 @@ impl Store {
     }
 
     pub fn get_guide(&self, session_id: &str) -> Result<Option<Guide>> {
-        let row = self
-            .conn()?
-            .query_row(
-                "SELECT ref, fingerprint, agent_name, content_json, created_at FROM guides WHERE session_id = ?1",
-                [session_id],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, String>(2)?,
-                        r.get::<_, String>(3)?,
-                        r.get::<_, String>(4)?,
-                    ))
-                },
-            )
-            .optional()?;
-        let Some((r#ref, fingerprint, agent_name, content, created_at)) = row else {
-            return Ok(None);
-        };
-        let content: GuideContent = serde_json::from_str(&content)
-            .map_err(|e| AppError::internal(format!("decode guide: {e}")))?;
-        Ok(Some(Guide {
-            session_id: session_id.to_string(),
-            r#ref,
-            fingerprint,
-            agent_name,
-            created_at,
-            content,
-        }))
+        let conn = self.conn()?;
+        load_guide(&conn, session_id)
     }
 
     pub fn delete_guide(&self, session_id: &str) -> Result<()> {

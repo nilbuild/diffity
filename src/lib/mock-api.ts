@@ -4,6 +4,7 @@ import type {
   TerminalStatus,
   AgentEvent,
   Branch,
+  ClearedReview,
   Comment,
   Commit,
   DiffFileSummary,
@@ -690,6 +691,44 @@ const handlers: Record<string, (args: Args) => unknown> = {
     }
     reviews.delete(review.id);
     void emit('threads-changed', { sessionId });
+    return null;
+  },
+  clear_review: (args) => {
+    const sessionId = String(args.sessionId);
+    const removed = [...threads.values()].filter((thread) => thread.sessionId === sessionId);
+    for (const thread of removed) {
+      threads.delete(thread.id);
+    }
+    const marks = viewed.get(sessionId) ?? new Map<string, string>();
+    viewed.delete(sessionId);
+    const guide = guides.get(sessionId) ?? null;
+    guides.delete(sessionId);
+    void emit('threads-changed', { sessionId });
+    return {
+      sessionId,
+      threads: removed.map((thread) => ({ thread: structuredClone(thread), githubCommentId: null })),
+      viewed: [...marks.entries()].map(([filePath, contentHash]) => ({ filePath, contentHash })),
+      guide,
+    };
+  },
+  restore_review: (args) => {
+    const cleared = args.cleared as ClearedReview;
+    for (const snapshot of cleared.threads) {
+      if (!threads.has(snapshot.thread.id)) {
+        threads.set(snapshot.thread.id, structuredClone(snapshot.thread));
+      }
+    }
+    const marks = viewed.get(cleared.sessionId) ?? new Map<string, string>();
+    for (const file of cleared.viewed) {
+      if (!marks.has(file.filePath)) {
+        marks.set(file.filePath, file.contentHash);
+      }
+    }
+    viewed.set(cleared.sessionId, marks);
+    if (cleared.guide && !guides.has(cleared.sessionId)) {
+      guides.set(cleared.sessionId, cleared.guide);
+    }
+    void emit('threads-changed', { sessionId: cleared.sessionId });
     return null;
   },
   get_guide: (args) => guides.get(String(args.sessionId)) ?? null,

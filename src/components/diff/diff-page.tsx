@@ -52,6 +52,7 @@ import { useDiffContext } from '../../lib/diff-context';
 import { MovedComposer, selectionInDiff } from '../comments/moved-composer';
 import { Workspace } from '../layout/title-bar';
 import { ReviewStateProvider } from '../../features/review/review-state';
+import { clearReview } from '../../features/review/clear-review';
 import { useViewedFiles } from '../../hooks/use-viewed-files';
 import type { SinceViewedInfo } from './since-viewed';
 import { useDiffPr, useOwnPr, usePrNotOnDisk } from '../../hooks/use-repo-state';
@@ -184,6 +185,14 @@ export function DiffPage(props: DiffPageProps) {
   const step = chapters.some((chapter) => chapter.key === guideStep) ? guideStep : OVERVIEW_STEP;
   const guidePr = githubDetails && refParam === prDiffRef(githubDetails) ? { title: githubDetails.pr.title, body: githubDetails.pr.body } : null;
   const rewriteGuide = guideRun ? null : () => startGuide(repoPath, refParam, sessionId, reviewPick, guidePr);
+  const hasReview = allThreads.length > 0 || reviewedFiles.size > 0 || !!guide;
+  const handleClearReview = useCallback(() => {
+    if (!sessionId) {
+      return;
+    }
+    setMode('files');
+    void clearReview(sessionId);
+  }, [sessionId, setMode]);
 
   /** Opens the chapter holding `path` and scrolls to the file (opening it when `expand`), or to one of its comments. */
   const revealInGuide = useCallback((path: string, threadId?: string, expand = false, line?: Pick<GuideRef, 'line' | 'endLine' | 'side'>) => {
@@ -848,8 +857,8 @@ export function DiffPage(props: DiffPageProps) {
                 comments={{
                   count: threads.length,
                   formatForCopy: () => formatThreadsForCopy(threads, diff, refParam),
-                  onDeleteAll: commentActions.deleteAllThreads,
                 }}
+                onClearReview={reviewsEnabled && sessionId && hasReview ? handleClearReview : undefined}
               />
             )}
             {composerMoved && pendingSelection && (

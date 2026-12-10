@@ -306,6 +306,13 @@ export interface ThreadSnapshot {
   githubCommentId: number | null;
 }
 
+export interface ClearedReview {
+  sessionId: string;
+  threads: ThreadSnapshot[];
+  viewed: ViewedFile[];
+  guide: Guide | null;
+}
+
 export interface NewThread {
   sessionId: string;
   filePath: string;

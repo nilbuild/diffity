@@ -461,6 +461,16 @@ pub struct NewThread {
     pub promoted_from: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearedReview {
+    pub session_id: String,
+    pub threads: Vec<ThreadSnapshot>,
+    pub viewed: Vec<ViewedFile>,
+    #[serde(default)]
+    pub guide: Option<Guide>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewedFile {

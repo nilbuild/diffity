@@ -62,6 +62,7 @@ import type {
   StartChat,
   Thread,
   ThreadSnapshot,
+  ClearedReview,
   ThreadStatus,
   ThreadsChangedPayload,
   TreeEntry,
@@ -204,6 +205,8 @@ export const deleteThread = (threadId: string) => invoke<ThreadSnapshot>('delete
 export const restoreThread = (snapshot: ThreadSnapshot) => invoke<Thread>('restore_thread', { snapshot });
 export const keepThreadOnBranch = (threadId: string) => invoke<void>('keep_thread_on_branch', { threadId });
 export const deleteAllThreads = (sessionId: string) => invoke<void>('delete_all_threads', { sessionId });
+export const clearReview = (sessionId: string) => invoke<ClearedReview>('clear_review', { sessionId });
+export const restoreReview = (cleared: ClearedReview) => invoke<void>('restore_review', { cleared });
 export const setThreadStatus = (threadId: string, status: ThreadStatus, summary?: string | null) =>
   invoke<Thread>('set_thread_status', { threadId, status, summary: summary ?? null });
 export const getPendingReview = (sessionId: string) => invoke<Review | null>('get_pending_review', { sessionId });

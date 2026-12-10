@@ -372,6 +372,8 @@ pub fn run() {
             commands::comments::restore_thread,
             commands::comments::keep_thread_on_branch,
             commands::comments::delete_all_threads,
+            commands::comments::clear_review,
+            commands::comments::restore_review,
             commands::comments::set_thread_status,
             commands::comments::list_viewed,
             commands::comments::get_guide,

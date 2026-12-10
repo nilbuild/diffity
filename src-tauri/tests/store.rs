@@ -1,5 +1,5 @@
 use diffity_desktop_lib::core::store::UpsertOutcome;
-use diffity_desktop_lib::core::types::{AuthorType, NewThread, ReviewState, ReviewVerdict, Severity, Side, ThreadStatus};
+use diffity_desktop_lib::core::types::{AuthorType, Guide, NewThread, ReviewState, ReviewVerdict, Severity, Side, ThreadStatus};
 use diffity_desktop_lib::core::Store;
 
 fn new_thread(session_id: &str, body: &str) -> NewThread {
@@ -598,4 +598,56 @@ fn addressed_threads_stay_open_until_the_reviewer_acts() {
     let t = store.set_thread_status(&t.id, ThreadStatus::Resolved, None).unwrap();
     assert_eq!(t.status, ThreadStatus::Resolved);
     assert_eq!(t.addressed_by, None);
+}
+
+#[test]
+fn clear_review_and_undo() {
+    let store = Store::open_in_memory().unwrap();
+    let s = store.get_or_create_session("/repo", "work").unwrap();
+    let other = store.get_or_create_session("/repo", "staged").unwrap();
+    let kept = store.create_thread(&new_thread(&s.id, "kept")).unwrap();
+    let draft = store.create_thread(&pending_thread(&s.id, "draft")).unwrap();
+    store.create_thread(&new_thread(&other.id, "other")).unwrap();
+    store.set_viewed(&s.id, "a.rs", "h1", Some("blob"), true).unwrap();
+    store.set_viewed(&s.id, "b.rs", "h2", None, true).unwrap();
+    store.set_viewed(&other.id, "a.rs", "h1", None, true).unwrap();
+    let guide = Guide {
+        session_id: s.id.clone(),
+        r#ref: "work".into(),
+        fingerprint: "f".into(),
+        agent_name: "Claude".into(),
+        created_at: "2026-01-01T00:00:00Z".into(),
+        content: serde_json::from_value(serde_json::json!({ "summary": "old", "chapters": [] })).unwrap(),
+    };
+    store.save_guide(&guide).unwrap();
+
+    let cleared = store.clear_review(&s.id).unwrap();
+    assert_eq!(cleared.threads.len(), 2);
+    assert_eq!(cleared.viewed.len(), 2);
+    assert!(cleared.guide.is_some());
+    assert!(store.list_threads(&s.id, None).unwrap().is_empty());
+    assert!(store.list_viewed(&s.id).unwrap().is_empty());
+    assert!(store.get_guide(&s.id).unwrap().is_none());
+    assert_eq!(store.list_threads(&other.id, None).unwrap().len(), 1);
+    assert_eq!(store.list_viewed(&other.id).unwrap().len(), 1);
+    assert!(store.get_pending_review(&s.id).unwrap().is_some());
+
+    store.set_viewed(&s.id, "b.rs", "h3", None, true).unwrap();
+    let mut newer = guide.clone();
+    newer.content.summary = "new".into();
+    store.save_guide(&newer).unwrap();
+
+    store.restore_review(&cleared).unwrap();
+    let threads = store.list_threads(&s.id, None).unwrap();
+    assert_eq!(threads.iter().map(|t| t.id.clone()).collect::<Vec<_>>(), vec![kept.id, draft.id.clone()]);
+    let restored_draft = threads.iter().find(|t| t.id == draft.id).unwrap();
+    assert!(restored_draft.comments[0].pending);
+    let viewed = store.list_viewed(&s.id).unwrap();
+    assert_eq!(viewed.len(), 2);
+    assert_eq!(viewed[0].blob_id.as_deref(), Some("blob"));
+    assert_eq!(viewed[1].content_hash, "h3");
+    assert_eq!(store.get_guide(&s.id).unwrap().unwrap().content.summary, "new");
+
+    store.restore_review(&cleared).unwrap();
+    assert_eq!(store.list_threads(&s.id, None).unwrap().len(), 2);
 }
