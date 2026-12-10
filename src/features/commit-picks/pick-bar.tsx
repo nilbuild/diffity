@@ -52,7 +52,10 @@ export function PickBar() {
       <button type="button" onClick={() => clearPicks(nav.repoPath)} className={cn(buttonGhost, 'h-7 px-2 text-xs')}>
         Clear
       </button>
-      <button type="button" onClick={() => openRuns(nav.navigate, nav.repoPath, refs, refs[0])} className={cn(buttonPrimary, 'text-xs')}>
+      <button type="button" onClick={() => {
+          openRuns(nav.navigate, nav.repoPath, refs, refs[0]);
+          clearPicks(nav.repoPath);
+        }} className={cn(buttonPrimary, 'text-xs')}>
         View changes
       </button>
     </div>
