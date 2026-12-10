@@ -435,6 +435,7 @@ function RunTurn(props: { repoPath: string; viewRef: string; chat: Chat | null; 
   return (
     <div className="flex flex-col gap-2.5 px-3 py-2.5 rounded-lg border border-border bg-bg-secondary">
       <div className="flex items-center gap-1.5 h-6 text-text-secondary">
+        {running && <Spinner className="shrink-0 text-claude" />}
         <span className="min-w-0 truncate font-medium text-text">{runTitle(chat, live?.actionKind ?? 'review')}</span>
         <span aria-hidden className="text-text-muted">·</span>
         <span className="shrink-0 text-text-muted">{agent}</span>
