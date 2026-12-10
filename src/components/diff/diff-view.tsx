@@ -10,6 +10,7 @@ import { cn } from '../../lib/cn';
 import { deferReason, getRowCount, sliceRowCount } from '../../lib/diff-utils';
 import { loadAllHeldBackFiles, useLargeDiff } from '../../lib/large-diff';
 import { DiffContextHeader } from '../layout/diff-context-bar';
+import { RunTabs } from '../../features/commit-picks/run-tabs';
 import { GeneralComments } from '../comments/general-comments';
 import { OtherViewThreads, OutsideThreads, threadsOutside } from '../comments/outside-threads';
 import { useHighlighter, type CodeHighlighter } from '../../hooks/use-highlighter';
@@ -466,6 +467,7 @@ export function DiffView(props: DiffViewProps) {
       className="flex-1 overflow-y-auto pb-12"
     >
       <div ref={headerRef} className="flex flex-col gap-4 px-5 pt-4 empty:hidden">
+        {baseRef && <RunTabs diffRef={baseRef} />}
         {baseRef && <DiffContextHeader diffRef={baseRef} />}
         {stillHeldBack.length > 0 && <LargeDiffNotice files={stillHeldBack} />}
       {commentsEnabled && (
