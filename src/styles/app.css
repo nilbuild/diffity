@@ -72,6 +72,8 @@
   --color-active: rgba(16, 24, 40, 0.085);
   --color-selected: rgba(16, 24, 40, 0.075);
   --color-focus: #8b95a1;
+  --color-selection: #b6d7ff;
+  --color-selection-text: #15181c;
 
   --shadow-sticky: 0 1px 0 var(--color-border);
   --shadow-md: 0 2px 8px rgba(140, 149, 159, 0.12);
@@ -163,6 +165,8 @@
   --color-active: rgba(255, 255, 255, 0.1);
   --color-selected: rgba(255, 255, 255, 0.085);
   --color-focus: #62626c;
+  --color-selection: #2f4f7a;
+  --color-selection-text: #f4f6f8;
 
   --shadow-sticky: 0 1px 0 var(--color-border);
   --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.5);
@@ -192,6 +196,11 @@
   --color-diff-added: #58a6ff;
   --color-diff-deleted: #f0883e;
   --color-diff-renamed: #a371f7;
+}
+
+::selection {
+  background-color: var(--color-selection);
+  color: var(--color-selection-text);
 }
 
 :root {
