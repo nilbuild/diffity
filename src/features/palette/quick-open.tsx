@@ -7,7 +7,8 @@ import { create } from 'zustand';
 import { toast } from 'sonner';
 import { cn } from '../../lib/cn';
 import * as tauri from '../../lib/tauri';
-import { modKey } from '../../lib/platform';
+import { hasNativeTabs, modKey } from '../../lib/platform';
+import { openInFor, type OpenIn } from '../../lib/window';
 import { openRepoAt, shortPath, useRecentRepos } from '../welcome/recent-repos';
 import { findLocalClone, parsePrUrl, pickFolder } from '../welcome/open-repo';
 import { Spinner } from '../../components/icons/spinner';
@@ -200,7 +201,7 @@ function QuickOpenBody() {
     await openRepoAt(resolved.repoRoot, navigate);
   };
 
-  const openPr = async (url: string, newWindow = false) => {
+  const openPr = async (url: string, openIn: OpenIn = 'here') => {
     const pr = parsePrUrl(url);
     if (!pr) {
       return;
@@ -208,7 +209,7 @@ function QuickOpenBody() {
     const local = await findLocalClone(recent.repos.map((repo) => repo.path), pr);
     if (local) {
       closeQuickOpen();
-      await openRepoAt(local, navigate, { newWindow, extra: { pr: url.trim() } });
+      await openRepoAt(local, navigate, { openIn, extra: { pr: url.trim() } });
       return;
     }
     setClone({ url: `https://github.com/${pr.owner}/${pr.repo}`, prNumber: pr.number });
@@ -396,7 +397,7 @@ function QuickOpenBody() {
       event.preventDefault();
       const item = inboxItems[active];
       if (item) {
-        void openPr(item.pr.url, event.metaKey || event.ctrlKey);
+        void openPr(item.pr.url, openInFor(event));
       }
       return true;
     }
@@ -521,7 +522,7 @@ function QuickOpenBody() {
               active={active}
               clones={clones}
               onHover={setActive}
-              onOpen={(item, newWindow) => void openPr(item.pr.url, newWindow)}
+              onOpen={(item, openIn) => void openPr(item.pr.url, openIn)}
             />
           </div>
         ) : (
@@ -559,7 +560,7 @@ function QuickOpenBody() {
             <kbd className="font-sans text-[11px] text-text-muted"><KeyLabel keys={chord('O', { shift: true })} /></kbd>
           </button>
           {showInbox && inbox.signedIn
-            ? <span className="ml-auto pr-2 inline-flex items-center gap-1"><KeyLabel keys="↵" /> opens · <KeyLabel keys={`${modKey}↵`} /> new window · Tab next group</span>
+            ? <span className="ml-auto pr-2 inline-flex items-center gap-1"><KeyLabel keys="↵" /> opens · {hasNativeTabs ? <><KeyLabel keys={`${modKey}↵`} /> new tab · <KeyLabel keys={`⌥${modKey}↵`} /> new window ·</> : <><KeyLabel keys={`${modKey}↵`} /> new window ·</>} Tab next group</span>
             : <span className="ml-auto pr-2">Tab completes · → enters · ⌫ goes up · <GitHubIcon size={10} className="inline -mt-px" /> URLs clone</span>}
         </div>
       </div>

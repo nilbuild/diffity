@@ -5,7 +5,9 @@ import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import { toast } from 'sonner';
 import * as tauri from '../lib/tauri';
-import { clickModKey, isTauri, modKey } from '../lib/platform';
+import { clickModKey, hasNativeTabs, isTauri, modKey } from '../lib/platform';
+import { openInFor, type OpenIn } from '../lib/window';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { setRepoPath } from '../lib/api';
 import type { RecentRepo } from '../lib/types';
 import { findLocalClone, isCloneOf, parsePrUrl, pickFolder } from '../features/welcome/open-repo';
@@ -75,6 +77,9 @@ export function WelcomePage() {
   useEffect(() => {
     setRepoPath(null);
     document.title = 'Diffity';
+    if (isTauri) {
+      getCurrentWindow().setTitle('Diffity').catch(() => undefined);
+    }
   }, []);
 
   useEffect(() => {
@@ -84,7 +89,7 @@ export function WelcomePage() {
     hideStaticSplash();
   }, [deciding]);
 
-  const openRepo = (path: string, newWindow = false, extra?: Record<string, string>) => openRepoAt(path, navigate, { newWindow, extra });
+  const openRepo = (path: string, openIn: OpenIn = 'here', extra?: Record<string, string>) => openRepoAt(path, navigate, { openIn, extra });
 
 
 
@@ -167,7 +172,7 @@ export function WelcomePage() {
 interface RecentListProps {
   repos: RecentRepo[];
   loading: boolean;
-  onOpen: (path: string, newWindow?: boolean) => void;
+  onOpen: (path: string, openIn?: OpenIn) => void;
   onRemove: (path: string) => void;
 }
 
@@ -285,16 +290,16 @@ function RecentList(props: RecentListProps) {
   );
 }
 
-function RecentRow(props: { repo: RecentRepo; onOpen: (path: string, newWindow?: boolean) => void; onRemove: (path: string) => void }) {
+function RecentRow(props: { repo: RecentRepo; onOpen: (path: string, openIn?: OpenIn) => void; onRemove: (path: string) => void }) {
   const { repo, onOpen, onRemove } = props;
   const opening = useOpening((state) => state.target?.path === repo.path);
 
   return (
     <li className={cn('group relative flex items-center rounded-md hover:bg-hover transition-colors', opening && 'bg-selected')}>
       <button
-        onClick={(event) => onOpen(repo.path, event.metaKey || event.ctrlKey)}
+        onClick={(event) => onOpen(repo.path, openInFor(event))}
         className="flex flex-1 min-w-0 items-center gap-3 h-11 px-2 text-left cursor-pointer"
-        title={`${repo.path}\n${clickModKey}-click to open in a new window`}
+        title={hasNativeTabs ? `${repo.path}\n${clickModKey}-click opens a new tab, ⌥${clickModKey}-click a new window` : `${repo.path}\n${clickModKey}-click to open in a new window`}
       >
         <RepoBadge name={repo.name} path={repo.path} className="w-7 h-7 rounded-lg text-[11px]" />
         <span className="min-w-0 flex-1">
@@ -398,7 +403,7 @@ function CloneForm(props: { onCloned: (path: string) => void }) {
   );
 }
 
-function PrUrlForm(props: { recent: RecentRepo[]; onOpen: (path: string, newWindow?: boolean, extra?: Record<string, string>) => Promise<void> }) {
+function PrUrlForm(props: { recent: RecentRepo[]; onOpen: (path: string, openIn?: OpenIn, extra?: Record<string, string>) => Promise<void> }) {
   const { recent, onOpen } = props;
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
@@ -414,7 +419,7 @@ function PrUrlForm(props: { recent: RecentRepo[]; onOpen: (path: string, newWind
     try {
       const local = await findLocalClone(recent.map((repo) => repo.path), pr);
       if (local) {
-        await onOpen(local, false, { pr: url.trim() });
+        await onOpen(local, 'here', { pr: url.trim() });
         return;
       }
       setAskClone(pr);
@@ -434,7 +439,7 @@ function PrUrlForm(props: { recent: RecentRepo[]; onOpen: (path: string, newWind
     try {
       const path = await tauri.gitClone(parent, `https://github.com/${pr.owner}/${pr.repo}`);
       toast.success('Cloned', { id, description: path });
-      await onOpen(path, false, { pr: url.trim() });
+      await onOpen(path, 'here', { pr: url.trim() });
     } catch (error) {
       toast.error('Could not clone', { id, description: tauri.errorMessage(error) });
     } finally {
@@ -454,7 +459,7 @@ function PrUrlForm(props: { recent: RecentRepo[]; onOpen: (path: string, newWind
     }
     setBusy(true);
     try {
-      await onOpen(path, false, { pr: url.trim() });
+      await onOpen(path, 'here', { pr: url.trim() });
     } finally {
       setBusy(false);
     }

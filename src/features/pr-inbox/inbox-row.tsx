@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { toast } from 'sonner';
 import { cn } from '../../lib/cn';
-import { clickModKey } from '../../lib/platform';
+import { openInFor, type OpenIn } from '../../lib/window';
+import { OpenElsewhereItems } from '../../components/layout/open-elsewhere-items';
 import * as tauri from '../../lib/tauri';
-import { CommentIcon, CopyIcon, ExternalLinkIcon, GitHubIcon, GitPullRequestIcon } from '../../components/ui/icon';
+import { CommentIcon, CopyIcon, GitHubIcon, GitPullRequestIcon } from '../../components/ui/icon';
 import { ContextMenu, MenuItem, MenuSeparator } from '../../components/ui/popover';
 import { ChecksStatus, PrStateIcon } from '../pr/pr-meta';
 import { reviewLabel, shortAgo, type InboxItem } from './inbox';
@@ -20,7 +21,7 @@ interface InboxRowProps {
   item: InboxItem;
   localPath?: string;
   active?: boolean;
-  onOpen: (newWindow: boolean) => void;
+  onOpen: (openIn: OpenIn) => void;
   onHover?: () => void;
 }
 
@@ -41,7 +42,7 @@ export function InboxRow(props: InboxRowProps) {
       <button
         data-active={active || menu !== null}
         onMouseMove={onHover}
-        onClick={(event) => onOpen(event.metaKey || event.ctrlKey)}
+        onClick={(event) => onOpen(openInFor(event))}
         onContextMenu={(event) => {
           event.preventDefault();
           onHover?.();
@@ -80,8 +81,8 @@ export function InboxRow(props: InboxRowProps) {
         </span>
       </button>
       <ContextMenu position={menu} onClose={() => setMenu(null)} width={260} className="z-[90]">
-        <MenuItem icon={<GitPullRequestIcon size="sm" />} label={folder ? `Open in ${folder}` : 'Open'} onSelect={run(() => onOpen(false))} />
-        <MenuItem icon={<ExternalLinkIcon size="sm" />} label="Open in new window" hint={`${clickModKey}-click`} onSelect={run(() => onOpen(true))} />
+        <MenuItem icon={<GitPullRequestIcon size="sm" />} label={folder ? `Open in ${folder}` : 'Open'} onSelect={run(() => onOpen('here'))} />
+        <OpenElsewhereItems onOpen={(openIn) => run(() => onOpen(openIn))()} />
         <MenuSeparator />
         <MenuItem
           icon={<GitHubIcon size="sm" />}

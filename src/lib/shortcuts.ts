@@ -1,4 +1,4 @@
-import { isMac } from './platform';
+import { hasNativeTabs, isMac } from './platform';
 
 export interface Shortcut {
   /** Set when another surface (the ⌘K palette) prints this key beside its own row. */
@@ -49,7 +49,8 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       { id: 'go-home', label: 'Home: history and what to review', keys: [chord('H', { shift: true })] },
       { label: 'Switch to project 1 to 9', keys: [chord('1–9')] },
       { label: 'Previous or next project', keys: [chord('[', { shift: true }), chord(']', { shift: true })] },
-      { label: 'Open a project in a new window', keys: [`${isMac ? '⌘' : 'Ctrl+'}Click`] },
+      ...(hasNativeTabs ? [{ label: 'Open a project in a new tab', keys: ['⌘Click'] }] : []),
+      { label: 'Open a project in a new window', keys: [hasNativeTabs ? '⌥⌘Click' : `${isMac ? '⌘' : 'Ctrl+'}Click`] },
     ],
   },
   {

@@ -6,6 +6,7 @@ import { Spinner } from '../../components/icons/spinner';
 import { INBOX_GROUPS, shortAgo, type InboxGroup, type InboxItem } from './inbox';
 import { InboxRow } from './inbox-row';
 import type { usePrInbox } from './use-pr-inbox';
+import type { OpenIn } from '../../lib/window';
 
 interface OpenTabsProps {
   mode: 'projects' | 'prs';
@@ -108,7 +109,7 @@ interface InboxListProps {
   active: number;
   clones: Map<string, string>;
   onHover: (index: number) => void;
-  onOpen: (item: InboxItem, newWindow: boolean) => void;
+  onOpen: (item: InboxItem, openIn: OpenIn) => void;
 }
 
 export function InboxList(props: InboxListProps) {
@@ -155,7 +156,7 @@ export function InboxList(props: InboxListProps) {
               localPath={clones.get(item.pr.repo.toLowerCase())}
               active={index === active}
               onHover={() => onHover(index)}
-              onOpen={(newWindow) => onOpen(item, newWindow)}
+              onOpen={(openIn) => onOpen(item, openIn)}
             />
           </div>
         );

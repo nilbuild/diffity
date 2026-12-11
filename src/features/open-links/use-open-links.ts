@@ -3,7 +3,7 @@ import { useNavigate, type NavigateFunction } from 'react-router';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { isTauri } from '../../lib/platform';
 import { isBareLaunch, launchDecided, resumeLastProject, useLaunch } from '../../lib/launch';
-import { NAVIGATE_EVENT } from '../../lib/window';
+import { NAVIGATE_EVENT, type OpenIn } from '../../lib/window';
 import * as tauri from '../../lib/tauri';
 import type { OpenRequest } from '../../lib/types';
 import { openRepoAt } from '../welcome/recent-repos';
@@ -11,11 +11,11 @@ import { findLocalClone, parsePrUrl } from '../welcome/open-repo';
 import { openQuickOpenWith } from '../palette/quick-open';
 
 /** The repository the link came from when it is the pull request's, else a recent clone, else ⌘O offers to clone it. */
-export async function openPullRequest(pr: string, path: string | null, newWindow: boolean, navigate: NavigateFunction) {
+export async function openPullRequest(pr: string, path: string | null, openIn: OpenIn, navigate: NavigateFunction) {
   const parsed = parsePrUrl(pr);
   if (!parsed) {
     if (path) {
-      await openRepoAt(path, navigate, { newWindow, extra: { pr } });
+      await openRepoAt(path, navigate, { openIn, extra: { pr } });
     }
     return;
   }
@@ -26,13 +26,13 @@ export async function openPullRequest(pr: string, path: string | null, newWindow
     openQuickOpenWith(pr);
     return;
   }
-  await openRepoAt(local, navigate, { newWindow, extra: { pr } });
+  await openRepoAt(local, navigate, { openIn, extra: { pr } });
 }
 
 async function openRequest(request: OpenRequest, navigate: NavigateFunction) {
-  const newWindow = request.newWindow;
+  const openIn: OpenIn = request.newWindow ? 'window' : 'here';
   if (request.pr) {
-    await openPullRequest(request.pr, request.path, newWindow, navigate);
+    await openPullRequest(request.pr, request.path, openIn, navigate);
     return;
   }
   if (!request.path) {
@@ -40,7 +40,7 @@ async function openRequest(request: OpenRequest, navigate: NavigateFunction) {
   }
   if (request.view === 'files') {
     const extra: Record<string, string> = request.file ? { path: request.file, type: 'file' } : {};
-    await openRepoAt(request.path, navigate, { newWindow, extra, page: 'tree' });
+    await openRepoAt(request.path, navigate, { openIn, extra, page: 'tree' });
     return;
   }
   const extra: Record<string, string> = {};
@@ -50,7 +50,7 @@ async function openRequest(request: OpenRequest, navigate: NavigateFunction) {
   if (request.file) {
     extra.file = request.file;
   }
-  await openRepoAt(request.path, navigate, { newWindow, extra });
+  await openRepoAt(request.path, navigate, { openIn, extra });
 }
 
 /** The launch check runs once per page load (React runs effects twice in development). */

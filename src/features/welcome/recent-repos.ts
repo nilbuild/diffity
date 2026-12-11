@@ -3,7 +3,7 @@ import type { NavigateFunction } from 'react-router';
 import { toast } from 'sonner';
 import * as tauri from '../../lib/tauri';
 import { queryClient } from '../../lib/query-client';
-import { openRepoInNewWindow, repoRoute, type RepoPage } from '../../lib/window';
+import { openRepoInNewWindow, repoRoute, type OpenIn, type RepoPage } from '../../lib/window';
 import { beginOpening, endOpening, setOpeningStep } from '../../lib/opening';
 
 const HIDDEN_KEY = 'welcome.hiddenRepos';
@@ -94,8 +94,9 @@ function landingPage(extra?: Record<string, string>): RepoPage {
   return extra && Object.keys(extra).length > 0 ? 'diff' : 'overview';
 }
 
-export async function openRepoAt(path: string, navigate: NavigateFunction, options?: { newWindow?: boolean; extra?: Record<string, string>; page?: RepoPage }) {
-  if (!options?.newWindow) {
+export async function openRepoAt(path: string, navigate: NavigateFunction, options?: { openIn?: OpenIn; extra?: Record<string, string>; page?: RepoPage }) {
+  const openIn = options?.openIn ?? 'here';
+  if (openIn === 'here') {
     beginOpening(path);
   }
   try {
@@ -107,12 +108,12 @@ export async function openRepoAt(path: string, navigate: NavigateFunction, optio
       });
       return;
     }
-    if (!options?.newWindow) {
+    if (openIn === 'here') {
       setOpeningStep('Reading changes');
     }
     const page = options?.page ?? landingPage(options?.extra);
-    if (options?.newWindow) {
-      await openRepoInNewWindow(info.path, options.extra, page);
+    if (openIn !== 'here') {
+      await openRepoInNewWindow(info.path, options?.extra, page, openIn === 'tab');
       return;
     }
     void unhideRepo(info.path);

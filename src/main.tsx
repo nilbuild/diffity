@@ -5,6 +5,7 @@ import { isTauri, shouldUseMockApi } from './lib/platform';
 import { blockNativeContextMenu } from './lib/native-context-menu';
 import { countLaunch } from './features/feedback/star';
 import { showWindow } from './lib/window';
+import { installNativeTabs } from './lib/native-tabs';
 import '@fontsource-variable/inter';
 import './styles/app.css';
 import './lib/diff-palette';
@@ -20,6 +21,7 @@ async function bootstrap() {
   }
   if (isTauri) {
     blockNativeContextMenu();
+    installNativeTabs();
   }
   if (!isTauri || (await import('@tauri-apps/api/window')).getCurrentWindow().label === 'main') {
     countLaunch();

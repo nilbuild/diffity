@@ -17,6 +17,7 @@ import { useRepoTasks, useTaskForPath } from '../../features/tasks/tasks';
 import { TaskMenu } from '../../features/tasks/task-menu';
 import { RepoBadge } from '../../features/welcome/repo-badge';
 import { openNewTask } from '../../features/tasks/new-task-store';
+import { useNativeTabBar } from '../../lib/native-tabs';
 
 interface TitleBarProps {
   children: ReactNode;
@@ -77,15 +78,17 @@ function SidebarToggle() {
 export function TitleBar(props: TitleBarProps) {
   const { children, className, sidebarToggle = true } = props;
   const insideRail = useInsideRail();
+  const tabBar = useNativeTabBar();
+  const buttonsInRow = hasOverlayTitleBar && !tabBar;
 
   return (
     <div
       data-tauri-drag-region
       className={cn(
         '@container/titlebar flex items-center gap-2 h-11 shrink-0 min-w-0 pr-2.5 bg-frame font-sans text-[13px] select-none',
-        hasOverlayTitleBar && !insideRail && 'pl-[86px]',
-        insideRail && (hasOverlayTitleBar ? (sidebarToggle ? 'pl-[26px]' : 'pl-[34px]') : 'pl-2'),
-        !hasOverlayTitleBar && !insideRail && 'pl-3',
+        buttonsInRow && !insideRail && 'pl-[86px]',
+        insideRail && (buttonsInRow ? (sidebarToggle ? 'pl-[26px]' : 'pl-[34px]') : 'pl-2'),
+        !buttonsInRow && !insideRail && 'pl-3',
         className,
       )}
     >

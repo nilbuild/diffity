@@ -4,7 +4,9 @@ import { toast } from 'sonner';
 import { cn } from '../../lib/cn';
 import { repoBase, useRepoNav } from '../../hooks/use-repo';
 import { openSettings, openShortcuts, openWhatsNew } from '../../lib/ui-store';
-import { clickModKey, fileManagerName, modKey } from '../../lib/platform';
+import { fileManagerName, modKey } from '../../lib/platform';
+import { openInFor, type OpenIn } from '../../lib/window';
+import { OpenElsewhereItems } from './open-elsewhere-items';
 import { openRepoAt, shortPath, useRecentRepos } from '../../features/welcome/recent-repos';
 import { repoInitials, useProjectInitials } from '../../features/welcome/repo-badge';
 import { assignColors, colorStyle, setProjectColor, useProjectColor } from '../../features/welcome/project-colors';
@@ -18,7 +20,7 @@ import { useBusyRepoPaths, useClaude } from '../../features/claude/claude-runner
 import { parentPathOf, useAllTasks } from '../../features/tasks/tasks';
 import { useOpening } from '../../lib/opening';
 import { switchToProject } from '../../features/welcome/resume';
-import { ArrowDownIcon, ArrowUpIcon, CopyIcon, EditorIcon, ExternalLinkIcon, FoldIcon, FolderOpenIcon, LinkIcon, PencilIcon, PlusIcon, RevealIcon, SettingsIcon, TerminalIcon, HelpIcon, CommentIcon, BugIcon, StarIcon, InfoIcon, KeyboardIcon, UnfoldIcon, XIcon } from '../ui/icon';
+import { ArrowDownIcon, ArrowUpIcon, CopyIcon, EditorIcon, FoldIcon, FolderOpenIcon, LinkIcon, PencilIcon, PlusIcon, RevealIcon, SettingsIcon, TerminalIcon, HelpIcon, CommentIcon, BugIcon, StarIcon, InfoIcon, KeyboardIcon, UnfoldIcon, XIcon } from '../ui/icon';
 import { ContextMenu, MenuItem, MenuLabel, MenuSeparator, Popover, useMenu } from '../ui/popover';
 import { openFeedback } from '../../features/feedback/feedback-dialog';
 import { starDiffity } from '../../features/feedback/star-prompt';
@@ -182,7 +184,7 @@ interface ProjectTileProps {
   /** The gap where the dragged tile will land. */
   placeholder: boolean;
   onPointerDown: (event: React.PointerEvent<HTMLButtonElement>, index: number) => void;
-  onOpen: (newWindow: boolean) => void;
+  onOpen: (openIn: OpenIn) => void;
   onMenu: (at: { x: number; y: number }) => void;
   /** This tile's menu is open: the tile stays marked so it's clear what the menu is for. */
   menuTarget: boolean;
@@ -216,7 +218,7 @@ function ProjectTile(props: ProjectTileProps) {
       <button
         style={colorStyle(color)}
         onPointerDown={(event) => onPointerDown(event, index)}
-        onClick={(event) => onOpen(event.metaKey || event.ctrlKey)}
+        onClick={(event) => onOpen(openInFor(event))}
         onContextMenu={(event) => {
           event.preventDefault();
           const rect = event.currentTarget.getBoundingClientRect();
@@ -521,13 +523,13 @@ function ActivityRail() {
     });
   };
 
-  const openProject = useCallback((path: string, newWindow = false) => {
-    if (path === currentPath && !newWindow) {
+  const openProject = useCallback((path: string, openIn: OpenIn = 'here') => {
+    if (path === currentPath && openIn === 'here') {
       navigate(`${repoBase(path)}/overview`);
       return;
     }
-    if (newWindow) {
-      void openRepoAt(path, navigate, { newWindow });
+    if (openIn !== 'here') {
+      void openRepoAt(path, navigate, { openIn });
       return;
     }
     void switchToProject(path, navigate);
@@ -725,7 +727,7 @@ function ActivityRail() {
       dragging={ghost}
       placeholder={!ghost && path === draggedPath}
       onPointerDown={handlePointerDown}
-      onOpen={(newWindow) => openProject(path, newWindow)}
+      onOpen={(openIn) => openProject(path, openIn)}
       onMenu={(at) => setMenu({ path, at })}
       menuTarget={menu?.path === path || picker?.path === path || editingPath === path}
       menusOpen={quiet}
@@ -853,7 +855,7 @@ function ActivityRail() {
             index={projects.indexOf(menu.path)}
             count={projects.length}
             onClose={() => setMenu(null)}
-            onOpen={(newWindow) => openProject(menu.path, newWindow)}
+            onOpen={(openIn) => openProject(menu.path, openIn)}
             onMove={(delta) => move(menu.path, projects.indexOf(menu.path) + delta)}
             onRemove={() => removeProject(menu.path)}
             group={groupOf(groups, menu.path)}
@@ -1063,7 +1065,7 @@ function ProjectMenuItems(props: {
   index: number;
   count: number;
   onClose: () => void;
-  onOpen: (newWindow: boolean) => void;
+  onOpen: (openIn: OpenIn) => void;
   onMove: (delta: number) => void;
   onRemove: () => void;
   group: ProjectGroup | null;
@@ -1082,8 +1084,8 @@ function ProjectMenuItems(props: {
   return (
     <>
       <MenuLabel>{repoName(path)}</MenuLabel>
-      <MenuItem icon={<FolderOpenIcon size="sm" />} label="Open" disabled={current} onSelect={run(() => onOpen(false))} />
-      <MenuItem icon={<ExternalLinkIcon size="sm" />} label="Open in new window" hint={`${clickModKey}-click`} onSelect={run(() => onOpen(true))} />
+      <MenuItem icon={<FolderOpenIcon size="sm" />} label="Open" disabled={current} onSelect={run(() => onOpen('here'))} />
+      <OpenElsewhereItems onOpen={(openIn) => run(() => onOpen(openIn))()} />
       <MenuSeparator />
       <MenuItem icon={<RevealIcon size="sm" />} label={`Reveal in ${fileManagerName}`} onSelect={run(() => { revealItemInDir(path).catch(() => undefined); })} />
       <MenuItem

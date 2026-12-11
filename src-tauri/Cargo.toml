@@ -106,7 +106,7 @@ tauri-plugin-notification = { version = "2.5.0", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6.4", optional = true }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSResponder", "NSView", "NSWindow", "NSButton", "NSControl", "std"], optional = true }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSResponder", "NSView", "NSWindow", "NSButton", "NSControl", "NSGraphics", "NSWindowTabGroup", "std"], optional = true }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFRunLoop", "std"], optional = true }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSGeometry", "NSNotification", "NSString", "std"], optional = true }
 

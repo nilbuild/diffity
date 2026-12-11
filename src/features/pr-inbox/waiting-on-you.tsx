@@ -38,7 +38,7 @@ export function WaitingOnYou() {
               key={item.pr.url}
               item={item}
               localPath={clones.get(item.pr.repo.toLowerCase())}
-              onOpen={(newWindow) => void openPullRequest(item.pr.url, null, newWindow, navigate)}
+              onOpen={(openIn) => void openPullRequest(item.pr.url, null, openIn, navigate)}
             />
           ))}
         </div>

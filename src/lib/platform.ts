@@ -11,6 +11,7 @@ export const isLinux = !isMac && typeof navigator !== 'undefined' && /Linux/.tes
 export const modKey = isMac ? '⌘' : 'Ctrl+';
 /** The key held for a modified click: `⌘-click`, or `Ctrl-click`. */
 export const clickModKey = isMac ? '⌘' : 'Ctrl';
+export const hasNativeTabs = isMac && isTauri;
 /** The file manager's name in "Reveal in …". */
 export const fileManagerName = isMac ? 'Finder' : 'File Manager';
 /** Where the GitHub token is stored: the macOS keychain, or the Secret Service (GNOME Keyring, KWallet). */

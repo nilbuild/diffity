@@ -33,9 +33,14 @@ use objc2_core_foundation::{
     kCFRunLoopCommonModes, CFIndex, CFRetained, CFRunLoop, CFRunLoopActivity, CFRunLoopObserver,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName, NSPoint, NSRect, NSSize};
+use tauri::{Emitter, EventTarget, Manager};
 
 /// Matches `h-11` on `TitleBar` and the welcome screen's top bar.
 pub const TITLEBAR_HEIGHT: f64 = 44.0;
+
+const TABBED_TITLEBAR_HEIGHT: f64 = 28.0;
+
+const TABBED_BUTTONS_LEFT: f64 = 8.0;
 
 /// Distance between the buttons' left edges.
 const BUTTON_STRIDE: f64 = 20.0;
@@ -50,6 +55,9 @@ pub struct Ivars {
     busy: Cell<bool>,
     dirty: Cell<bool>,
     observed: RefCell<Vec<Retained<NSView>>>,
+    tabbed: Cell<bool>,
+    inset: Cell<f64>,
+    on_tabbed: Box<dyn Fn(bool)>,
 }
 
 define_class!(
@@ -82,6 +90,7 @@ unsafe extern "C-unwind" fn before_commit(
 ) {
     let all: Vec<_> = INSTALLED.with(|installed| installed.borrow().values().cloned().collect());
     for lights in all {
+        lights.track_tab_bar();
         lights.arrange();
     }
 }
@@ -110,12 +119,15 @@ fn observe_run_loop() {
 }
 
 impl TrafficLights {
-    fn new(mtm: MainThreadMarker, window: &NSWindow) -> Retained<Self> {
+    fn new(mtm: MainThreadMarker, window: &NSWindow, on_tabbed: Box<dyn Fn(bool)>) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             window: Weak::new(window),
             busy: Cell::new(false),
             dirty: Cell::new(false),
             observed: RefCell::new(Vec::new()),
+            tabbed: Cell::new(false),
+            inset: Cell::new(0.0),
+            on_tabbed,
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -140,7 +152,7 @@ impl TrafficLights {
             if buttons.len() != 3 {
                 break;
             }
-            place(self.mtm(), &window, &buttons);
+            place(self.mtm(), &window, &buttons, ivars.tabbed.get());
             self.observe_views(&buttons);
         }
         ivars.dirty.set(false);
@@ -177,9 +189,84 @@ impl TrafficLights {
         *observed = views;
     }
 
+    fn track_tab_bar(&self) {
+        let ivars = self.ivars();
+        let Some(window) = ivars.window.load() else {
+            return;
+        };
+        let tabbed = window.tabGroup().is_some_and(|group| group.isTabBarVisible());
+        let inset = if tabbed { tab_bar_inset(&window) } else { 0.0 };
+        if tabbed || ivars.inset.get() > 0.0 {
+            inset_webview(&window, inset);
+        }
+        ivars.inset.set(inset);
+        if ivars.tabbed.replace(tabbed) == tabbed {
+            return;
+        }
+        if tabbed {
+            keep_focus_in_page(&window);
+        }
+        ivars.dirty.set(true);
+        (ivars.on_tabbed)(tabbed);
+    }
+
     fn observe(&self, center: &NSNotificationCenter, name: &NSNotificationName, object: Option<&AnyObject>) {
         unsafe { center.addObserver_selector_name_object(self, sel!(relayout:), Some(name), object) };
     }
+}
+
+fn webview(window: &NSWindow) -> Option<Retained<NSView>> {
+    let content = window.contentView()?;
+    let class = objc2::runtime::AnyClass::get(c"WKWebView")?;
+    let mut pending = vec![content];
+    while let Some(view) = pending.pop() {
+        let is_webview: bool = unsafe { msg_send![&*view, isKindOfClass: class] };
+        if is_webview {
+            return Some(view);
+        }
+        pending.extend(view.subviews().iter());
+    }
+    None
+}
+
+fn keep_focus_in_page(window: &NSWindow) {
+    if let Some(view) = webview(window) {
+        unsafe { view.setNextKeyView(Some(&view)) };
+    }
+}
+
+fn tab_bar_inset(window: &NSWindow) -> f64 {
+    let frame = window.frame();
+    let layout = window.contentLayoutRect();
+    (frame.size.height - (layout.origin.y + layout.size.height)).clamp(0.0, frame.size.height / 2.0)
+}
+
+fn inset_webview(window: &NSWindow, inset: f64) {
+    let Some(view) = webview(window) else {
+        return;
+    };
+    let Some(parent) = (unsafe { view.superview() }) else {
+        return;
+    };
+    let bounds = parent.bounds();
+    let top = if parent.isFlipped() { inset } else { 0.0 };
+    let wanted = NSRect::new(
+        NSPoint::new(bounds.origin.x, bounds.origin.y + top),
+        NSSize::new(bounds.size.width, (bounds.size.height - inset).max(0.0)),
+    );
+    if !rect_eq(view.frame(), wanted) {
+        view.setFrame(wanted);
+    }
+}
+
+fn tabbed_row(mtm: MainThreadMarker) -> f64 {
+    let content = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(100.0, 100.0));
+    let frame = NSWindow::frameRectForContentRect_styleMask(content, NSWindowStyleMask::Titled, mtm);
+    let row = frame.size.height - content.size.height;
+    if (20.0..=60.0).contains(&row) {
+        return row;
+    }
+    TABBED_TITLEBAR_HEIGHT
 }
 
 fn buttons(window: &NSWindow) -> Vec<Retained<NSButton>> {
@@ -193,7 +280,7 @@ fn buttons(window: &NSWindow) -> Vec<Retained<NSButton>> {
     .collect()
 }
 
-fn place(mtm: MainThreadMarker, window: &NSWindow, buttons: &[Retained<NSButton>]) {
+fn place(mtm: MainThreadMarker, window: &NSWindow, buttons: &[Retained<NSButton>], tabbed: bool) {
     if window.styleMask().contains(NSWindowStyleMask::FullScreen) {
         return;
     }
@@ -213,9 +300,11 @@ fn place(mtm: MainThreadMarker, window: &NSWindow, buttons: &[Retained<NSButton>
         }
     }
 
-    let margin = (TITLEBAR_HEIGHT - size.height) / 2.0;
+    let row = if tabbed { tabbed_row(mtm) } else { TITLEBAR_HEIGHT };
+    let left = if tabbed { TABBED_BUTTONS_LEFT } else { BUTTONS_LEFT };
+    let margin = (row - size.height) / 2.0;
     let in_window = NSRect::new(
-        NSPoint::new(BUTTONS_LEFT, window_height - margin - size.height),
+        NSPoint::new(left, window_height - margin - size.height),
         NSSize::new(BUTTON_STRIDE * (buttons.len() - 1) as f64 + size.width, size.height),
     );
     contain(&titlebar, in_window);
@@ -224,7 +313,7 @@ fn place(mtm: MainThreadMarker, window: &NSWindow, buttons: &[Retained<NSButton>
         holder.setFrame(wanted);
     }
 
-    center_strays(&titlebar, &holder, window_height);
+    center_strays(&titlebar, &holder, window_height, row);
 }
 
 /// A plain view of ours holding the three buttons, which is what gets moved. When AppKit rebuilds the title bar it takes the buttons back,
@@ -285,7 +374,7 @@ fn union(a: NSRect, b: NSRect) -> NSRect {
 }
 
 /// Brings other small title-bar views (e.g. the screen-sharing indicator) down to the buttons' row.
-fn center_strays(titlebar: &NSView, holder: &NSView, window_height: f64) {
+fn center_strays(titlebar: &NSView, holder: &NSView, window_height: f64, row: f64) {
     let half_width = titlebar.bounds().size.width / 2.0;
     for view in titlebar.subviews().iter() {
         let frame = view.frame();
@@ -294,7 +383,7 @@ fn center_strays(titlebar: &NSView, holder: &NSView, window_height: f64) {
         }
         let in_window = titlebar.convertRect_toView(frame, None);
         let mut wanted_in_window = in_window;
-        wanted_in_window.origin.y = window_height - TITLEBAR_HEIGHT / 2.0 - frame.size.height / 2.0;
+        wanted_in_window.origin.y = window_height - row / 2.0 - frame.size.height / 2.0;
         let wanted = titlebar.convertRect_fromView(wanted_in_window, None);
         if !rect_eq(frame, wanted) {
             view.setFrame(wanted);
@@ -313,7 +402,7 @@ fn rect_eq(a: NSRect, b: NSRect) -> bool {
         && (a.size.height - b.size.height).abs() < 0.01
 }
 
-fn ns_window<R: tauri::Runtime>(window: &tauri::Window<R>) -> Option<Retained<NSWindow>> {
+pub fn ns_window<R: tauri::Runtime>(window: &tauri::Window<R>) -> Option<Retained<NSWindow>> {
     let handle = window.ns_window().ok()?;
     unsafe { Retained::retain(handle.cast::<NSWindow>()) }
 }
@@ -344,7 +433,17 @@ pub fn install<R: tauri::Runtime>(window: &tauri::Window<R>) {
         return;
     }
 
-    let lights = TrafficLights::new(mtm, &ns_window);
+    let handle = window.app_handle().clone();
+    let target = label.clone();
+    let on_tabbed: Box<dyn Fn(bool)> = Box::new(move |tabbed| {
+        crate::window_tabs::record_tabbed(&target, tabbed);
+        let handle = handle.clone();
+        let target = target.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = handle.emit_to(EventTarget::webview_window(&target), crate::window_tabs::TABS_EVENT, tabbed);
+        });
+    });
+    let lights = TrafficLights::new(mtm, &ns_window, on_tabbed);
     let center = NSNotificationCenter::defaultCenter();
     let names = unsafe {
         [

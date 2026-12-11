@@ -20,6 +20,7 @@
         "minHeight": 600,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
+        "tabbingIdentifier": "diffity",
         "backgroundColor": "#eaecef",
         "visible": false
       }

@@ -13,6 +13,7 @@ mod open_link;
 mod state;
 #[cfg(target_os = "macos")]
 mod traffic_lights;
+mod window_tabs;
 
 use std::sync::Arc;
 
@@ -251,6 +252,10 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 traffic_lights::install(&window.as_ref().window());
             }
+            #[cfg(target_os = "macos")]
+            if let Some(window_menu) = app.menu().and_then(|menu| menu.get(tauri::menu::WINDOW_SUBMENU_ID)).and_then(|item| item.as_submenu().cloned()) {
+                let _ = window_menu.set_as_windows_menu_for_nsapp();
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -263,7 +268,10 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             match event {
                 tauri::WindowEvent::ThemeChanged(_) => traffic_lights::install(window),
-                tauri::WindowEvent::Destroyed => traffic_lights::uninstall(window),
+                tauri::WindowEvent::Destroyed => {
+                    traffic_lights::uninstall(window);
+                    window_tabs::forget(window.label());
+                }
                 _ => {}
             }
             #[cfg(not(target_os = "macos"))]
@@ -275,7 +283,7 @@ pub fn run() {
                 let window = webview.window();
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-                    let _ = window.show();
+                    window_tabs::show(&window);
                 });
             }
             #[cfg(target_os = "macos")]
@@ -283,6 +291,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             quit_app,
+            window_tabs::open_as_tab,
+            window_tabs::open_as_window,
+            window_tabs::native_tabs_showing,
+            window_tabs::show_window,
+            window_tabs::select_tab,
             commands::terminal::terminal_status,
             commands::terminal::terminal_set_allowed,
             commands::terminal::terminal_connect,
