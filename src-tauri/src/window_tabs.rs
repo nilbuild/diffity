@@ -3,7 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
-use tauri::{Manager, Runtime, Window};
+#[cfg(target_os = "macos")]
+use tauri::Manager;
+use tauri::{Runtime, Window};
 
 pub const TABS_EVENT: &str = "native-tabs";
 
