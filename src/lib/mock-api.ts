@@ -1,4 +1,7 @@
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
+import { invoke as tauriInvoke } from '@tauri-apps/api/core';
+import { overrideInvoke } from './tauri';
+import { isTauri } from './platform';
 import { emit } from '@tauri-apps/api/event';
 import type {
   TerminalStatus,
@@ -451,10 +454,23 @@ const handlers: Record<string, (args: Args) => unknown> = {
   }),
   repo_remote_urls: (args) => [`https://github.com/demo/${String(args.path).split('/').pop()}.git`],
   project_icon: () => null,
+  take_open_requests: () => [],
+  list_worktrees: () => [],
+  list_viewed_prs: () => [],
+  refresh_viewed_prs: () => [],
   recent_repos: () => [
     { path: REPO_PATH, name: 'tiny-serve', lastOpenedAt: now() },
     { path: '/Users/demo/code/diffity', name: 'diffity', lastOpenedAt: new Date(Date.now() - 86400_000).toISOString() },
     { path: '/Users/demo/work/api-gateway', name: 'api-gateway', lastOpenedAt: new Date(Date.now() - 5 * 86400_000).toISOString() },
+    { path: '/Users/demo/work/web-dashboard', name: 'web-dashboard', lastOpenedAt: new Date(Date.now() - 6 * 86400_000).toISOString() },
+    { path: '/Users/demo/work/billing-service', name: 'billing-service', lastOpenedAt: new Date(Date.now() - 7 * 86400_000).toISOString() },
+    { path: '/Users/demo/work/auth-kit', name: 'auth-kit', lastOpenedAt: new Date(Date.now() - 8 * 86400_000).toISOString() },
+    { path: '/Users/demo/work/mobile-app', name: 'mobile-app', lastOpenedAt: new Date(Date.now() - 9 * 86400_000).toISOString() },
+    { path: '/Users/demo/work/design-system', name: 'design-system', lastOpenedAt: new Date(Date.now() - 10 * 86400_000).toISOString() },
+    { path: '/Users/demo/work/docs-site', name: 'docs-site', lastOpenedAt: new Date(Date.now() - 11 * 86400_000).toISOString() },
+    { path: '/Users/demo/work/infra', name: 'infra', lastOpenedAt: new Date(Date.now() - 12 * 86400_000).toISOString() },
+    { path: '/Users/demo/work/analytics-worker', name: 'analytics-worker', lastOpenedAt: new Date(Date.now() - 13 * 86400_000).toISOString() },
+    { path: '/Users/demo/work/cli-tools', name: 'cli-tools', lastOpenedAt: new Date(Date.now() - 14 * 86400_000).toISOString() },
   ],
   watch_repo: () => null,
   unwatch_repo: () => null,
@@ -808,18 +824,25 @@ export function installMockApi() {
     fingerprintFor: (ref) => diffFor(ref).fingerprint,
   }));
   Object.assign(handlers, createTaskMockHandlers(REPO_PATH, now, newId));
-  mockWindows('main');
-  mockIPC(
-    (cmd, payload) => {
-      const handler = handlers[cmd];
-      if (!handler) {
-        console.warn('[mock-api] unhandled command', cmd, payload);
-        throw { code: 'not_implemented', message: `mock: ${cmd}` };
+  const handle = (cmd: string, payload: unknown) => {
+    const handler = handlers[cmd];
+    if (!handler) {
+      console.warn('[mock-api] unhandled command', cmd, payload);
+      throw { code: 'not_implemented', message: `mock: ${cmd}` };
+    }
+    return handler((payload ?? {}) as Args);
+  };
+  if (isTauri) {
+    overrideInvoke((async (cmd: string, payload?: unknown, options?: Parameters<typeof tauriInvoke>[2]) => {
+      if (cmd.startsWith('plugin:')) {
+        return tauriInvoke(cmd, payload as Parameters<typeof tauriInvoke>[1], options);
       }
-      return handler((payload ?? {}) as Args);
-    },
-    { shouldMockEvents: true },
-  );
+      return handle(cmd, payload);
+    }) as typeof tauriInvoke);
+  } else {
+    mockWindows('main');
+    mockIPC(handle, { shouldMockEvents: true });
+  }
   (window as unknown as { __diffityMock: unknown }).__diffityMock = {
     bumpFingerprint: () => {
       fingerprintBump++;

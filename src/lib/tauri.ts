@@ -1,4 +1,4 @@
-import { Channel, invoke } from '@tauri-apps/api/core';
+import { Channel, invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   EarlierRun,
@@ -83,6 +83,12 @@ export function errorMessage(error: unknown): string {
     return error.message;
   }
   return String(error);
+}
+
+let invoke: typeof tauriInvoke = tauriInvoke;
+
+export function overrideInvoke(next: typeof tauriInvoke) {
+  invoke = next;
 }
 
 // repo
