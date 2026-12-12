@@ -22,6 +22,7 @@ import { AuthorAvatar } from '../../components/layout/commit-list';
 import { SegmentedToggle } from '../../components/ui/segmented-toggle';
 import { inputField } from '../../components/ui/button-styles';
 import { Skeleton } from '../../components/ui/skeleton';
+import { hideStaticSplash } from '../../components/layout/skeleton';
 import { ContextMenu, MenuItem, MenuSeparator } from '../../components/ui/popover';
 import { CopyIcon, GitCommitIcon, GitCompareIcon, HistoryIcon, SearchIcon, XIcon } from '../../components/ui/icon';
 import { Spinner } from '../../components/icons/spinner';
@@ -236,6 +237,10 @@ export function HistoryPage() {
       return next;
     }, { replace: true });
   };
+
+  useEffect(() => {
+    hideStaticSplash();
+  }, []);
 
   useEffect(() => {
     setMulti(null);
