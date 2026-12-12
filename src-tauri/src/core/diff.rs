@@ -601,6 +601,16 @@ fn drop_sections(patch: String, drop: &HashSet<String>) -> String {
     out
 }
 
+pub fn commit_files(repo: &Path, sha: &str) -> Result<(Vec<DiffFileSummary>, u32)> {
+    let plan = plan(repo, &format!("{sha}~1..{sha}"))?;
+    let rules = DiffIgnore::load(repo)?;
+    let mut files = file_summaries(repo, &plan, false)?;
+    let before = files.len();
+    files.retain(|f| !rules.is_ignored(&f.path, false));
+    let hidden = (before - files.len()) as u32;
+    Ok((files, hidden))
+}
+
 /// Cheap change detector: sha256 of `git diff --stat`, the untracked list, HEAD, working-tree file stats and the
 /// ignore rules. Files hidden by `.diffityignore` do not count.
 /// Matches the `fingerprint` of `get_diff_with` for the same ref and `show_ignored`.

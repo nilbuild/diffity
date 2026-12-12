@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use crate::core::error::{AppError, Result};
-use crate::core::types::{Branch, Commit, GitStatus, OverviewFile, OverviewStatus, RepoInfo, Worktree};
+use crate::core::types::{Branch, Commit, GitRef, GitRefKind, GitStatus, OverviewFile, OverviewStatus, RepoInfo, Worktree};
 
 pub const EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -306,7 +306,37 @@ pub fn repo_info(path: &Path) -> Result<RepoInfo> {
     })
 }
 
-const LOG_FORMAT: &str = "--format=%x1e%H%x1f%h%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%P";
+const LOG_FORMAT: &str = "--format=%x1e%H%x1f%h%x1f%s%x1f%an%x1f%ae%x1f%aI%x1f%P%x1f%D";
+
+fn parse_decorations(raw: &str) -> Vec<GitRef> {
+    let mut refs = Vec::new();
+    for part in raw.split(", ").map(str::trim).filter(|p| !p.is_empty()) {
+        if part == "HEAD" {
+            refs.push(GitRef { kind: GitRefKind::Head, name: "HEAD".into(), current: false });
+            continue;
+        }
+        let (current, name) = match part.strip_prefix("HEAD -> ") {
+            Some(rest) => (true, rest),
+            None => (false, part),
+        };
+        let name = name.strip_prefix("tag: ").unwrap_or(name);
+        if let Some(branch) = name.strip_prefix("refs/heads/") {
+            refs.push(GitRef { kind: GitRefKind::Branch, name: branch.into(), current });
+            continue;
+        }
+        if let Some(remote) = name.strip_prefix("refs/remotes/") {
+            if remote.ends_with("/HEAD") {
+                continue;
+            }
+            refs.push(GitRef { kind: GitRefKind::Remote, name: remote.into(), current: false });
+            continue;
+        }
+        if let Some(tag) = name.strip_prefix("refs/tags/") {
+            refs.push(GitRef { kind: GitRefKind::Tag, name: tag.into(), current: false });
+        }
+    }
+    refs
+}
 
 fn parse_shortstat(line: &str) -> (u32, u32, u32) {
     let mut stats = (0, 0, 0);
@@ -348,20 +378,28 @@ fn parse_log(out: &str) -> Vec<Commit> {
                 files_changed,
                 additions,
                 deletions,
+                refs: parse_decorations(parts.next().unwrap_or("")),
             })
         })
         .collect()
 }
 
-fn log_query(repo: &Path, limit: u32, filter: Option<String>) -> Result<Vec<Commit>> {
+fn log_query(repo: &Path, limit: u32, filter: Option<String>, all: bool, path: Option<&str>) -> Result<Vec<Commit>> {
     let n = format!("-n{limit}");
-    let mut args = vec!["log", LOG_FORMAT, "--shortstat", &n];
+    let mut args = vec!["log", "--decorate=full", LOG_FORMAT, "--shortstat", &n];
     let filter_arg;
     if let Some(f) = filter {
         filter_arg = f;
         args.push(&filter_arg);
         args.push("-i");
         args.push("--fixed-strings");
+    }
+    if all || path.is_some() {
+        args.extend(history_revs(all));
+        args.push("--");
+    }
+    if let Some(path) = path {
+        args.push(path);
     }
     let Some(out) = run_opt(repo, &args)? else {
         return Ok(Vec::new());
@@ -381,8 +419,90 @@ pub fn list_branch_commits(repo: &Path, base: &str, count: u32, skip: u32) -> Re
     let n = format!("-n{count}");
     let s = format!("--skip={skip}");
     let range = format!("{base_sha}..HEAD");
-    let out = run(repo, &["log", LOG_FORMAT, "--shortstat", &n, &s, &range])?;
+    let out = run(repo, &["log", "--decorate=full", LOG_FORMAT, "--shortstat", &n, &s, &range])?;
     Ok(parse_log(&out))
+}
+
+fn history_revs(all: bool) -> Vec<&'static str> {
+    if all {
+        return vec!["--branches", "--remotes", "--tags", "HEAD"];
+    }
+    vec!["HEAD"]
+}
+
+pub fn list_history(repo: &Path, all: bool, count: u32, skip: u32, search: Option<&str>, path: Option<&str>) -> Result<Vec<Commit>> {
+    require_repo(repo)?;
+    if !has_commits(repo)? {
+        return Ok(Vec::new());
+    }
+    let path = path.map(str::trim).filter(|p| !p.is_empty());
+    if let Some(search) = search.map(str::trim).filter(|s| !s.is_empty()) {
+        return search_commits(repo, all, !all, count, skip, search, path);
+    }
+    let n = format!("-n{count}");
+    let s = format!("--skip={skip}");
+    let mut args = vec!["log", "--decorate=full", LOG_FORMAT, "--shortstat", "--date-order", &n, &s];
+    if let Some(path) = path {
+        if is_file_at_head(repo, path)? {
+            args.push("--follow");
+        }
+    }
+    args.extend(history_revs(all));
+    args.push("--");
+    if let Some(path) = path {
+        args.push(path);
+    }
+    let out = run(repo, &args)?;
+    Ok(parse_log(&out))
+}
+
+pub fn history_tips(repo: &Path, all: bool) -> Result<String> {
+    use std::hash::{Hash, Hasher};
+    let head = run_opt(repo, &["rev-parse", "HEAD"])?.unwrap_or_default();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    head.hash(&mut hasher);
+    if all {
+        run(repo, &["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/remotes", "refs/tags"])?.hash(&mut hasher);
+    }
+    Ok(format!("{:016x}", hasher.finish()))
+}
+
+fn is_file_at_head(repo: &Path, path: &str) -> Result<bool> {
+    let spec = format!("HEAD:{path}");
+    Ok(run_opt(repo, &["cat-file", "-t", &spec])?.is_some_and(|out| out.starts_with(b"blob")))
+}
+
+pub fn refs_containing(repo: &Path, sha: &str) -> Result<Vec<GitRef>> {
+    let current = run_opt(repo, &["symbolic-ref", "-q", "HEAD"])?.map(|out| String::from_utf8_lossy(&out).trim().to_string());
+    let contains = format!("--contains={sha}");
+    let out = run(repo, &["for-each-ref", &contains, "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"])?;
+    let mut refs = Vec::new();
+    for line in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if let Some(branch) = line.strip_prefix("refs/heads/") {
+            refs.push(GitRef { kind: GitRefKind::Branch, name: branch.into(), current: current.as_deref() == Some(line) });
+            continue;
+        }
+        if let Some(remote) = line.strip_prefix("refs/remotes/") {
+            if !remote.ends_with("/HEAD") {
+                refs.push(GitRef { kind: GitRefKind::Remote, name: remote.into(), current: false });
+            }
+            continue;
+        }
+        if let Some(tag) = line.strip_prefix("refs/tags/") {
+            refs.push(GitRef { kind: GitRefKind::Tag, name: tag.into(), current: false });
+        }
+    }
+    Ok(refs)
+}
+
+pub fn commit_message(repo: &Path, sha: &str) -> Result<(String, String, String, String)> {
+    let out = run(repo, &["show", "-s", "--format=%B%x1f%cn%x1f%ce%x1f%cI", sha, "--"])?;
+    let mut parts = out.splitn(4, '\x1f');
+    let message = parts.next().unwrap_or("").trim_end().to_string();
+    let committer = parts.next().unwrap_or("").to_string();
+    let committer_email = parts.next().unwrap_or("").to_string();
+    let committer_date = parts.next().unwrap_or("").trim().to_string();
+    Ok((message, committer, committer_email, committer_date))
 }
 
 /// Lists commits reachable from HEAD. `search` matches the message (case-insensitive) or the author.
@@ -395,17 +515,24 @@ pub fn list_commits(repo: &Path, count: u32, skip: u32, search: Option<&str>) ->
     let Some(search) = search else {
         let n = format!("-n{count}");
         let s = format!("--skip={skip}");
-        let out = run(repo, &["log", LOG_FORMAT, "--shortstat", &n, &s])?;
+        let out = run(repo, &["log", "--decorate=full", LOG_FORMAT, "--shortstat", &n, &s])?;
         return Ok(parse_log(&out));
     };
+    search_commits(repo, false, false, count, skip, search, None)
+}
+
+pub fn search_commits(repo: &Path, all: bool, on_head: bool, count: u32, skip: u32, search: &str, path: Option<&str>) -> Result<Vec<Commit>> {
     let limit = count.saturating_add(skip);
-    let mut merged = log_query(repo, limit, Some(format!("--grep={search}")))?;
-    merged.extend(log_query(repo, limit, Some(format!("--author={search}")))?);
+    let mut merged = log_query(repo, limit, Some(format!("--grep={search}")), all, path)?;
+    merged.extend(log_query(repo, limit, Some(format!("--author={search}")), all, path)?);
     let lower = search.to_lowercase();
-    if lower.len() >= 4 && lower.chars().all(|c| c.is_ascii_hexdigit()) {
+    if path.is_none() && lower.len() >= 4 && lower.chars().all(|c| c.is_ascii_hexdigit()) {
         if let Some(sha) = verify_commit(repo, &lower)? {
-            let out = run(repo, &["log", LOG_FORMAT, "--shortstat", "-n1", &sha])?;
-            merged.extend(parse_log(&out));
+            let reachable = !on_head || run_opt(repo, &["merge-base", "--is-ancestor", &sha, "HEAD"])?.is_some();
+            if reachable {
+                let out = run(repo, &["log", "--decorate=full", LOG_FORMAT, "--shortstat", "-n1", &sha])?;
+                merged.extend(parse_log(&out));
+            }
         }
     }
     merged.sort_by(|a, b| b.date.cmp(&a.date));

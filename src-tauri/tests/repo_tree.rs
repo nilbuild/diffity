@@ -381,3 +381,68 @@ fn viewed_pr_files_come_from_its_view_ref() {
     assert_eq!(tree::read_pr_file(&repo.path, 7, "../x").unwrap_err().code, "invalid");
     assert!(!tree::read_pr_file_base64(&repo.path, 7, "src/pr.rs").unwrap().is_empty());
 }
+
+#[test]
+fn history_graph_refs_and_details() {
+    use diffity_desktop_lib::core::diff;
+    use diffity_desktop_lib::core::types::GitRefKind;
+
+    let repo = Repo::with_commit();
+    repo.git(&["tag", "v1"]);
+    repo.git(&["checkout", "-q", "-b", "side"]);
+    repo.write("side.txt", "s\n");
+    repo.commit("Side work");
+    repo.git(&["checkout", "-q", "main"]);
+    repo.write("a.txt", "a\nb\n");
+    repo.commit("Main work");
+
+    let head = git::list_history(&repo.path, false, 10, 0, None, None).unwrap();
+    assert_eq!(head.len(), 2);
+    let main = head[0].refs.iter().find(|r| r.name == "main").unwrap();
+    assert!(main.current && main.kind == GitRefKind::Branch);
+    assert!(head[1].refs.iter().any(|r| r.kind == GitRefKind::Tag && r.name == "v1"));
+
+    let all = git::list_history(&repo.path, true, 10, 0, None, None).unwrap();
+    assert_eq!(all.len(), 3);
+    assert!(all.iter().any(|c| c.subject == "Side work" && c.refs.iter().any(|r| r.name == "side" && !r.current)));
+    let found = git::list_history(&repo.path, true, 10, 0, Some("side work"), None).unwrap();
+    assert_eq!(found.len(), 1);
+    assert!(git::list_history(&repo.path, false, 10, 0, Some("side work"), None).unwrap().is_empty());
+    let side_sha = &found[0].sha[..8];
+    assert_eq!(git::list_history(&repo.path, true, 10, 0, Some(side_sha), None).unwrap().len(), 1);
+    assert!(git::list_history(&repo.path, false, 10, 0, Some(side_sha), None).unwrap().is_empty());
+
+    let (files, hidden) = diff::commit_files(&repo.path, &head[0].sha).unwrap();
+    assert_eq!(hidden, 0);
+    assert_eq!(files.len(), 1);
+    assert_eq!((files[0].path.as_str(), files[0].additions), ("a.txt", 2));
+    let (root_files, _) = diff::commit_files(&repo.path, &head[1].sha).unwrap();
+    assert!(!root_files.is_empty());
+    let (message, committer, _, _) = git::commit_message(&repo.path, &head[0].sha).unwrap();
+    assert_eq!(message, "Main work");
+    assert_eq!(committer, "Test");
+
+    let touched = git::list_history(&repo.path, true, 10, 0, None, Some("side.txt")).unwrap();
+    assert_eq!(touched.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), vec!["Side work"]);
+    assert!(git::list_history(&repo.path, false, 10, 0, None, Some("side.txt")).unwrap().is_empty());
+    assert_eq!(git::list_history(&repo.path, false, 10, 0, Some("main"), Some("a.txt")).unwrap().len(), 1);
+
+    let root = git::refs_containing(&repo.path, &head[1].sha).unwrap();
+    assert!(root.iter().any(|r| r.name == "main" && r.current));
+    assert!(root.iter().any(|r| r.name == "side" && !r.current));
+    assert!(root.iter().any(|r| r.kind == GitRefKind::Tag && r.name == "v1"));
+    let tips = git::history_tips(&repo.path, true).unwrap();
+    assert_eq!(tips, git::history_tips(&repo.path, true).unwrap());
+    assert_ne!(tips, git::history_tips(&repo.path, false).unwrap());
+    repo.git(&["tag", "v2"]);
+    assert_ne!(tips, git::history_tips(&repo.path, true).unwrap());
+    repo.git(&["tag", "-d", "v2"]);
+
+    repo.git(&["mv", "a.txt", "renamed.txt"]);
+    repo.commit("Rename a");
+    let followed = git::list_history(&repo.path, false, 10, 0, None, Some("renamed.txt")).unwrap();
+    assert_eq!(followed.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), vec!["Rename a", "Main work"]);
+
+    let tip = git::refs_containing(&repo.path, &head[0].sha).unwrap();
+    assert_eq!(tip.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), vec!["main"]);
+}

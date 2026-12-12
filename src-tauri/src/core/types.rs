@@ -179,6 +179,38 @@ pub struct Commit {
     pub additions: u32,
     #[serde(default)]
     pub deletions: u32,
+    #[serde(default)]
+    pub refs: Vec<GitRef>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum GitRefKind {
+    Head,
+    Branch,
+    Remote,
+    Tag,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct GitRef {
+    pub kind: GitRefKind,
+    pub name: String,
+    #[serde(default)]
+    pub current: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitDetails {
+    pub sha: String,
+    pub body: String,
+    pub committer: String,
+    pub committer_email: String,
+    pub committer_date: String,
+    pub files: Vec<DiffFileSummary>,
+    pub hidden_files: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
-use crate::core::types::{Branch, Commit, GitStatus, OverviewFile, ProjectData, RecentRepo, RepoInfo, Worktree};
+use crate::core::types::{Branch, Commit, CommitDetails, GitRef, GitStatus, OverviewFile, ProjectData, RecentRepo, RepoInfo, Worktree};
 use crate::core::watch::WatcherRegistry;
 use crate::core::diffignore::DiffIgnore;
 use crate::core::{editor, git, AppError};
@@ -110,6 +110,42 @@ pub async fn list_commits(
     search: Option<String>,
 ) -> Result<Vec<Commit>, AppError> {
     blocking(move || git::list_commits(Path::new(&repo_path), count, skip, search.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn list_history(
+    repo_path: String,
+    all: bool,
+    count: u32,
+    skip: u32,
+    search: Option<String>,
+    path: Option<String>,
+) -> Result<Vec<Commit>, AppError> {
+    blocking(move || git::list_history(Path::new(&repo_path), all, count, skip, search.as_deref(), path.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn history_tips(repo_path: String, all: bool) -> Result<String, AppError> {
+    blocking(move || git::history_tips(Path::new(&repo_path), all)).await
+}
+
+#[tauri::command]
+pub async fn refs_containing(repo_path: String, sha: String) -> Result<Vec<GitRef>, AppError> {
+    blocking(move || git::refs_containing(Path::new(&repo_path), &sha)).await
+}
+
+#[tauri::command]
+pub async fn commit_details(repo_path: String, sha: String) -> Result<CommitDetails, AppError> {
+    blocking(move || {
+        let repo = Path::new(&repo_path);
+        let Some(sha) = git::verify_commit(repo, &sha)? else {
+            return Err(AppError::invalid_ref(format!("no commit {sha}")));
+        };
+        let (body, committer, committer_email, committer_date) = git::commit_message(repo, &sha)?;
+        let (files, hidden_files) = crate::core::diff::commit_files(repo, &sha)?;
+        Ok(CommitDetails { sha, body, committer, committer_email, committer_date, files, hidden_files })
+    })
+    .await
 }
 
 #[tauri::command]
