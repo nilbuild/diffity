@@ -14,6 +14,7 @@ export interface Downloads {
   mac: string;
   deb: string;
   rpm: string;
+  appimage: string;
 }
 
 interface Release {
@@ -58,6 +59,7 @@ async function loadRepoStats(): Promise<RepoStats> {
       mac: findAsset(release, '.dmg'),
       deb: findAsset(release, '_amd64.deb'),
       rpm: findAsset(release, '.x86_64.rpm'),
+      appimage: findAsset(release, '_amd64.AppImage'),
     },
   };
 }
