@@ -28,6 +28,7 @@ import { createTaskMockHandlers } from './mock-api-tasks';
 import { FIXTURE_CONTENTS, FIXTURE_FILES, FIXTURE_PATCH, FIXTURE_VERSIONS } from './mock-fixtures';
 import { createAgentMockHandlers } from './mock-api-agents';
 import { createStagingMock } from './mock-api-staging';
+import { createHistoryMock } from './mock-api-history';
 import { mentionsAgent } from './mentions';
 
 type Args = Record<string, unknown>;
@@ -384,7 +385,7 @@ const commits: Commit[] = Array.from({ length: 40 }, (_, i) => ({
   deletions: (i * 7) % 40,
 }));
 
-
+const history = createHistoryMock(commits);
 
 const branches: Branch[] = [
   { name: 'feat/cache', isRemote: false, isCurrent: true, upstream: 'origin/feat/cache', ahead: 2, behind: 0 },
@@ -486,8 +487,16 @@ const handlers: Record<string, (args: Args) => unknown> = {
     const search = typeof args.search === 'string' ? args.search.toLowerCase() : '';
     const skip = Number(args.skip ?? 0);
     const count = Number(args.count ?? 20);
+    const found = /^[0-9a-f]{7,40}$/.test(search) ? history.find(search) : null;
+    if (found) {
+      return [found];
+    }
     return commits.filter((c) => !search || c.subject.toLowerCase().includes(search) || c.sha.startsWith(search) || c.author.toLowerCase().includes(search)).slice(skip, skip + count);
   },
+  list_history: (args) => history.list(args.all === true, Number(args.skip ?? 0), Number(args.count ?? 100), typeof args.search === 'string' ? args.search : '', typeof args.path === 'string' ? args.path : ''),
+  refs_containing: (args) => history.containing(String(args.sha)),
+  history_tips: (args) => (args.all === true ? 'mock-all' : 'mock-head'),
+  commit_details: (args) => history.details(String(args.sha), FIXTURE_FILES.map((file): DiffFileSummary => ({ ...file }))),
   list_branch_commits: (args) => {
     const skip = Number(args.skip ?? 0);
     const count = Number(args.count ?? 20);

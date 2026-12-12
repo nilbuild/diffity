@@ -28,6 +28,14 @@ interface TitleBarProps {
 /** The window buttons sit over the title bar's left end: macOS's traffic lights, or ours on Linux (window-controls.tsx). */
 export const hasOverlayTitleBar = isTauri && (isMac || isLinux);
 
+function isTextField(target: EventTarget | null) {
+  const el = target as HTMLElement | null;
+  if (!el) {
+    return false;
+  }
+  return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable;
+}
+
 export function useSidebarShortcut() {
   const nav = useRepoNav();
   const task = useTaskForPath(nav.repoPath);
@@ -41,6 +49,11 @@ export function useSidebarShortcut() {
       if (event.shiftKey && event.key.toLowerCase() === 'h') {
         event.preventDefault();
         nav.navigate(`${repoBase(homePath)}/overview`);
+        return;
+      }
+      if (!event.shiftKey && !event.altKey && event.key.toLowerCase() === 'y' && (isMac ? event.metaKey : event.ctrlKey) && !isTextField(event.target)) {
+        event.preventDefault();
+        nav.toHistory();
         return;
       }
       if (!event.shiftKey && !event.altKey && event.key.toLowerCase() === 'n' && (isMac ? event.metaKey : event.ctrlKey)) {

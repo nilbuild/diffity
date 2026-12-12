@@ -103,6 +103,7 @@ function lineGlyph(d: string, defaultSize = 16) {
 export const PushIcon = lineGlyph('M10 16.5V8M6 11.5l4-4 4 4M4.5 3.75h11', 14);
 export const PullIcon = lineGlyph('M10 3.5V12M6 8.5l4 4 4-4M4.5 16.25h11', 14);
 export const CodeIcon = lineGlyph('M7 5.5 3 10l4 4.5M13 5.5l4 4.5-4 4.5');
+export const TagIcon = lineGlyph('M3.5 4.5v5l7 7 6-6-7-7h-5a1 1 0 0 0-1 1zM7.25 7.25h.01');
 export const CollapseAllIcon = lineGlyph('M6 3.5l4 4 4-4M6 16.5l4-4 4 4');
 export const ExpandAllIcon = lineGlyph('M6 7.5l4-4 4 4M6 12.5l4 4 4-4');
 export const ChevronUpDownIcon = lineGlyph('M6.5 7.5 10 4 13.5 7.5M6.5 12.5 10 16l3.5-3.5', 14);

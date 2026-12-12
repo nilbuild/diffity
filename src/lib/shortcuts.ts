@@ -47,6 +47,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       { id: 'open', label: 'Open a project, a path or a GitHub URL', keys: [chord('O')] },
       { id: 'browse', label: 'Browse for a folder', keys: [chord('O', { shift: true })] },
       { id: 'go-home', label: 'Home: history and what to review', keys: [chord('H', { shift: true })] },
+      { id: 'go-history', label: 'Commit history', keys: [chord('Y')] },
       { label: 'Switch to project 1 to 9', keys: [chord('1–9')] },
       { label: 'Previous or next project', keys: [chord('[', { shift: true }), chord(']', { shift: true })] },
       ...(hasNativeTabs ? [{ label: 'Open a project in a new tab', keys: ['⌘Click'] }] : []),
@@ -79,6 +80,18 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       { label: 'Next or previous chapter', keys: [']', '['] },
       { label: 'Next or previous file, in reading order', keys: ['J', 'K'] },
       { label: 'Next or previous open comment', keys: ['⇧]', '⇧['] },
+    ],
+  },
+  {
+    title: 'History',
+    shortcuts: [
+      { label: 'Next or previous commit', keys: ['J', 'K'] },
+      { label: 'Select a range of commits', keys: ['⇧↓', '⇧↑'] },
+      { label: 'Add a commit, or a file, to the selection', keys: [`${isMac ? '⌘' : 'Ctrl+'}Click`] },
+      { label: 'Select everything up to the clicked commit or file', keys: ['⇧Click'] },
+      { label: 'Open the selection’s diff', keys: ['↵'] },
+      { label: 'Search commits', keys: ['/', chord('F')] },
+      { label: 'Back from the file preview to the details', keys: ['Esc'] },
     ],
   },
   {

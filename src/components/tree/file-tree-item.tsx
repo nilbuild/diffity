@@ -2,7 +2,7 @@ import type { TreeNode } from '../../lib/file-tree';
 import { cn } from '../../lib/cn';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronIcon, CollapseAllIcon, CopyIcon, EditorIcon, FileIcon, FileTextIcon, FolderIcon } from '../ui/icon';
+import { ChevronIcon, CollapseAllIcon, CopyIcon, EditorIcon, FileIcon, FileTextIcon, FolderIcon, HistoryIcon } from '../ui/icon';
 import { useLocation, useSearchParams } from 'react-router';
 import { contentsLabel, copyAbsolutePath, copyFileContents, copyRelativePath } from '../../lib/file-copy';
 import { ContextMenu, MenuItem, MenuSeparator } from '../ui/popover';
@@ -10,6 +10,7 @@ import { errorMessage, openInEditor } from '../../lib/api';
 import { useEditorName } from '../../hooks/use-editor-name';
 import { AgentReadingDot } from '../../features/claude/run-details';
 import { chord } from '../../lib/shortcuts';
+import { useRepoNav } from '../../hooks/use-repo';
 
 interface FileTreeItemProps {
   node: TreeNode;
@@ -109,13 +110,16 @@ interface TreeItemMenuProps {
   onFocusFolder?: () => void;
   isFile?: boolean;
   binary?: boolean;
+  viewRef?: string;
 }
 
 export function TreeItemMenu(props: TreeItemMenuProps) {
   const { path, position, onClose, onFocusFolder, isFile = false, binary = false } = props;
+  const location = useLocation();
   const editor = useEditorName();
   const [params] = useSearchParams();
-  const viewRef = useLocation().pathname.endsWith('/diff') ? params.get('ref') ?? 'work' : 'work';
+  const viewRef = props.viewRef ?? (location.pathname.endsWith('/diff') ? params.get('ref') ?? 'work' : 'work');
+  const nav = useRepoNav();
 
   const run = (action: () => void) => () => {
     onClose();
@@ -143,6 +147,8 @@ export function TreeItemMenu(props: TreeItemMenuProps) {
           onSelect={run(() => void copyFileContents(path, viewRef))}
         />
       )}
+      <MenuSeparator />
+      <MenuItem icon={<HistoryIcon size="sm" />} label={isFile ? 'Show file history' : 'Show folder history'} onSelect={run(() => nav.toHistory(undefined, path))} />
       {onFocusFolder && (
         <>
           <MenuSeparator />
@@ -171,12 +177,14 @@ interface FileTreeRowProps {
   onToggleDir: (path: string) => void;
   onCollapseDir?: (path: string) => void;
   onExpandOnly?: (path: string) => void;
-  onFileClick: (path: string) => void;
+  onFileClick: (path: string, event?: React.MouseEvent) => void;
+  onFileDoubleClick?: (path: string) => void;
+  menuRef?: string;
 }
 
 /** One row of the tree (a folder or a file), without its children; the context menu mounts only while open. */
 export function FileTreeRow(props: FileTreeRowProps) {
-  const { node, depth, active, reviewed, changedSinceViewed = false, diffIgnored = false, diffIgnoredHint = true, threadCount, status, expanded, onToggleDir, onCollapseDir, onExpandOnly, onFileClick } = props;
+  const { node, depth, active, reviewed, changedSinceViewed = false, diffIgnored = false, diffIgnoredHint = true, threadCount, status, expanded, onToggleDir, onCollapseDir, onExpandOnly, onFileClick, onFileDoubleClick, menuRef } = props;
   const fileStatus = (node.type === 'file' ? node.file?.status : undefined) ?? status;
   const paddingLeft = BASE_PADDING + depth * INDENT;
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -231,7 +239,8 @@ export function FileTreeRow(props: FileTreeRowProps) {
       <button
         className={cn(rowClass, active ? 'bg-selected' : menu ? 'bg-hover' : 'hover:bg-hover')}
         style={{ paddingLeft: paddingLeft + CHEVRON + 6 }}
-        onClick={() => onFileClick(node.path)}
+        onClick={(event) => onFileClick(node.path, event)}
+        onDoubleClick={onFileDoubleClick ? () => onFileDoubleClick(node.path) : undefined}
         title={diffIgnored ? `${node.path} (ignored in diffs by .diffityignore)` : node.path}
         onContextMenu={openMenu}
       >
@@ -252,6 +261,7 @@ export function FileTreeRow(props: FileTreeRowProps) {
           path={node.path}
           isFile
           binary={!!node.file?.isBinary}
+          viewRef={menuRef}
           position={menu}
           onClose={() => setMenu(null)}
           onFocusFolder={onExpandOnly ? () => {

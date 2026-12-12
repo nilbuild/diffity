@@ -78,11 +78,23 @@ export function useRepoNav() {
     navigate(`${base}/overview`);
   }, [navigate, base]);
 
+  const toHistory = useCallback((hash?: string, path?: string) => {
+    const params = new URLSearchParams();
+    if (hash) {
+      params.set('commit', hash);
+    }
+    if (path) {
+      params.set('path', path);
+    }
+    const query = params.toString();
+    navigate(`${base}/history${query ? `?${query}` : ''}`);
+  }, [navigate, base]);
+
   const toWelcome = useCallback(() => {
     navigate('/');
   }, [navigate]);
 
-  return { repoPath, navigate, toDiff, toLastDiff, toTree, toOverview, toWelcome };
+  return { repoPath, navigate, toDiff, toLastDiff, toTree, toOverview, toHistory, toWelcome };
 }
 
 interface RepoChangeState {

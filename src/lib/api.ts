@@ -3,7 +3,7 @@ import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import type { CommentThread, CommentAuthor, CommentSide, Comment, SubmitOptions } from '../components/comments/types';
 import * as tauri from './tauri';
-import type { BinarySide, DiffFileSummary, PullRequest, Thread, ThreadSnapshot, Comment as BackendComment, TreeEntry } from './types';
+import type { BinarySide, CommitDetails, DiffFileSummary, GitRef, PullRequest, Thread, ThreadSnapshot, Comment as BackendComment, TreeEntry } from './types';
 import { TREE_REF } from './types';
 import { viewedPrNumber } from './pr-ref';
 
@@ -79,6 +79,7 @@ export interface Commit {
   filesChanged: number;
   additions: number;
   deletions: number;
+  refs: GitRef[];
 }
 
 export interface OverviewFile {
@@ -276,7 +277,28 @@ function toCommit(commit: tauri.CommitRecord): Commit {
     filesChanged: commit.filesChanged ?? 0,
     additions: commit.additions ?? 0,
     deletions: commit.deletions ?? 0,
+    refs: commit.refs ?? [],
   };
+}
+
+export async function fetchHistory(all: boolean, skip: number, count: number, search?: string, path?: string): Promise<CommitsPage> {
+  const commits = await tauri.listHistory(getRepoPath(), all, count, skip, search ?? null, path ?? null);
+  return {
+    commits: commits.map(toCommit),
+    hasMore: commits.length === count,
+  };
+}
+
+export function fetchCommitDetails(sha: string): Promise<CommitDetails> {
+  return tauri.commitDetails(getRepoPath(), sha);
+}
+
+export function fetchHistoryTips(all: boolean): Promise<string> {
+  return tauri.historyTips(getRepoPath(), all);
+}
+
+export function fetchRefsContaining(sha: string): Promise<GitRef[]> {
+  return tauri.refsContaining(getRepoPath(), sha);
 }
 
 export async function fetchCommit(sha: string): Promise<Commit | null> {

@@ -209,7 +209,7 @@ export function OpeningSkeleton(props: { repoName: string; onCancel?: () => void
 
 /** Which page a repository URL shows, for drawing its opening skeleton. */
 export function openingViewFor(pathname: string): OpeningView {
-  if (pathname.endsWith('/overview')) {
+  if (pathname.endsWith('/overview') || pathname.endsWith('/history')) {
     return 'home';
   }
   return pathname.endsWith('/tree') ? 'files' : 'diff';

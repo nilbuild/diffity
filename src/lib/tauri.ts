@@ -24,6 +24,8 @@ import type {
   Chat,
   ChatMessage,
   Commit,
+  CommitDetails,
+  GitRef,
   ContextChip,
   SentAs,
   ModelCatalog,
@@ -100,6 +102,11 @@ export const watchRepo = (repoPath: string) => invoke<void>('watch_repo', { repo
 export const unwatchRepo = (repoPath: string) => invoke<void>('unwatch_repo', { repoPath });
 export const listCommits = (repoPath: string, count: number, skip: number, search?: string | null) =>
   invoke<Commit[]>('list_commits', { repoPath, count, skip, search: search ?? null });
+export const listHistory = (repoPath: string, all: boolean, count: number, skip: number, search?: string | null, path?: string | null) =>
+  invoke<Commit[]>('list_history', { repoPath, all, count, skip, search: search ?? null, path: path ?? null });
+export const historyTips = (repoPath: string, all: boolean) => invoke<string>('history_tips', { repoPath, all });
+export const refsContaining = (repoPath: string, sha: string) => invoke<GitRef[]>('refs_containing', { repoPath, sha });
+export const commitDetails = (repoPath: string, sha: string) => invoke<CommitDetails>('commit_details', { repoPath, sha });
 export const listBranchCommits = (repoPath: string, base: string, count: number, skip: number) =>
   invoke<Commit[]>('list_branch_commits', { repoPath, base, count, skip });
 export const listBranches = (repoPath: string) => invoke<Branch[]>('list_branches', { repoPath });

@@ -89,6 +89,25 @@ export interface Commit {
   filesChanged: number;
   additions: number;
   deletions: number;
+  refs?: GitRef[];
+}
+
+export type GitRefKind = 'head' | 'branch' | 'remote' | 'tag';
+
+export interface GitRef {
+  kind: GitRefKind;
+  name: string;
+  current?: boolean;
+}
+
+export interface CommitDetails {
+  sha: string;
+  body: string;
+  committer: string;
+  committerEmail: string;
+  committerDate: string;
+  files: DiffFileSummary[];
+  hiddenFiles: number;
 }
 
 export interface Branch {

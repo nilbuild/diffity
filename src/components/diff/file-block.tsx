@@ -104,6 +104,7 @@ export interface FileBlockProps {
   hideWhitespace?: boolean;
   /** Set when the file changed after it was marked viewed. */
   sinceViewed?: SinceViewedInfo | null;
+  reviewable?: boolean;
 }
 
 interface FileCardProps extends FileBlockProps {
@@ -259,7 +260,7 @@ function FileCard(props: FileCardProps) {
   const {
     file, viewMode, collapsed, onToggleCollapse, reviewed, onReviewedChange, highlightCode, baseRef, canRevert, onRevert,
     threads: allThreads, commentsEnabled, commentActions, onAddThread: rawAddThread, pendingSelection, onPendingSelectionChange,
-    highlighted, onHighlightEnd, heldBack, loadingPatch, sinceViewed, hideWhitespace = false,
+    highlighted, onHighlightEnd, heldBack, loadingPatch, sinceViewed, hideWhitespace = false, reviewable = true,
   } = props;
   const fileViewMode: ViewMode = file.status === 'added' || file.status === 'deleted' ? 'unified' : viewMode;
   const [showSinceViewed, setShowSinceViewed] = useState(false);
@@ -840,15 +841,17 @@ function FileCard(props: FileCardProps) {
               ))}
             </div>
           </div>
-          <label className="flex items-center gap-1.5 h-6 px-1.5 -mr-1.5 rounded-md text-xs text-text-secondary cursor-pointer select-none hover:text-text hover:bg-hover transition-colors">
-            <input
-              type="checkbox"
-              checked={reviewed}
-              onChange={() => onReviewedChange(filePath, !reviewed)}
-              className="accent-accent cursor-pointer w-3.5 h-3.5"
-            />
-            Viewed
-          </label>
+          {reviewable && (
+            <label className="flex items-center gap-1.5 h-6 px-1.5 -mr-1.5 rounded-md text-xs text-text-secondary cursor-pointer select-none hover:text-text hover:bg-hover transition-colors">
+              <input
+                type="checkbox"
+                checked={reviewed}
+                onChange={() => onReviewedChange(filePath, !reviewed)}
+                className="accent-accent cursor-pointer w-3.5 h-3.5"
+              />
+              Viewed
+            </label>
+          )}
         </div>
       </div>
       {!collapsed && (

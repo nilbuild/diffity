@@ -68,6 +68,7 @@ function useGlobalActions(): PaletteAction[] {
 
   return useMemo(() => [
     { id: 'go-home', title: 'Go to Home', group: 'Go to', hint: shortcutHint('go-home'), icon: <HomeIcon size="sm" />, run: nav.toOverview },
+    { id: 'go-history', title: 'Show commit history', group: 'Go to', hint: shortcutHint('go-history'), keywords: 'log graph commits branches git', icon: <HistoryIcon size="sm" />, run: () => nav.toHistory() },
     { id: 'go-changes', title: 'Uncommitted changes', group: 'Go to', icon: <ChangesIcon size="sm" />, run: () => nav.toDiff('work') },
     { id: 'go-files', title: 'Browse files', group: 'Go to', icon: <FilesIcon size="sm" />, run: () => nav.toTree() },
     { id: 'comments', title: 'Show all comments', group: 'Go to', hint: shortcutHint('comments'), icon: <CommentIcon size="sm" />, run: openComments },

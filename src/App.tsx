@@ -11,6 +11,7 @@ import { RepoLayout } from './routes/repo-layout';
 import { DiffRoute } from './routes/diff';
 import { TreeRoute } from './routes/tree';
 import { OverviewRoute } from './routes/overview';
+import { HistoryRoute } from './routes/history';
 import { SettingsDialog } from './features/settings/settings-dialog';
 import { QuickOpen, useQuickOpenShortcut } from './features/palette/quick-open';
 import { ShortcutsSheet } from './components/layout/shortcuts-sheet';
@@ -121,6 +122,7 @@ export function App() {
             <Route path="diff" element={<DiffRoute />} />
             <Route path="tree" element={<TreeRoute />} />
             <Route path="overview" element={<OverviewRoute />} />
+            <Route path="history" element={<HistoryRoute />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

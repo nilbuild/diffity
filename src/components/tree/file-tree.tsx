@@ -20,13 +20,16 @@ interface FileTreeProps {
   files: DiffFile[];
   search: string;
   activeFile: string | null;
+  selectedFiles?: Set<string>;
   reviewedFiles: Set<string>;
   changedSinceViewed?: Set<string>;
   commentCountsByFile: Map<string, number>;
   commentedFilesOnly: boolean;
   flat?: boolean;
   stateKey: string;
-  onFileClick: (path: string) => void;
+  onFileClick: (path: string, event?: React.MouseEvent) => void;
+  onFileDoubleClick?: (path: string) => void;
+  menuRef?: string;
   onExpandedStateChange?: (allExpanded: boolean) => void;
 }
 
@@ -52,6 +55,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
     files,
     search,
     activeFile,
+    selectedFiles,
     reviewedFiles,
     changedSinceViewed,
     commentCountsByFile,
@@ -59,6 +63,8 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
     flat,
     stateKey,
     onFileClick,
+    onFileDoubleClick,
+    menuRef,
     onExpandedStateChange,
   } = props;
 
@@ -219,20 +225,22 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
       <FileTreeRow
         node={row.node}
         depth={row.depth}
-        active={activeFile === row.node.path}
+        active={activeFile === row.node.path || !!selectedFiles?.has(row.node.path)}
         reviewed={reviewedFiles.has(row.node.path)}
         changedSinceViewed={changedSinceViewed?.has(row.node.path)}
         threadCount={commentCountsByFile.get(row.node.path) ?? 0}
         expanded={row.node.type === 'dir' && effectiveExpandedDirs.has(row.node.path)}
         onToggleDir={handleToggleDir}
         onFileClick={onFileClick}
+        onFileDoubleClick={onFileDoubleClick}
+        menuRef={menuRef}
       />
     );
   };
 
   return (
     <div ref={scrollRef} className="flex-1 overflow-y-auto px-2 pb-3 select-none">
-      {flatMenu && <TreeItemMenu path={flatMenu.path} isFile binary={flatMenu.binary} position={flatMenu.at} onClose={() => setFlatMenu(null)} />}
+      {flatMenu && <TreeItemMenu path={flatMenu.path} isFile binary={flatMenu.binary} viewRef={menuRef} position={flatMenu.at} onClose={() => setFlatMenu(null)} />}
       {isEmpty ? renderEmpty() : (
         <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
           {virtualizer.getVirtualItems().map((item) => (

@@ -10,7 +10,7 @@ import { buttonOutline } from '../ui/button-styles';
 import { PopoverSearch } from '../ui/popover-search';
 import { Spinner } from '../icons/spinner';
 import { useCommitDetails } from './diff-context-bar';
-import { CheckIcon, ChevronDownIcon, GitBranchIcon, GitCommitIcon, GitCompareIcon, GitPullRequestIcon, HomeIcon, PencilIcon, XIcon } from '../ui/icon';
+import { CheckIcon, ChevronDownIcon, HistoryIcon, GitCommitIcon, GitCompareIcon, GitPullRequestIcon, HomeIcon, PencilIcon, XIcon } from '../ui/icon';
 import { Popover } from '../ui/popover';
 import { Skeleton, useElapsed, useRevealClass } from '../ui/skeleton';
 import { PrRefChip } from '../../features/pr/pr-chip';
@@ -290,9 +290,9 @@ export function RefMenu(props: RefMenuProps) {
             close();
             nav.toDiff(next);
           }}
-          onOverview={() => {
+          onHistory={() => {
             close();
-            nav.toOverview();
+            nav.toHistory(parseCommitRef(diffRef) ?? undefined);
           }}
           onPullRequests={() => {
             close();
@@ -304,8 +304,8 @@ export function RefMenu(props: RefMenuProps) {
   );
 }
 
-function RefMenuPanel(props: { diffRef: string; branch: string | null; onPick: (ref: string) => void; onOverview: () => void; onPullRequests: () => void }) {
-  const { diffRef, branch, onPick, onOverview, onPullRequests } = props;
+function RefMenuPanel(props: { diffRef: string; branch: string | null; onPick: (ref: string) => void; onHistory: () => void; onPullRequests: () => void }) {
+  const { diffRef, branch, onPick, onHistory, onPullRequests } = props;
   const hasGitHubRemote = useHasGitHubRemote();
   const repoPath = useRepoPath();
   const { data: status } = useGitStatus();
@@ -527,9 +527,9 @@ function RefMenuPanel(props: { diffRef: string; branch: string | null; onPick: (
         )}
       </div>
       <div className="shrink-0 p-1 border-t border-overlay-border">
-        <button className="flex items-center gap-2.5 w-full h-8 px-2.5 rounded-md text-[13px] text-text hover:bg-hover transition-colors cursor-pointer" onClick={onOverview}>
-          <GitBranchIcon className="w-3.5 h-3.5 text-text-secondary" />
-          All commits, ranges and branches…
+        <button className="flex items-center gap-2.5 w-full h-8 px-2.5 rounded-md text-[13px] text-text hover:bg-hover transition-colors cursor-pointer" onClick={onHistory}>
+          <HistoryIcon className="w-3.5 h-3.5 text-text-secondary" />
+          Browse full history…
         </button>
       </div>
     </div>

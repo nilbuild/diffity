@@ -20,7 +20,7 @@ import { closeReview, pullPrComments } from '../../features/pr/pr-checkout';
 import { CheckoutMenu } from '../../features/pr/checkout-menu';
 import { AuthorAvatar } from './commit-list';
 import { isAllChangesRef, isPrShapedRef, prDiffRef, rangeParts, shortBase, uncommittedTwin } from './ref-menu';
-import { CheckIcon, ChevronDownIcon, CopyIcon, GitCompareIcon, XIcon } from '../ui/icon';
+import { CheckIcon, ChevronDownIcon, CopyIcon, GitCompareIcon, HistoryIcon, XIcon } from '../ui/icon';
 import { Popover } from '../ui/popover';
 import { CompareForm } from './compare-form';
 import { TaskRoundBar, useShowsRoundBar } from '../../features/tasks/round-bar';
@@ -36,6 +36,7 @@ export function useCommitDetails(sha: string | null) {
 
 function CommitHeader(props: { sha: string }) {
   const { sha } = props;
+  const nav = useRepoNav();
   const { copied, copy } = useCopy();
   const { data: commit, isLoading } = useCommitDetails(sha);
 
@@ -72,6 +73,15 @@ function CommitHeader(props: { sha: string }) {
         >
           {sha.slice(0, 7)}
           {copied ? <CheckIcon className="w-3 h-3 text-added" /> : <CopyIcon className="w-3 h-3" />}
+        </button>
+        <span className="text-text-muted">·</span>
+        <button
+          onClick={() => nav.toHistory(commit?.hash ?? sha)}
+          className="inline-flex items-center gap-1 text-text-secondary hover:text-text cursor-pointer"
+          title="See this commit in the history graph"
+        >
+          <HistoryIcon className="w-3 h-3" />
+          Show in history
         </button>
       </div>
     </div>
