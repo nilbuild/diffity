@@ -22,6 +22,12 @@ Diffity is a desktop app for Mac and Linux for reviewing code changes, yours or 
   sudo dnf install ./Diffity-*.x86_64.rpm    # Fedora
   ```
 
+  On immutable distros like Fedora Silverblue or Bazzite, or any other distro with Git, use the `.AppImage`. Make it executable and run it; it updates itself in place:
+
+  ```sh
+  chmod +x Diffity_*_amd64.AppImage && ./Diffity_*_amd64.AppImage
+  ```
+
   The GitHub token is kept in your system keyring (GNOME Keyring or KWallet); without one, sign in with the GitHub CLI instead.
 
 The AI features need one of [Claude Code](https://docs.claude.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [OpenCode](https://opencode.ai) or [Pi](https://pi.dev), signed in. Claude Code and Codex also need Node.js. Shortcuts below are written for macOS; on Linux, use `Ctrl` wherever you see `⌘`.
