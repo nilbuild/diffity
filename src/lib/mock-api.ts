@@ -34,6 +34,21 @@ import { mentionsAgent } from './mentions';
 type Args = Record<string, unknown>;
 
 const REPO_PATH = '/Users/demo/code/tiny-serve';
+
+const clean = { staged: 0, unstaged: 0, untracked: 0, ahead: 0, behind: 0 };
+const OTHER_STATUS: Record<string, { branch: string | null; upstream: string | null; ahead: number; behind: number; staged: number; unstaged: number; untracked: number }> = {
+  diffity: { ...clean, branch: 'feat/history', upstream: 'origin/feat/history', unstaged: 12, untracked: 2, ahead: 3 },
+  'api-gateway': { ...clean, branch: 'main', upstream: 'origin/main' },
+  'web-dashboard': { ...clean, branch: 'redesign-nav', upstream: 'origin/redesign-nav', staged: 2, unstaged: 3 },
+  'billing-service': { ...clean, branch: 'main', upstream: 'origin/main', behind: 4 },
+  'auth-kit': { ...clean, branch: 'main', upstream: 'origin/main' },
+  'mobile-app': { ...clean, branch: 'fix/login-crash', upstream: null, unstaged: 1 },
+  'design-system': { ...clean, branch: 'tokens-v2', upstream: 'origin/tokens-v2', unstaged: 21, untracked: 6, ahead: 1, behind: 2 },
+  'docs-site': { ...clean, branch: 'main', upstream: 'origin/main' },
+  infra: { ...clean, branch: null, upstream: null },
+  'analytics-worker': { ...clean, branch: 'main', upstream: 'origin/main', untracked: 1 },
+  'cli-tools': { ...clean, branch: 'release/2.4', upstream: 'origin/release/2.4', ahead: 5 },
+};
 const PNG_1PX =
   'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAPklEQVR4nGNgGAWjYBSMglEwCkbBKBgFo2AUjIJRMApGwSgYBaNgFIyCUTAKRsEoGAWjYBSMglEwCkbBKBgFAwD2yAIRwX5/8wAAAABJRU5ErkJggg==';
 
@@ -444,6 +459,13 @@ const terminalMock: TerminalStatus = {
   cli: { name: 'diffity', path: '/usr/local/bin/diffity', installed: false, broken: false },
 };
 
+const MOCK_HOME = '/Users/demo';
+const MOCK_FOLDERS = [`${MOCK_HOME}/Desktop`, `${MOCK_HOME}/Documents`, `${MOCK_HOME}/Downloads`, `${MOCK_HOME}/code/scratch`, `${MOCK_HOME}/work/notes`];
+
+function mockRepoPaths() {
+  return (handlers.recent_repos({}) as Array<{ path: string }>).map((repo) => repo.path);
+}
+
 const handlers: Record<string, (args: Args) => unknown> = {
   open_repo: (args) => ({
     path: args.path,
@@ -459,6 +481,36 @@ const handlers: Record<string, (args: Args) => unknown> = {
   list_worktrees: () => [],
   list_viewed_prs: () => [],
   refresh_viewed_prs: () => [],
+  quick_open_roots: () => ({ home: MOCK_HOME, roots: [`${MOCK_HOME}/code`, `${MOCK_HOME}/work`] }),
+  list_dir_suggestions: (args) => {
+    const input = String(args.pathPrefix ?? '').replace(/^~(?=\/|$)/, MOCK_HOME);
+    const cut = input.lastIndexOf('/');
+    const dir = cut <= 0 ? '/' : input.slice(0, cut);
+    const segment = input.slice(cut + 1);
+    const repos = mockRepoPaths();
+    const names = new Set<string>();
+    for (const path of [...repos, ...MOCK_FOLDERS]) {
+      if (!path.startsWith(`${dir}/`)) {
+        continue;
+      }
+      names.add(path.slice(dir.length + 1).split('/')[0]);
+    }
+    const entries = [...names]
+      .filter((name) => name.toLowerCase().startsWith(segment.toLowerCase()))
+      .map((name) => {
+        const path = `${dir}/${name}`;
+        const isGit = repos.includes(path);
+        return { path, name, isGit, branch: !isGit ? null : name in OTHER_STATUS ? OTHER_STATUS[name].branch : 'main' };
+      })
+      .sort((a, b) => Number(b.isGit) - Number(a.isGit) || a.name.localeCompare(b.name));
+    return { dir, segment, inRepo: repos.some((repo) => dir === repo || dir.startsWith(`${repo}/`)), entries };
+  },
+  resolve_repo_root: (args) => {
+    const path = String(args.path ?? '').replace(/^~(?=\/|$)/, MOCK_HOME).replace(/\/$/, '');
+    const repoRoot = mockRepoPaths().find((repo) => path === repo || path.startsWith(`${repo}/`)) ?? null;
+    const exists = !!repoRoot || MOCK_FOLDERS.some((folder) => folder === path || folder.startsWith(`${path}/`)) || mockRepoPaths().some((repo) => repo.startsWith(`${path}/`));
+    return { path, exists, repoRoot };
+  },
   recent_repos: () => [
     { path: REPO_PATH, name: 'tiny-serve', lastOpenedAt: now() },
     { path: '/Users/demo/code/diffity', name: 'diffity', lastOpenedAt: new Date(Date.now() - 86400_000).toISOString() },
@@ -504,7 +556,11 @@ const handlers: Record<string, (args: Args) => unknown> = {
   },
   list_branches: () => branches,
   parent_branch: () => null,
-  git_status: () => {
+  git_status: (args) => {
+    const other = OTHER_STATUS[String(args.repoPath).split('/').pop() ?? ''];
+    if (other) {
+      return { ...other, dirty: other.staged + other.unstaged + other.untracked > 0 };
+    }
     const counts = staging.counts();
     return { branch: 'feat/cache', upstream: 'origin/feat/cache', ahead: 2, behind: 0, ...counts, dirty: counts.staged + counts.unstaged + counts.untracked > 0 };
   },
