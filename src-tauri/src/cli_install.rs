@@ -144,8 +144,9 @@ pub fn install() -> Result<String, String> {
         "Run `{name}` in a repository to open it in Diffity. `{name} --help` lists the options.\n\nInstalled at {}.",
         link.display()
     );
-    let path = crate::env_fix::user_path().unwrap_or_default();
-    if !on_path(&dir, &path) {
+    let user_path = crate::env_fix::user_path();
+    let path = user_path.clone().or_else(|| std::env::var_os("PATH")).unwrap_or_default();
+    if user_path.is_some_and(|known| !on_path(&dir, &known)) {
         message.push_str(&format!(
             "\n\n{} isn't on your PATH yet. Add it in your shell profile, then open a new terminal.",
             dir.display()

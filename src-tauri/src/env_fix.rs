@@ -10,7 +10,7 @@ const SKIP_VARS: &[&str] = &["PWD", "OLDPWD", "SHLVL", "_", "TERM", "TERM_PROGRA
 static USER_PATH: OnceLock<OsString> = OnceLock::new();
 
 pub fn user_path() -> Option<OsString> {
-    USER_PATH.get().cloned().or_else(|| std::env::var_os("PATH"))
+    USER_PATH.get().cloned()
 }
 
 fn merged_list(current: Option<&OsStr>, appdir: Option<&OsStr>, shell: &str) -> OsString {

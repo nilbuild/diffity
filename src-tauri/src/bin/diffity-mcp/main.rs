@@ -168,7 +168,8 @@ impl Bridge {
             Err(_) => {}
         }
         launch_app().await?;
-        for _ in 0..150 {
+        let tries = if cfg!(target_os = "macos") { 50 } else { 150 };
+        for _ in 0..tries {
             tokio::time::sleep(Duration::from_millis(200)).await;
             if let Ok(stream) = UnixStream::connect(&self.socket).await {
                 return Ok(split(stream));
