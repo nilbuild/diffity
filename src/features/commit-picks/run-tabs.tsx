@@ -3,8 +3,7 @@ import { cn } from '../../lib/cn';
 import { parseCommitRange, parseCommitRef } from '../../lib/api';
 import { useRepoNav } from '../../hooks/use-repo';
 import { useCommitDetails } from '../../components/layout/diff-context-bar';
-import { openRuns } from './pick-bar';
-import { parseRunsParam } from './commit-picks';
+import { openRuns, parseRunsParam } from './commit-picks';
 
 function runEnds(ref: string) {
   const single = parseCommitRef(ref);

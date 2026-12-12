@@ -1,4 +1,4 @@
-import { create } from 'zustand';
+import { repoBase } from '../../hooks/use-repo';
 
 export interface PickedCommit {
   hash: string;
@@ -13,52 +13,6 @@ export interface PickedCommit {
 export interface CommitRun {
   ref: string;
   commits: PickedCommit[];
-}
-
-interface PicksState {
-  byRepo: Record<string, PickedCommit[]>;
-  anchorByRepo: Record<string, string | null>;
-}
-
-export const useCommitPicks = create<PicksState>(() => ({ byRepo: {}, anchorByRepo: {} }));
-
-const EMPTY: PickedCommit[] = [];
-
-export function usePicked(repoPath: string): PickedCommit[] {
-  return useCommitPicks((state) => state.byRepo[repoPath] ?? EMPTY);
-}
-
-function setPicks(repoPath: string, picks: PickedCommit[], anchor: string | null) {
-  useCommitPicks.setState((state) => ({
-    byRepo: { ...state.byRepo, [repoPath]: picks },
-    anchorByRepo: { ...state.anchorByRepo, [repoPath]: anchor },
-  }));
-}
-
-export function togglePick(repoPath: string, commit: PickedCommit) {
-  const current = useCommitPicks.getState().byRepo[repoPath] ?? EMPTY;
-  const picked = current.some((item) => item.hash === commit.hash);
-  const next = picked ? current.filter((item) => item.hash !== commit.hash) : [...current, commit];
-  setPicks(repoPath, next, commit.hash);
-}
-
-export function pickRange(repoPath: string, shown: PickedCommit[], commit: PickedCommit) {
-  const state = useCommitPicks.getState();
-  const current = state.byRepo[repoPath] ?? EMPTY;
-  const anchor = state.anchorByRepo[repoPath] ?? null;
-  const from = anchor ? shown.findIndex((item) => item.hash === anchor) : -1;
-  const to = shown.findIndex((item) => item.hash === commit.hash);
-  if (from === -1 || to === -1) {
-    togglePick(repoPath, commit);
-    return;
-  }
-  const span = shown.slice(Math.min(from, to), Math.max(from, to) + 1);
-  const known = new Set(current.map((item) => item.hash));
-  setPicks(repoPath, [...current, ...span.filter((item) => !known.has(item.hash))], commit.hash);
-}
-
-export function clearPicks(repoPath: string) {
-  setPicks(repoPath, EMPTY, null);
 }
 
 export function commitRuns(picked: PickedCommit[]): CommitRun[] {
@@ -86,4 +40,9 @@ export function parseRunsParam(value: string | null): string[] {
     return [];
   }
   return value.split(',').filter((ref) => /^[0-9a-f]{7,40}~1\.\.[0-9a-f]{7,40}$/i.test(ref));
+}
+
+export function openRuns(navigate: (to: string) => void, repoPath: string, refs: string[], ref: string) {
+  const runs = refs.length > 1 ? `&runs=${encodeURIComponent(refs.join(','))}` : '';
+  navigate(`${repoBase(repoPath)}/diff?ref=${encodeURIComponent(ref)}${runs}`);
 }

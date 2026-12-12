@@ -1,39 +1,23 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { infiniteQueryOptions, keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
+import { infiniteQueryOptions, useInfiniteQuery } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import { type Commit, fetchCommits } from '../../lib/api';
 import { Spinner } from '../icons/spinner';
-import { CheckIcon, EllipsisIcon, GitCommitIcon, GitCompareIcon } from '../ui/icon';
+import { EllipsisIcon, GitCommitIcon, GitCompareIcon } from '../ui/icon';
 import { ContextMenu, MenuItem, Popover, useMenu } from '../ui/popover';
 import { Skeleton, useRevealClass } from '../ui/skeleton';
 import { useHasGitHubRemote } from '../../hooks/use-repo-state';
 import { cn } from '../../lib/cn';
-import { pickRange, togglePick, usePicked } from '../../features/commit-picks/commit-picks';
 
 interface CommitListProps {
-  search: string;
-  header?: ReactNode;
   onOpen: (commit: Commit) => void;
   onCompareFrom: (hash: string) => void;
-  onFetchingChange?: (fetching: boolean) => void;
-  onLoaded?: (commits: Commit[]) => void;
-  /** Shows only the newest commits until "Show more history"; a search always shows every match. */
   limit?: number;
-  pickRepo?: string;
 }
 
 const PAGE_SIZE = 40;
 
 const AVATAR_COLORS = ['#4a7fc1', '#4d8a5f', '#a07f3c', '#8069b8', '#b0628c', '#b35f5f', '#3f8a91', '#7a8591'];
-
-function useDebounced(value: string, delay: number) {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), delay);
-    return () => clearTimeout(timer);
-  }, [value, delay]);
-  return debounced;
-}
 
 function dayLabel(date: string) {
   const day = dayjs(date).startOf('day');
@@ -109,8 +93,8 @@ export function AuthorAvatar(props: { name: string; email?: string }) {
 }
 
 /** One line per commit: hash, message, author, line counts. Right-click or ⋯ for more. */
-function CommitRow(props: { commit: Commit; onOpen: () => void; onCompareFrom: () => void; pick: { picked: boolean; onPick: (range: boolean) => void } | null }) {
-  const { commit, onOpen, onCompareFrom, pick } = props;
+function CommitRow(props: { commit: Commit; onOpen: () => void; onCompareFrom: () => void }) {
+  const { commit, onOpen, onCompareFrom } = props;
   const menu = useMenu();
   const [contextAt, setContextAt] = useState<{ x: number; y: number } | null>(null);
   const renderItems = (close: () => void) => (
@@ -135,11 +119,6 @@ function CommitRow(props: { commit: Commit; onOpen: () => void; onCompareFrom: (
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             onOpen();
-            return;
-          }
-          if (event.key === ' ' && pick) {
-            event.preventDefault();
-            pick.onPick(event.shiftKey);
           }
         }}
         onContextMenu={(event) => {
@@ -148,41 +127,10 @@ function CommitRow(props: { commit: Commit; onOpen: () => void; onCompareFrom: (
         }}
         title={`${commit.message}\n${commit.author} · ${dayjs(commit.date).format('YYYY-MM-DD HH:mm')}`}
         className={cn(
-          'grid items-center gap-3 h-9 pr-1.5 text-left hover:bg-hover focus-visible:bg-hover outline-none transition-colors cursor-pointer',
-          pick ? 'grid-cols-[auto_64px_minmax(0,1fr)_auto_auto_28px] !pl-0' : 'grid-cols-[64px_minmax(0,1fr)_auto_auto_28px] pl-3.5',
+          'grid grid-cols-[64px_minmax(0,1fr)_auto_auto_28px] items-center gap-3 h-9 pl-3.5 pr-1.5 text-left hover:bg-hover focus-visible:bg-hover outline-none transition-colors cursor-pointer',
           contextAt && 'bg-hover',
-          pick?.picked && 'bg-accent/10 hover:bg-accent/15',
         )}
       >
-        {pick && (
-          <button
-            type="button"
-            role="checkbox"
-            aria-checked={pick.picked}
-            aria-label={pick.picked ? `Unpick ${commit.shortHash}` : `Pick ${commit.shortHash}`}
-            onMouseDown={(event) => {
-              if (event.shiftKey) {
-                event.preventDefault();
-              }
-            }}
-            onClick={(event) => {
-              event.stopPropagation();
-              pick.onPick(event.shiftKey);
-            }}
-            onKeyDown={(event) => event.stopPropagation()}
-            className="group/pick self-stretch flex items-center -mr-3 pl-3.5 pr-3 cursor-pointer outline-none"
-          >
-            <span
-              aria-hidden
-              className={cn(
-                'flex items-center justify-center w-3.5 h-3.5 rounded-[4px] border transition-colors group-focus-visible/pick:ring-2 group-focus-visible/pick:ring-focus',
-                pick.picked ? 'bg-accent border-accent text-white' : 'border-control-border bg-raised group-hover/pick:border-text-muted',
-              )}
-            >
-              {pick.picked && <CheckIcon className="w-2.5 h-2.5" />}
-            </span>
-          </button>
-        )}
         <code className="font-mono text-[11px] text-text-muted">{commit.shortHash}</code>
         <span className="truncate text-[13px] text-text">{commit.message}</span>
         <span className="hidden @[560px]/commits:flex items-center gap-1.5 min-w-0 max-w-[180px] text-xs text-text-muted">
@@ -237,29 +185,15 @@ export function commitListOptions(term: string) {
 }
 
 export function CommitList(props: CommitListProps) {
-  const { search, header, onOpen, onCompareFrom, onFetchingChange, onLoaded, limit, pickRepo } = props;
-  const picked = usePicked(pickRepo ?? '');
-  const pickedHashes = useMemo(() => new Set(picked.map((commit) => commit.hash)), [picked]);
-  const [expanded, setExpanded] = useState(false);
-  const term = useDebounced(search.trim(), 250);
+  const { onOpen, onCompareFrom, limit } = props;
   const sentinel = useRef<HTMLDivElement>(null);
 
-  const query = useInfiniteQuery({ ...commitListOptions(term), placeholderData: keepPreviousData });
+  const query = useInfiniteQuery(commitListOptions(''));
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = query;
   const loaded = useMemo(() => query.data?.pages.flatMap((page) => page.commits) ?? [], [query.data]);
-  const capped = !!limit && !expanded && !term;
+  const capped = !!limit;
   const commits = useMemo(() => (capped ? loaded.slice(0, limit) : loaded), [capped, loaded, limit]);
-  const more = capped && (loaded.length > commits.length || !!hasNextPage);
-  const refetching = query.isFetching && !query.isLoading && !isFetchingNextPage;
   const reveal = useRevealClass(query.isLoading);
-
-  useEffect(() => {
-    onFetchingChange?.(refetching);
-  }, [refetching, onFetchingChange]);
-
-  useEffect(() => {
-    onLoaded?.(loaded);
-  }, [loaded, onLoaded]);
 
   const groups = useMemo(() => {
     const result: { label: string; commits: Commit[] }[] = [];
@@ -318,7 +252,7 @@ export function CommitList(props: CommitListProps) {
       );
     }
     if (commits.length === 0) {
-      return <p className="text-[13px] text-text-secondary px-3 py-6">{term ? `No commits match “${term}”` : 'No commits yet'}</p>;
+      return <p className="text-[13px] text-text-secondary px-3 py-6">No commits yet</p>;
     }
     return groups.map((group) => (
       <section key={group.label}>
@@ -330,16 +264,6 @@ export function CommitList(props: CommitListProps) {
               commit={commit}
               onOpen={() => onOpen(commit)}
               onCompareFrom={() => onCompareFrom(commit.hash)}
-              pick={pickRepo ? {
-                picked: pickedHashes.has(commit.hash),
-                onPick: (range) => {
-                  if (range) {
-                    pickRange(pickRepo, commits, commit);
-                    return;
-                  }
-                  togglePick(pickRepo, commit);
-                },
-              } : null}
             />
           ))}
         </ul>
@@ -349,16 +273,8 @@ export function CommitList(props: CommitListProps) {
 
   return (
     <div className="@container/commits">
-      {!term && header}
       <div className={reveal}>{renderBody()}</div>
       <div ref={sentinel} />
-      {more && (
-        <div className="px-3 py-2.5 border-t border-border/60">
-          <button onClick={() => setExpanded(true)} className="text-[13px] text-text-secondary hover:text-text cursor-pointer">
-            Show more history
-          </button>
-        </div>
-      )}
       {!capped && hasNextPage && !isFetchingNextPage && (
         <div className="px-3 py-3">
           <button onClick={() => void fetchNextPage()} className="text-[13px] text-text-secondary hover:text-text cursor-pointer">

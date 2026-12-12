@@ -15,8 +15,6 @@ import { BranchSwitcher } from '../../features/pr/branch-switcher';
 import { useEditorNameState } from '../../hooks/use-editor-name';
 import { TREE_REF } from '../../lib/types';
 import { CommitList, commitListOptions } from './commit-list';
-import { PickBar } from '../../features/commit-picks/pick-bar';
-import { usePicked } from '../../features/commit-picks/commit-picks';
 import { DiffStatBar } from '../ui/diff-stat-bar';
 import { ListRow, ListRowSkeleton, StatCell } from '../ui/list-row';
 import { NewTaskButton, TaskSections } from '../../features/tasks/task-list';
@@ -38,8 +36,9 @@ import { useRepoNav } from '../../hooks/use-repo';
 import { isOpenThread, useRepoThreads } from '../../hooks/use-repo-threads';
 import { openSettingsAt } from '../../lib/ui-store';
 import { cn } from '../../lib/cn';
-import { buttonClaude, buttonGhost, buttonOutline, buttonPrimary, inputField } from '../ui/button-styles';
-import { ArrowLeftIcon, ChangesIcon, CheckCircleIcon, ChevronDownIcon, CommentIcon, GitCommitIcon, EditorIcon, FilesIcon, FolderSimpleIcon, GitCompareIcon, GitHubIcon, GitPullRequestIcon, SearchIcon, SparkleIcon, TrashIcon, XIcon } from '../ui/icon';
+import { buttonClaude, buttonGhost, buttonOutline, buttonPrimary } from '../ui/button-styles';
+import { ArrowLeftIcon, ChangesIcon, CheckCircleIcon, ChevronDownIcon, CommentIcon, GitCommitIcon, EditorIcon, FilesIcon, FolderSimpleIcon, GitCompareIcon, GitHubIcon, GitPullRequestIcon, HistoryIcon, SparkleIcon, TrashIcon } from '../ui/icon';
+import { shortcutHint } from '../../lib/shortcuts';
 import { Popover } from '../ui/popover';
 import { Panel } from '../ui/panel';
 import { CompareForm } from './compare-form';
@@ -274,9 +273,6 @@ export function Dashboard(props: DashboardProps) {
   const repoThreads = threadsQuery.data;
   const branch = status?.branch ?? info?.branch ?? null;
   const { base, pending: basePending } = useBaseBranchState(details?.pr ?? null, branch);
-  const [search, setSearch] = useViewState('home:search', '');
-  const picking = usePicked(nav.repoPath).length > 0;
-  const [searching, setSearching] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
   useRestoredScroll(mainRef, 'home:scroll');
   const recentQuery = useRecentCommits(1);
@@ -717,54 +713,24 @@ export function Dashboard(props: DashboardProps) {
                 )}
 
                 <Panel
-                  title="History"
+                  title="Recent commits"
                   icon={<GitCommitIcon size="sm" />}
                   detail={branch ?? undefined}
                   collapsible={{ open: showHistory, onToggle: () => setHistoryOpen(!showHistory) }}
                   right={
                     <>
-                      {showHistory && <PickBar />}
-                      {showHistory && (
-                        <div className={cn('relative', picking ? 'w-[160px]' : 'w-[200px]')}>
-                          <SearchIcon size="sm" className="absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" />
-                          <input
-                            autoComplete="off"
-                            autoCorrect="off"
-                            spellCheck={false}
-                            type="text"
-                            value={search}
-                            onChange={(event) => setSearch(event.target.value)}
-                            onKeyDown={(event) => {
-                              if (event.key === 'Escape') {
-                                setSearch('');
-                              }
-                            }}
-                            placeholder="Search commits"
-                            className={cn(inputField, 'h-7 pl-8 pr-8 text-xs')}
-                          />
-                          {searching && <Spinner className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3 h-3" />}
-                          {!searching && search && (
-                            <button
-                              className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 inline-flex items-center justify-center rounded text-text-muted hover:text-text hover:bg-hover cursor-pointer"
-                              onClick={() => setSearch('')}
-                              title="Clear search"
-                            >
-                              <XIcon size="xs" />
-                            </button>
-                          )}
-                        </div>
-                      )}
-                      {!(showHistory && picking) && <ComparePopover onNavigate={onNavigate} defaultBase={base} />}
+                      <button onClick={() => nav.toHistory()} className={buttonOutline} title={['Every commit, with the branch graph and search', shortcutHint('go-history')].filter(Boolean).join(' · ')}>
+                        <HistoryIcon className="w-3.5 h-3.5 text-text-secondary" />
+                        Full history
+                      </button>
+                      <ComparePopover onNavigate={onNavigate} defaultBase={base} />
                     </>
                   }
                 >
                   <CommitList
                     limit={10}
-                    search={search}
-                    onFetchingChange={setSearching}
                     onOpen={(commit) => onNavigate(commitRef(commit.hash))}
                     onCompareFrom={(hash) => onNavigate(`${hash}..HEAD`)}
-                    pickRepo={nav.repoPath}
                   />
                 </Panel>
               </div>

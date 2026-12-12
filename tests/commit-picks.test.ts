@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
-import { clearPicks, commitRuns, parseRunsParam, pickRange, togglePick, useCommitPicks, type PickedCommit } from '../src/features/commit-picks/commit-picks';
+import { describe, expect, it } from 'vitest';
+import { commitRuns, parseRunsParam, type PickedCommit } from '../src/features/commit-picks/commit-picks';
 
 const hash = (name: string) => name.repeat(40).slice(0, 40);
 
@@ -51,33 +51,6 @@ describe('commitRuns', () => {
     const runs = commitRuns([left, right, b]);
     expect(runs.flatMap((run) => run.commits.map((item) => item.message)).sort()).toEqual(['b', 'l', 'r']);
     expect(runs).toHaveLength(2);
-  });
-});
-
-describe('picking', () => {
-  const repo = '/repo';
-  const shown = [e, d, c, b, a];
-
-  beforeEach(() => {
-    clearPicks(repo);
-  });
-
-  it('toggles a commit', () => {
-    togglePick(repo, c);
-    expect(useCommitPicks.getState().byRepo[repo].map((item) => item.message)).toEqual(['c']);
-    togglePick(repo, c);
-    expect(useCommitPicks.getState().byRepo[repo]).toEqual([]);
-  });
-
-  it('picks a range from the last clicked commit', () => {
-    togglePick(repo, e);
-    pickRange(repo, shown, c);
-    expect(useCommitPicks.getState().byRepo[repo].map((item) => item.message)).toEqual(['e', 'd', 'c']);
-  });
-
-  it('picks one commit when nothing was clicked before', () => {
-    pickRange(repo, shown, b);
-    expect(useCommitPicks.getState().byRepo[repo].map((item) => item.message)).toEqual(['b']);
   });
 });
 
