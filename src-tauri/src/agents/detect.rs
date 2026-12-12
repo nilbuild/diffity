@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::process::Command;
 
 use crate::agents::types::AgentInfo;
 
@@ -162,7 +161,7 @@ struct ProbeOutput {
 }
 
 async fn probe(bin: &Path, args: &[&str]) -> Option<ProbeOutput> {
-    let child = Command::new(bin)
+    let child = crate::host_process::tokio_command(bin)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

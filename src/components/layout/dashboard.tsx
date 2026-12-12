@@ -3,7 +3,7 @@ import { useInfo } from '../../hooks/use-info';
 import { expectsPullRequest, useBaseBranchState, useBranches, useGitHubAuth, useGitHubPr, useGitStatus, useRecentCommits, useRepoMeta } from '../../hooks/use-repo-state';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { openUrl } from '../../lib/tauri';
 import { diffOptions } from '../../queries/diff';
 import { ReviewPopover, requestAskClaude } from '../../features/claude/review-form';
 import { agentMeta } from '../../features/claude/agents';

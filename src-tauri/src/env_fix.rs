@@ -1,9 +1,36 @@
+use std::ffi::{OsStr, OsString};
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const SKIP_VARS: &[&str] = &["PWD", "OLDPWD", "SHLVL", "_", "TERM", "TERM_PROGRAM", "PS1"];
+
+static USER_PATH: OnceLock<OsString> = OnceLock::new();
+
+pub fn user_path() -> Option<OsString> {
+    USER_PATH.get().cloned().or_else(|| std::env::var_os("PATH"))
+}
+
+fn merged_list(current: Option<&OsStr>, appdir: Option<&OsStr>, shell: &str) -> OsString {
+    let mut entries = current.map(|value| crate::host_process::mount_entries(value, appdir)).unwrap_or_default();
+    entries.extend(std::env::split_paths(shell).map(OsString::from));
+    std::env::join_paths(entries).unwrap_or_else(|_| shell.into())
+}
+
+fn app_value(key: &str, value: &str) -> Option<OsString> {
+    if !crate::host_process::in_appimage() {
+        return Some(value.into());
+    }
+    if crate::host_process::is_apprun_var(key) {
+        return None;
+    }
+    if !crate::host_process::is_apprun_list(key) {
+        return Some(value.into());
+    }
+    Some(merged_list(std::env::var_os(key).as_deref(), std::env::var_os("APPDIR").as_deref(), value))
+}
 
 /// GUI launches on macOS get a minimal environment; import the user's login-shell env so git/node/agents resolve.
 pub fn load_login_shell_env() {
@@ -19,7 +46,12 @@ pub fn load_login_shell_env() {
                 if key.is_empty() || SKIP_VARS.contains(&key) {
                     continue;
                 }
-                std::env::set_var(key, value);
+                if key == "PATH" {
+                    let _ = USER_PATH.set(value.into());
+                }
+                if let Some(value) = app_value(key, value) {
+                    std::env::set_var(key, value);
+                }
             }
         }
         None => tracing::warn!("env_fix: could not read login shell environment"),
@@ -94,7 +126,7 @@ fn with_fallback_dirs(current: &std::ffi::OsStr, home: Option<&std::path::Path>)
 
 fn read_shell_env() -> Option<String> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let mut child = Command::new(shell)
+    let mut child = crate::host_process::command(shell)
         .args(["-ilc", "env -0"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -133,6 +165,16 @@ fn read_shell_env() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_the_appimage_entries_in_front_of_the_shell_path() {
+        let merged = merged_list(
+            Some(OsStr::new("/tmp/.mount_D/usr/bin/:/usr/bin")),
+            Some(OsStr::new("/tmp/.mount_D")),
+            "/home/u/.nvm/bin:/usr/bin",
+        );
+        assert_eq!(merged, OsString::from("/tmp/.mount_D/usr/bin/:/home/u/.nvm/bin:/usr/bin"));
+    }
 
     #[test]
     fn adds_existing_fallback_dirs_once() {

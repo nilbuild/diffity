@@ -19,7 +19,7 @@ fn spawn_detached(mut cmd: Command) -> std::io::Result<()> {
 }
 
 fn editor_command(editor: &str, file: &str, line: Option<u32>) -> Command {
-    let mut cmd = Command::new(editor);
+    let mut cmd = crate::host_process::command(editor);
     let target = match line {
         Some(l) if l > 0 => format!("{file}:{l}"),
         _ => file.to_string(),
@@ -46,7 +46,7 @@ fn system_open(file: &str) -> std::io::Result<()> {
     } else {
         "xdg-open"
     };
-    let mut cmd = Command::new(opener);
+    let mut cmd = crate::host_process::command(opener);
     cmd.arg(file);
     spawn_detached(cmd)
 }
@@ -68,7 +68,7 @@ pub fn open_in_editor(repo: &Path, path: &str, line: Option<u32>, editor: Option
     let editor = editor.map(str::trim).filter(|e| !e.is_empty());
     if let Some(editor) = editor {
         let mut cmd = if full.is_dir() {
-            let mut cmd = Command::new(editor);
+            let mut cmd = crate::host_process::command(editor);
             cmd.arg(&file);
             cmd
         } else {

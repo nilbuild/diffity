@@ -18,7 +18,8 @@
   "bundle": {
     "targets": [
       "deb",
-      "rpm"
+      "rpm",
+      "appimage"
     ],
     "category": "DeveloperTool",
     "shortDescription": "Review code changes, yours or your agent’s, GitHub-style",

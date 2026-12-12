@@ -1,6 +1,9 @@
 #![recursion_limit = "256"]
 
 mod tools;
+#[cfg(not(target_os = "macos"))]
+#[path = "../../linux_app.rs"]
+mod linux_app;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -90,11 +93,18 @@ async fn launch_app() -> Result<(), String> {
     Ok(())
 }
 
-/// The app's executable, installed next to this sidecar (`/usr/bin` for the .deb and .rpm).
+#[cfg(not(target_os = "macos"))]
+static APP_DIR: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+
+/// The app's executable, installed next to this sidecar (`/usr/bin` for the .deb and .rpm), or the AppImage that
+/// copied it out.
 #[cfg(not(target_os = "macos"))]
 fn sibling_app() -> Option<PathBuf> {
-    let exe = std::env::current_exe().and_then(std::fs::canonicalize).ok()?;
-    Some(exe.parent()?.join("diffity-desktop")).filter(|app| app.exists())
+    let dir = APP_DIR.get_or_init(|| {
+        let exe = std::env::current_exe().and_then(std::fs::canonicalize).ok()?;
+        exe.parent().map(Path::to_path_buf)
+    });
+    linux_app::app_in(dir.as_deref()?)
 }
 
 /// Runs the app on its own: a second copy hands its arguments to the running one and quits (single-instance).
@@ -158,7 +168,7 @@ impl Bridge {
             Err(_) => {}
         }
         launch_app().await?;
-        for _ in 0..50 {
+        for _ in 0..150 {
             tokio::time::sleep(Duration::from_millis(200)).await;
             if let Ok(stream) = UnixStream::connect(&self.socket).await {
                 return Ok(split(stream));
@@ -380,6 +390,8 @@ impl ServerHandler for Server {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = sibling_app();
     let args = parse_args()?;
     let server = Server {
         bridge: Arc::new(Bridge {

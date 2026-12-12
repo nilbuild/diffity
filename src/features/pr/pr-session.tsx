@@ -2,7 +2,6 @@ import { useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { toast } from 'sonner';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import * as tauri from '../../lib/tauri';
 import { cn } from '../../lib/cn';
 import type { PullRequest } from '../../lib/types';
@@ -157,7 +156,7 @@ export function usePrBack(pr: PullRequest | null): BackAction | null {
 }
 
 export function openPrOnGitHub(pr: Pick<PullRequest, 'url'>) {
-  openUrl(pr.url).catch((error) => toast.error('Could not open GitHub', { description: tauri.errorMessage(error) }));
+  tauri.openUrl(pr.url).catch((error) => toast.error('Could not open GitHub', { description: tauri.errorMessage(error) }));
 }
 
 function BranchChip(props: { name: string }) {

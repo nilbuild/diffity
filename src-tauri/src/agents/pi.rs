@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::agents::detect::LaunchSpec;
@@ -586,7 +586,7 @@ struct Process {
 
 /// Starts pi with its stdout read into `Shared` and its stdin fed from the returned `Rpc`'s queue.
 fn spawn(launch: &LaunchSpec, extra_args: &[String], env: &[(String, String)], cwd: &Path, state: RunState) -> Result<Process> {
-    let mut command = Command::new(&launch.command);
+    let mut command = crate::host_process::tokio_command(&launch.command);
     command
         .args(&launch.args)
         .args(extra_args)

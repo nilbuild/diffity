@@ -2,7 +2,7 @@
 //! installs the `diffity` command.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -119,7 +119,7 @@ fn mcp_command(state: &AppState) -> Vec<String> {
 
 /// Runs an agent's CLI, giving up after a while so a hung CLI can't hang Settings.
 fn run(program: &Path, args: &[&str]) -> Result<Output, AppError> {
-    let mut child = Command::new(program)
+    let mut child = crate::host_process::command(program)
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

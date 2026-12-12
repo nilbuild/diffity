@@ -1,5 +1,4 @@
 use tauri::{AppHandle, Runtime};
-use tauri_plugin_opener::OpenerExt;
 
 use crate::core::error::AppError;
 
@@ -66,9 +65,7 @@ fn feedback_url(kind: &str, text: &str, version: &str, macos: &str, arch: &str) 
 pub fn open_bug_report<R: Runtime>(app: &AppHandle<R>) -> Result<(), AppError> {
     let version = app.package_info().version.to_string();
     let url = bug_report_url(&version, &os_version(), chip());
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|e| AppError::new("open_failed", e.to_string()))
+    super::links::open_url(app, &url)
 }
 
 #[tauri::command]
@@ -81,9 +78,7 @@ pub fn report_issue(app: AppHandle) -> Result<(), AppError> {
 pub fn send_feedback(app: AppHandle, kind: String, text: String) -> Result<(), AppError> {
     let version = app.package_info().version.to_string();
     let url = feedback_url(&kind, &text, &version, &os_version(), chip());
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|e| AppError::new("open_failed", e.to_string()))
+    super::links::open_url(&app, &url)
 }
 
 #[cfg(test)]

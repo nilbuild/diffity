@@ -1,7 +1,6 @@
 use std::process::Stdio;
 
 use crate::core::{AppError, Result};
-use tokio::process::Command;
 
 pub struct GitOutput {
     pub ok: bool,
@@ -9,7 +8,7 @@ pub struct GitOutput {
 }
 
 pub async fn run(repo: &str, args: &[&str]) -> Result<GitOutput> {
-    let out = Command::new("git")
+    let out = crate::host_process::tokio_command("git")
         .args(["-c", "core.quotepath=off"])
         .args(args)
         .current_dir(repo)

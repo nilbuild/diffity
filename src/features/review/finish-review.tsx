@@ -5,7 +5,6 @@ import { buttonGhost, buttonOutline, buttonPrimary } from '../../components/ui/b
 import { cn } from '../../lib/cn';
 import * as tauri from '../../lib/tauri';
 import type { GithubPendingAction, Review, ReviewVerdict } from '../../lib/types';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import { prReviewRef } from '../../lib/pr-ref';
 import {
   disabledReason,
@@ -364,7 +363,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
           const claude = review ? triggerClaude(review, claudeScope) : null;
           toast.success(message.title, {
             description: [message.description, claude].filter(Boolean).join('\n') || undefined,
-            action: result.dryRun ? undefined : { label: 'View on GitHub', onClick: () => void openUrl(url) },
+            action: result.dryRun ? undefined : { label: 'View on GitHub', onClick: () => void tauri.openUrl(url) },
           });
           reset();
         },

@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use sha2::{Digest, Sha256};
 
@@ -29,7 +29,7 @@ pub fn path_for(root: &Path, repo: &Path, number: u64) -> PathBuf {
 }
 
 fn quiet_git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git")
+    let out = crate::host_process::command("git")
         .current_dir(dir)
         .args(["-c", "core.quotepath=off", "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false"])
         .args(args)
@@ -219,7 +219,7 @@ mod tests {
     use super::*;
 
     fn git_in(dir: &Path, args: &[&str]) {
-        let ok = Command::new("git").current_dir(dir).args(args).output().unwrap().status.success();
+        let ok = std::process::Command::new("git").current_dir(dir).args(args).output().unwrap().status.success();
         assert!(ok, "git {args:?}");
     }
 

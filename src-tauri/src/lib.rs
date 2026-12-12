@@ -3,12 +3,17 @@
 #![cfg(feature = "app")]
 
 pub mod agents;
+#[cfg(target_os = "linux")]
+mod appimage;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod cli_install;
 mod commands;
 pub mod core;
 mod env_fix;
 pub mod github;
+pub mod host_process;
+#[cfg(target_os = "linux")]
+mod linux_app;
 mod open_link;
 mod state;
 #[cfg(target_os = "macos")]
@@ -39,6 +44,10 @@ pub fn dev_build() -> bool {
 /// (`target/<profile>/` in dev, `Diffity.app/Contents/MacOS/` when bundled).
 fn mcp_binary_path() -> std::path::PathBuf {
     let name = if cfg!(windows) { "diffity-mcp.exe" } else { "diffity-mcp" };
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = appimage::shim_dir() {
+        return dir.join(name);
+    }
     std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join(name)))
@@ -50,6 +59,8 @@ fn mcp_binary_path() -> std::path::PathBuf {
 fn init_state(app: &tauri::App) -> anyhow::Result<AppState> {
     let data_dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
+    #[cfg(target_os = "linux")]
+    appimage::prepare_shims(&data_dir);
     let store = Arc::new(Store::open(data_dir.join("diffity.db")).map_err(|e| anyhow::anyhow!(e))?);
     if let Err(e) = crate::core::task::fail_interrupted(&store) {
         tracing::warn!("could not reset interrupted tasks: {}", e.message);
@@ -179,6 +190,8 @@ pub fn run() {
             }),
         )
         .try_init();
+    #[cfg(target_os = "linux")]
+    appimage::forget_foreign();
     env_fix::load_login_shell_env();
 
     let builder = tauri::Builder::default()
@@ -248,6 +261,8 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_decorations(false);
             }
+            #[cfg(target_os = "linux")]
+            appimage::register_link_handler(app.handle());
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {
                 traffic_lights::install(&window.as_ref().window());
@@ -355,6 +370,7 @@ pub fn run() {
             commands::repo::repo_overview,
             commands::repo::open_in_editor,
             commands::repo::open_in_terminal,
+            commands::links::open_link,
             commands::repo::get_setting,
             commands::repo::set_setting,
             commands::diff::resolve_ref,

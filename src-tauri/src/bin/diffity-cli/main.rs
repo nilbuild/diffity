@@ -2,6 +2,10 @@
 //! It ships inside the app bundle (Contents/MacOS/diffity-cli, or /usr/bin/diffity-cli on Linux);
 //! Settings → Terminal links it into PATH as `diffity`.
 
+#[cfg(not(target_os = "macos"))]
+#[path = "../../linux_app.rs"]
+mod linux_app;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -193,6 +197,7 @@ fn open_link(options: Options) -> Result<String, String> {
 }
 
 /// The real binary, with any `/usr/local/bin/diffity` symlink resolved.
+#[cfg(target_os = "macos")]
 fn own_path() -> Option<PathBuf> {
     std::env::current_exe().ok().and_then(|p| std::fs::canonicalize(p).ok())
 }
@@ -214,8 +219,7 @@ fn launch(url: &str) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
-    let app = own_path().and_then(|p| p.parent().map(|dir| dir.join("diffity-desktop"))).filter(|p| p.exists());
-    let Some(app) = app else {
+    let Some(app) = linux_app::installed_app() else {
         let status = Command::new("xdg-open").arg(url).status().map_err(|e| format!("could not run xdg-open: {e}"))?;
         if !status.success() {
             return Err("could not open Diffity. Is it installed?".into());

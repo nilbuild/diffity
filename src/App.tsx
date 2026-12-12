@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { HashRouter, Navigate, Route, Routes } from 'react-router';
 import { Toaster } from 'sonner';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { openUrl } from './lib/tauri';
 import { queryClient } from './lib/query-client';
 import { isTauri } from './lib/platform';
 import { WelcomePage } from './routes/welcome';

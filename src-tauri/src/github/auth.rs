@@ -2,7 +2,6 @@ use std::process::Stdio;
 
 use crate::core::{AppError, Result};
 use serde::Deserialize;
-use tokio::process::Command;
 
 use crate::github::graphql::Http;
 use crate::github::types::DeviceCode;
@@ -54,7 +53,7 @@ pub async fn keychain_delete() -> Result<()> {
 }
 
 pub async fn gh_auth_token() -> Result<String> {
-    let out = Command::new("gh")
+    let out = crate::host_process::tokio_command("gh")
         .args(["auth", "token"])
         .stdin(Stdio::null())
         .output()

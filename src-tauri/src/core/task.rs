@@ -696,9 +696,9 @@ pub fn restore(store: &Store, id: &str) -> Result<Task> {
 /// Fails with the last lines of output when it exits non-zero.
 pub fn run_shell(dir: &Path, command: &str, mut on_line: impl FnMut(&str)) -> Result<()> {
     use std::io::{BufRead, BufReader};
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
-    let mut child = Command::new(shell)
+    let mut child = crate::host_process::command(shell)
         .arg("-c")
         .arg(format!("exec 2>&1\n{command}"))
         .current_dir(dir)
@@ -1389,7 +1389,7 @@ pub fn disk_usage(store: &Store, repo_path: Option<&str>) -> Result<Vec<(String,
         .into_iter()
         .filter(|task| Path::new(&task.path).is_dir())
         .map(|task| {
-            let kb = std::process::Command::new("du")
+            let kb = crate::host_process::command("du")
                 .args(["-sk", &task.path])
                 .output()
                 .ok()

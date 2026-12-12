@@ -9,7 +9,7 @@ use crate::core::types::{Branch, Commit, GitRef, GitRefKind, GitStatus, Overview
 pub const EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 fn base_command(repo: &Path) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::host_process::command("git");
     cmd.current_dir(repo)
         .arg("-c")
         .arg("core.quotepath=off")

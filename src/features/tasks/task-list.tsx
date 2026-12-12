@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import { cn } from '../../lib/cn';
 import { modKey } from '../../lib/platform';
 import * as tauri from '../../lib/tauri';
@@ -196,7 +195,7 @@ export function TaskSections(props: { repoPath: string; checkoutRow?: ReactNode 
     }
     const actions: RowAction[] = [];
     if (task.prUrl) {
-      actions.push({ label: `Open pull request #${task.prNumber}`, icon: <ExternalLinkIcon size="sm" />, onSelect: () => void openUrl(task.prUrl!) });
+      actions.push({ label: `Open pull request #${task.prNumber}`, icon: <ExternalLinkIcon size="sm" />, onSelect: () => void tauri.openUrl(task.prUrl!) });
     }
     if (status === 'failed' || status === 'idle') {
       actions.push({ label: 'Run the agent again', icon: <PlayIcon size="sm" />, onSelect: () => void runTask(task) });

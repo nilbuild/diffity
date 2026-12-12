@@ -417,6 +417,10 @@ fn classify(err: &agent_client_protocol::Error, stderr: &str) -> AppError {
     AppError::new("agent_failed", detail)
 }
 
+fn host_launch(launch: &LaunchSpec) -> (String, Vec<String>, Vec<(String, String)>) {
+    crate::host_process::through_env(launch.command.to_string_lossy().into_owned(), launch.args.clone())
+}
+
 impl AcpSession {
     pub async fn start(config: SessionConfig) -> Result<Self> {
         let shared = Arc::new(Shared {
@@ -426,9 +430,11 @@ impl AcpSession {
         });
 
         let stderr_shared = shared.clone();
+        let (program, args, host_env) = host_launch(&config.launch);
         let agent = AcpAgent::new(
-            AcpAgentConfig::new(config.launch.command.clone())
-                .args(config.launch.args.clone())
+            AcpAgentConfig::new(program)
+                .args(args)
+                .envs(host_env)
                 .envs(config.launch.env.clone())
                 .envs(workspace_env(config.agent, config.project_settings))
                 .env("DIFFITY", "1"),
@@ -803,9 +809,11 @@ fn session_meta(agent: AgentKind, project_settings: bool) -> Option<serde_json::
 pub async fn probe_models(launch: LaunchSpec, cwd: PathBuf) -> Result<Option<ModelCatalog>> {
     let stderr: Arc<Mutex<VecDeque<String>>> = Arc::default();
     let stderr_sink = stderr.clone();
+    let (program, args, host_env) = host_launch(&launch);
     let agent = AcpAgent::new(
-        AcpAgentConfig::new(launch.command.clone())
-            .args(launch.args.clone())
+        AcpAgentConfig::new(program)
+            .args(args)
+            .envs(host_env)
             .envs(launch.env.clone())
             .env("DIFFITY", "1"),
     )

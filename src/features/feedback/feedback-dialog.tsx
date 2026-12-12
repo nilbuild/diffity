@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { toast } from 'sonner';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import * as tauri from '../../lib/tauri';
 import { isTauri } from '../../lib/platform';
 import { buttonGhost, buttonPrimary, inputField } from '../../components/ui/button-styles';
@@ -24,7 +23,7 @@ export function openRepoPage() {
     window.open(REPO_URL, '_blank', 'noopener');
     return;
   }
-  openUrl(REPO_URL).catch((error) => toast.error('Could not open GitHub', { description: tauri.errorMessage(error) }));
+  tauri.openUrl(REPO_URL).catch((error) => toast.error('Could not open GitHub', { description: tauri.errorMessage(error) }));
 }
 
 function closeFeedback() {

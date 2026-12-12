@@ -5,6 +5,7 @@ pub mod diff;
 pub mod feedback;
 pub mod files;
 pub mod github;
+pub mod links;
 pub mod repo;
 pub mod tasks;
 pub mod terminal;

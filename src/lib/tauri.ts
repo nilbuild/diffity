@@ -144,6 +144,7 @@ export const pushPrWorktree = (taskId: string, message: string) => invoke<{ push
 export const pullPrWorktree = (taskId: string) => invoke<void>('pull_pr_worktree', { taskId });
 export const abortPrPull = (taskId: string) => invoke<void>('abort_pr_pull', { taskId });
 export const openInTerminal = (path: string) => invoke<void>('open_in_terminal', { path });
+export const openUrl = (url: string) => invoke<void>('open_link', { url });
 export const prWorktreePatch = (taskId: string) => invoke<string>('pr_worktree_patch', { taskId });
 export const gitStatus = (repoPath: string) => invoke<GitStatus>('git_status', { repoPath });
 export const repoOverview = (repoPath: string) => invoke<OverviewFile[]>('repo_overview', { repoPath });

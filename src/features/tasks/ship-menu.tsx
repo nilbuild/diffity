@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import { toast } from 'sonner';
 import { create } from 'zustand';
 import { cn } from '../../lib/cn';
@@ -76,7 +75,7 @@ function PullRequestDialog(props: { task: Task; onClose: () => void }) {
     try {
       const pr = await tauri.shipTaskPr(task.id, title.trim(), body, draft);
       onClose();
-      toast.success(`Opened pull request #${pr.number}`, { action: { label: 'Open', onClick: () => void openUrl(pr.url) } });
+      toast.success(`Opened pull request #${pr.number}`, { action: { label: 'Open', onClick: () => void tauri.openUrl(pr.url) } });
     } catch (error) {
       setBusy(false);
       toast.error('Could not create the pull request', { description: tauri.errorMessage(error) });
@@ -242,7 +241,7 @@ export function ShipMenu() {
       </button>
       <Popover open={menu.open} onClose={menu.close} anchorRef={menu.anchorRef} align="end" width={300}>
         {task.prUrl && (
-          <MenuItem icon={<ExternalLinkIcon size="sm" />} label={`Open pull request #${task.prNumber}`} onSelect={run(() => void openUrl(task.prUrl!))} />
+          <MenuItem icon={<ExternalLinkIcon size="sm" />} label={`Open pull request #${task.prNumber}`} onSelect={run(() => void tauri.openUrl(task.prUrl!))} />
         )}
         <MenuItem
           icon={<GitPullRequestIcon size="sm" className="text-added" />}

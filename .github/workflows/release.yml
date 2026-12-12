@@ -111,7 +111,7 @@ jobs:
           prerelease: false
           args: --target universal-apple-darwin --verbose
 
-  # .deb and .rpm (both update themselves). Runs after the macOS job so the release and
+  # .deb, .rpm and AppImage (all update themselves). Runs after the macOS job so the release and
   # latest.json already exist; tauri-action merges the Linux entries in instead of racing to create them.
   linux:
     name: Linux x86_64
@@ -177,6 +177,24 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: --verbose
+
+      - name: Check the AppImage runtime and latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image=$(ls src-tauri/target/release/bundle/appimage/*.AppImage)
+          file "$image"
+          if ! file "$image" | grep -qE "static-pie linked|statically linked"; then
+            echo "::error::The AppImage runtime links against libfuse2, which many distros no longer ship"
+            exit 1
+          fi
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" -p latest.json -O latest.json --clobber
+          for key in linux-x86_64-deb linux-x86_64-rpm linux-x86_64-appimage; do
+            if ! jq -e --arg k "$key" '.platforms[$k].url and .platforms[$k].signature' latest.json > /dev/null; then
+              echo "::error::latest.json has no $key update"
+              exit 1
+            fi
+          done
 
   # The website shows the latest version, so rebuild it once the release is out.
   website:

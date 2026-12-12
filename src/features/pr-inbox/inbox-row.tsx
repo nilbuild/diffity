@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import { toast } from 'sonner';
 import { cn } from '../../lib/cn';
 import { openInFor, type OpenIn } from '../../lib/window';
@@ -88,7 +87,7 @@ export function InboxRow(props: InboxRowProps) {
           icon={<GitHubIcon size="sm" />}
           label="Open on GitHub"
           onSelect={run(() => {
-            openUrl(pr.url).catch((error) => toast.error('Could not open GitHub', { description: tauri.errorMessage(error) }));
+            tauri.openUrl(pr.url).catch((error) => toast.error('Could not open GitHub', { description: tauri.errorMessage(error) }));
           })}
         />
         <MenuItem

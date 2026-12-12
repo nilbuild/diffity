@@ -1,12 +1,26 @@
 //! Settings → Terminal → diffity command: links the bundled `diffity-cli` into /usr/local/bin, asking for an
-//! administrator password when that folder is not writable (osascript on macOS, pkexec on Linux). The dev build
-//! installs `diffity-dev` instead.
+//! administrator password when that folder is not writable (osascript on macOS, pkexec on Linux). The AppImage
+//! links its copy in ~/.local/share/<id>/bin into ~/.local/bin instead. The dev build installs `diffity-dev`.
 
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::process::Command;
 
+const SYSTEM_BIN_DIR: &str = "/usr/local/bin";
 
-const BIN_DIR: &str = "/usr/local/bin";
+#[cfg(target_os = "linux")]
+fn bin_dir() -> PathBuf {
+    let home = std::env::var_os("HOME").filter(|_| crate::appimage::running());
+    match home {
+        Some(home) => PathBuf::from(home).join(".local/bin"),
+        None => PathBuf::from(SYSTEM_BIN_DIR),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn bin_dir() -> PathBuf {
+    PathBuf::from(SYSTEM_BIN_DIR)
+}
 
 /// `diffity`, or `diffity-dev` for the dev build so it never replaces the release's command.
 pub fn command_name() -> &'static str {
@@ -18,6 +32,11 @@ pub fn command_name() -> &'static str {
 }
 
 fn bundled_cli() -> Result<PathBuf, String> {
+    #[cfg(target_os = "linux")]
+    if crate::appimage::running() {
+        let dir = crate::appimage::shim_dir().ok_or("Diffity couldn't copy the command out of the AppImage. Check that ~/.local/share is writable, then restart Diffity.")?;
+        return Ok(dir.join("diffity-cli"));
+    }
     let exe = std::env::current_exe().and_then(std::fs::canonicalize).map_err(|e| e.to_string())?;
     let cli = exe.parent().map(|dir| dir.join("diffity-cli")).ok_or("could not locate the app")?;
     if !cli.exists() {
@@ -56,7 +75,7 @@ fn applescript_string(value: &str) -> String {
 
 #[cfg(target_os = "macos")]
 fn link_as_admin(cli: &Path, link: &Path) -> Result<(), String> {
-    let dir = link.parent().unwrap_or(Path::new("/usr/local/bin"));
+    let dir = link.parent().unwrap_or(Path::new(SYSTEM_BIN_DIR));
     let script = format!(
         "do shell script \"mkdir -p \" & quoted form of {dir} & \" && ln -sf \" & quoted form of {cli} & \" \" & quoted form of {link} \
          with prompt \"Diffity wants to install the diffity command.\" with administrator privileges",
@@ -78,7 +97,7 @@ fn link_as_admin(cli: &Path, link: &Path) -> Result<(), String> {
 /// Runs `sh -c script args…` as root through polkit, which shows the desktop's password prompt.
 #[cfg(target_os = "linux")]
 fn run_as_admin(script: &str, args: &[&Path]) -> Result<(), String> {
-    let out = Command::new("pkexec")
+    let out = crate::host_process::command("pkexec")
         .args(["sh", "-c", script, "sh"])
         .args(args)
         .output()
@@ -94,21 +113,25 @@ fn run_as_admin(script: &str, args: &[&Path]) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 fn link_as_admin(cli: &Path, link: &Path) -> Result<(), String> {
-    let dir = link.parent().unwrap_or(Path::new(BIN_DIR));
+    let dir = link.parent().unwrap_or(Path::new(SYSTEM_BIN_DIR));
     run_as_admin(r#"mkdir -p "$1" && ln -sf "$2" "$3""#, &[dir, cli, link])
 }
 
 /// The first command of this name on PATH when it is not the one just installed, e.g. the npm package.
-fn shadowing(link: &Path) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    let first = std::env::split_paths(&path).map(|dir| dir.join(command_name())).find(|p| p.exists())?;
+fn shadowing(link: &Path, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let first = std::env::split_paths(path).map(|dir| dir.join(command_name())).find(|p| p.exists())?;
     (first != link).then_some(first)
+}
+
+fn on_path(dir: &Path, path: &std::ffi::OsStr) -> bool {
+    std::env::split_paths(path).any(|entry| entry == dir)
 }
 
 pub fn install() -> Result<String, String> {
     let cli = bundled_cli()?;
     let name = command_name();
-    let link_path = Path::new(BIN_DIR).join(name);
+    let dir = bin_dir();
+    let link_path = dir.join(name);
     let link = link_path.as_path();
     check_existing(link)?;
     if let Err(e) = link_directly(&cli, link) {
@@ -121,10 +144,17 @@ pub fn install() -> Result<String, String> {
         "Run `{name}` in a repository to open it in Diffity. `{name} --help` lists the options.\n\nInstalled at {}.",
         link.display()
     );
-    if let Some(other) = shadowing(link) {
+    let path = crate::env_fix::user_path().unwrap_or_default();
+    if !on_path(&dir, &path) {
         message.push_str(&format!(
-            "\n\n{} comes first in your PATH, so `{name}` runs that one. Remove it or put {BIN_DIR} before it.",
-            other.display()
+            "\n\n{} isn't on your PATH yet. Add it in your shell profile, then open a new terminal.",
+            dir.display()
+        ));
+    } else if let Some(other) = shadowing(link, &path) {
+        message.push_str(&format!(
+            "\n\n{} comes first in your PATH, so `{name}` runs that one. Remove it or put {} before it.",
+            other.display(),
+            dir.display()
         ));
     }
     Ok(message)
@@ -139,14 +169,14 @@ pub struct CliStatus {
 }
 
 pub fn status() -> CliStatus {
-    let path = Path::new(BIN_DIR).join(command_name());
+    let path = bin_dir().join(command_name());
     let ours = std::fs::read_link(&path).ok().filter(|target| target.file_name().is_some_and(|name| name == "diffity-cli"));
     CliStatus { name: command_name(), installed: ours.is_some(), broken: ours.is_some_and(|target| !target.exists()), path }
 }
 
 /// Removes the command when it is Diffity's link, asking for an administrator password when needed.
 pub fn uninstall() -> Result<(), String> {
-    let link = Path::new(BIN_DIR).join(command_name());
+    let link = bin_dir().join(command_name());
     if !status().installed {
         return Ok(());
     }

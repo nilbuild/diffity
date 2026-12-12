@@ -225,7 +225,7 @@ pub async fn open_in_terminal(path: String) -> Result<(), AppError> {
         c.args(["/C", "start", "cmd"]).current_dir(&dir);
         c
     } else {
-        let mut c = std::process::Command::new("x-terminal-emulator");
+        let mut c = crate::host_process::command("x-terminal-emulator");
         c.current_dir(&dir);
         c
     };
@@ -311,7 +311,7 @@ pub async fn clone_repo(app: AppHandle, url: String, parent: String) -> Result<S
     if dest.exists() {
         return Err(AppError::new("exists", format!("{} already exists", dest.display())));
     }
-    let mut child = tokio::process::Command::new("git")
+    let mut child = crate::host_process::tokio_command("git")
         .args(["clone", "--progress", "--", &clone_url, &name])
         .current_dir(&parent)
         .env("GIT_TERMINAL_PROMPT", "0")
