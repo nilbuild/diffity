@@ -9,7 +9,8 @@ import { shortPath } from '../../features/welcome/recent-repos';
 import { useState } from 'react';
 import { cn } from '../../lib/cn';
 import { toast } from 'sonner';
-import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
+import { openInTerminal } from '../../lib/tauri';
 import { CopyIcon, EditorIcon, GitPullRequestIcon, RevealIcon, TerminalIcon } from '../ui/icon';
 import { ContextMenu, MenuItem, MenuSeparator } from '../ui/popover';
 import { useEditorName } from '../../hooks/use-editor-name';
@@ -82,7 +83,7 @@ function RepoPathButton(props: { label: string; path: string }) {
           icon={<TerminalIcon size="sm" />}
           label="Open in Terminal"
           onSelect={run(() => {
-            openPath(path, 'Terminal').catch((error) => toast.error('Could not open Terminal', { description: String(error) }));
+            openInTerminal(path).catch((error) => toast.error('Could not open Terminal', { description: String(error) }));
           })}
         />
         <MenuItem

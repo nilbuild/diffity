@@ -27,7 +27,7 @@ import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, CopyIcon, EditorIcon, Fold
 import { ContextMenu, MenuItem, MenuLabel, MenuSeparator, Popover, useMenu } from '../ui/popover';
 import { openFeedback } from '../../features/feedback/feedback-dialog';
 import { starDiffity } from '../../features/feedback/star-prompt';
-import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import * as tauri from '../../lib/tauri';
 import { useEditorName } from '../../hooks/use-editor-name';
 import { useSidebarShortcut } from './title-bar';
@@ -1410,7 +1410,7 @@ function ProjectMenuItems(props: {
         label={`Open in ${editor}`}
         onSelect={run(() => { tauri.openInEditor(path, '').catch((error) => toast.error('Could not open the editor', { description: tauri.errorMessage(error) })); })}
       />
-      <MenuItem icon={<TerminalIcon size="sm" />} label="Open in Terminal" onSelect={run(() => { openPath(path, 'Terminal').catch(() => undefined); })} />
+      <MenuItem icon={<TerminalIcon size="sm" />} label="Open in Terminal" onSelect={run(() => { tauri.openInTerminal(path).catch(() => undefined); })} />
       <MenuItem icon={<CopyIcon size="sm" />} label="Copy path" onSelect={run(() => { void navigator.clipboard.writeText(path); toast.success('Path copied'); })} />
       <MenuSeparator />
       <MenuItem icon={<ArrowUpIcon size="sm" />} label="Move up" disabled={index <= 0} onSelect={run(() => onMove(-1))} />
