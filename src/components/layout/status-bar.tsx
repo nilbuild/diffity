@@ -83,7 +83,7 @@ function RepoPathButton(props: { label: string; path: string }) {
           icon={<TerminalIcon size="sm" />}
           label="Open in Terminal"
           onSelect={run(() => {
-            openInTerminal(path).catch((error) => toast.error('Could not open Terminal', { description: String(error) }));
+            openInTerminal(path).catch((error) => toast.error('Could not open Terminal', { description: errorMessage(error) }));
           })}
         />
         <MenuItem
