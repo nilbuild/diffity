@@ -165,7 +165,7 @@ export function ActivityButton(props: Props) {
           menu.open && 'bg-hover',
         )}
       >
-        {busy ? <Spinner className="w-5 h-5" /> : <SparkleIcon size="xl" />}
+        {busy ? <Spinner className="w-4 h-4" /> : <SparkleIcon size="md" />}
         {count > 0 && (
           <span
             className={cn(

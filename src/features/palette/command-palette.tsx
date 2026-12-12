@@ -19,7 +19,7 @@ import { useRepoNav } from '../../hooks/use-repo';
 import { useTheme } from '../../hooks/use-theme';
 import { useGitHubAuth, useGitHubPr, useRecentCommits } from '../../hooks/use-repo-state';
 import { isOpenThread, useRepoThreads } from '../../hooks/use-repo-threads';
-import { openComments, openSettings, openShortcuts, openWhatsNew, toggleSidebar } from '../../lib/ui-store';
+import { openComments, openSettings, openShortcuts, openWhatsNew, toggleProjectNames, toggleSidebar, useUi } from '../../lib/ui-store';
 import { goToThread } from '../../lib/thread-location';
 import { treePathsOptions } from '../../queries/tree';
 import { shortPath, useRecentRepos } from '../welcome/recent-repos';
@@ -29,7 +29,7 @@ import { openPullRequestIn } from '../pr/pr-checkout';
 import { prDiffRef } from '../../components/layout/ref-menu';
 import {
   AlertCircleIcon, ChangesIcon, CommentIcon, EditorIcon, FetchIcon, FileIcon, FilesIcon, GitCommitIcon, GitPullRequestIcon,
-  HistoryIcon, HomeIcon, KeyboardIcon, MoonIcon, WrapIcon, SparkleIcon, PullIcon, PushIcon, RefreshIcon, RevealIcon, SearchIcon, SettingsIcon, SidebarIcon, StarIcon,
+  HistoryIcon, HomeIcon, ProjectsSidebarIcon, KeyboardIcon, MoonIcon, WrapIcon, SparkleIcon, PullIcon, PushIcon, RefreshIcon, RevealIcon, SearchIcon, SettingsIcon, SidebarIcon, StarIcon,
 } from '../../components/ui/icon';
 import { checkForUpdatesAndTell } from '../updates/updater';
 import { runViewLabel } from '../claude/claude-runner';
@@ -65,6 +65,7 @@ function useGlobalActions(): PaletteAction[] {
   const nav = useRepoNav();
   const { theme, toggleTheme } = useTheme();
   const wrapLines = useTypography((state) => state.wrapLines);
+  const projectNames = useUi((state) => state.projectNames);
 
   return useMemo(() => [
     { id: 'go-home', title: 'Go to Home', group: 'Go to', hint: shortcutHint('go-home'), icon: <HomeIcon size="sm" />, run: nav.toOverview },
@@ -75,6 +76,7 @@ function useGlobalActions(): PaletteAction[] {
     { id: 'agent-activity', title: 'Chat with the agent', group: 'Go to', hint: shortcutHint('agent-activity'), keywords: 'claude codex opencode chat ask activity review thinking tools transcript', icon: <SparkleIcon size="sm" />, run: openClaudePanel },
     { id: 'agent-history', title: 'Show agent history', group: 'Go to', keywords: 'claude codex opencode past runs previous activity', icon: <HistoryIcon size="sm" />, run: openClaudeHistory },
     { id: 'toggle-sidebar', title: 'Toggle sidebar', group: 'View', hint: shortcutHint('toggle-sidebar'), icon: <SidebarIcon size="sm" />, run: toggleSidebar },
+    { id: 'toggle-project-names', title: projectNames ? 'Hide project names' : 'Show project names', group: 'View', hint: shortcutHint('toggle-project-names'), keywords: 'projects rail sidebar expand collapse names branches', icon: <ProjectsSidebarIcon size="sm" />, run: toggleProjectNames },
     { id: 'toggle-theme', title: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', group: 'View', keywords: 'theme dark light appearance', icon: <MoonIcon size="sm" />, run: toggleTheme },
     { id: 'toggle-wrap', title: wrapLines ? 'Stop wrapping long lines' : 'Wrap long lines', group: 'View', keywords: 'wrap word wrap nowrap horizontal scroll lines', icon: <WrapIcon size="sm" />, run: () => setWrapLines(!wrapLines) },
     { id: 'fetch', title: 'Fetch', group: 'Actions', keywords: 'git remote', icon: <FetchIcon size="sm" />, run: () => runGit('fetch', 'Fetch', () => tauri.gitFetch(nav.repoPath)) },
@@ -89,7 +91,7 @@ function useGlobalActions(): PaletteAction[] {
     { id: 'star', title: 'Star Diffity on GitHub', group: 'Actions', keywords: 'star github support open source', icon: <StarIcon size="sm" />, run: () => { void starDiffity(); } },
     { id: 'check-updates', title: 'Check for updates…', group: 'Actions', keywords: 'update upgrade new version release', icon: <RefreshIcon size="sm" />, run: () => { void checkForUpdatesAndTell(); } },
     { id: 'whats-new', title: 'What’s new in Diffity', group: 'Actions', keywords: 'release notes changelog updates new features version', icon: <SparkleIcon size="sm" />, run: openWhatsNew },
-  ], [nav, theme, toggleTheme, wrapLines]);
+  ], [nav, theme, toggleTheme, wrapLines, projectNames]);
 }
 
 export function CommandPalette() {

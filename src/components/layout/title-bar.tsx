@@ -3,7 +3,7 @@ import { useLocation } from 'react-router';
 import { cn } from '../../lib/cn';
 import { fileManagerName, isLinux, isMac, isTauri, modKey } from '../../lib/platform';
 import { chord } from '../../lib/shortcuts';
-import { toggleSidebar, useUi } from '../../lib/ui-store';
+import { toggleProjectNames, toggleSidebar, useUi } from '../../lib/ui-store';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { toast } from 'sonner';
 import { ChevronDownIcon, EditorIcon, HomeIcon, PlusIcon, RevealIcon, SidebarIcon, SwapIcon } from '../ui/icon';
@@ -11,7 +11,7 @@ import { MenuItem, MenuSeparator, Popover, useMenu } from '../ui/popover';
 import { errorMessage, openInEditor } from '../../lib/api';
 import { openQuickOpen } from '../../features/palette/quick-open';
 import { useEditorName } from '../../hooks/use-editor-name';
-import { useInsideRail } from './activity-rail';
+import { useInsideRail } from './rail-context';
 import { repoBase, useRepoNav } from '../../hooks/use-repo';
 import { useRepoTasks, useTaskForPath } from '../../features/tasks/tasks';
 import { TaskMenu } from '../../features/tasks/task-menu';
@@ -61,6 +61,11 @@ export function useSidebarShortcut() {
         openNewTask(homePath);
         return;
       }
+      if (event.shiftKey && !event.altKey && event.code === 'Backslash') {
+        event.preventDefault();
+        toggleProjectNames();
+        return;
+      }
       if (event.key !== '\\') {
         return;
       }
@@ -91,6 +96,7 @@ function SidebarToggle() {
 export function TitleBar(props: TitleBarProps) {
   const { children, className, sidebarToggle = true } = props;
   const insideRail = useInsideRail();
+  const projectNames = useUi((state) => state.projectNames);
   const tabBar = useNativeTabBar();
   const buttonsInRow = hasOverlayTitleBar && !tabBar;
 
@@ -100,7 +106,7 @@ export function TitleBar(props: TitleBarProps) {
       className={cn(
         '@container/titlebar flex items-center gap-2 h-11 shrink-0 min-w-0 pr-2.5 bg-frame font-sans text-[13px] select-none',
         buttonsInRow && !insideRail && 'pl-[86px]',
-        insideRail && (buttonsInRow ? (sidebarToggle ? 'pl-[26px]' : 'pl-[34px]') : 'pl-2'),
+        insideRail && (buttonsInRow && !projectNames ? (sidebarToggle ? 'pl-[26px]' : 'pl-[34px]') : 'pl-2'),
         !buttonsInRow && !insideRail && 'pl-3',
         className,
       )}

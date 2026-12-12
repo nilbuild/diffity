@@ -1,9 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { cn } from '../../lib/cn';
-import { repoBase, useRepoNav } from '../../hooks/use-repo';
-import { openSettings, openShortcuts, openWhatsNew } from '../../lib/ui-store';
+import { RailContext } from './rail-context';
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { repoBase, useRepoChange, useRepoNav } from '../../hooks/use-repo';
+import { openSettings, openShortcuts, openWhatsNew, toggleProjectNames, useUi } from '../../lib/ui-store';
+import { shortcutHint } from '../../lib/shortcuts';
 import { fileManagerName, modKey } from '../../lib/platform';
 import { openInFor, type OpenIn } from '../../lib/window';
 import { OpenElsewhereItems } from './open-elsewhere-items';
@@ -20,7 +23,7 @@ import { useBusyRepoPaths, useClaude } from '../../features/claude/claude-runner
 import { parentPathOf, useAllTasks } from '../../features/tasks/tasks';
 import { useOpening } from '../../lib/opening';
 import { switchToProject } from '../../features/welcome/resume';
-import { ArrowDownIcon, ArrowUpIcon, CopyIcon, EditorIcon, FoldIcon, FolderOpenIcon, LinkIcon, PencilIcon, PlusIcon, RevealIcon, SettingsIcon, TerminalIcon, HelpIcon, CommentIcon, BugIcon, StarIcon, InfoIcon, KeyboardIcon, UnfoldIcon, XIcon } from '../ui/icon';
+import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, CopyIcon, EditorIcon, FoldIcon, FolderOpenIcon, GitBranchIcon, LinkIcon, PlusMinusIcon, ProjectsSidebarIcon, PencilIcon, PlusIcon, RevealIcon, SettingsIcon, TerminalIcon, HelpIcon, CommentIcon, BugIcon, StarIcon, InfoIcon, KeyboardIcon, UnfoldIcon, XIcon } from '../ui/icon';
 import { ContextMenu, MenuItem, MenuLabel, MenuSeparator, Popover, useMenu } from '../ui/popover';
 import { openFeedback } from '../../features/feedback/feedback-dialog';
 import { starDiffity } from '../../features/feedback/star-prompt';
@@ -38,11 +41,6 @@ import { clearLinkedChanges, setProjectOpener, useLinkedChanges } from '../../fe
 import { KeyLabel } from '../ui/key-label';
 import { ActivityButton } from '../../features/claude/activity-button';
 
-const RailContext = createContext(false);
-
-export function useInsideRail() {
-  return useContext(RailContext);
-}
 
 const ORDER_KEY = 'diffity-rail-order';
 function readOrder(): string[] {
@@ -66,8 +64,135 @@ function repoName(path: string) {
   return path.split('/').filter(Boolean).pop() ?? 'repo';
 }
 
+const RAIL_WIDTH_KEY = 'diffity-rail-width';
+const RAIL_WIDTH = 232;
+const MIN_RAIL = 180;
+const MAX_RAIL = 360;
+
+function clampRail(width: number) {
+  return Math.round(Math.min(MAX_RAIL, Math.max(MIN_RAIL, width)));
+}
+
+function readRailWidth() {
+  try {
+    const stored = Number(localStorage.getItem(RAIL_WIDTH_KEY));
+    return stored ? clampRail(stored) : RAIL_WIDTH;
+  } catch {
+    return RAIL_WIDTH;
+  }
+}
+
+function saveRailWidth(width: number | null) {
+  try {
+    if (width === null) {
+      localStorage.removeItem(RAIL_WIDTH_KEY);
+      return;
+    }
+    localStorage.setItem(RAIL_WIDTH_KEY, String(width));
+  } catch {
+    return;
+  }
+}
+
+function RailResizer(props: { width: number; onChange: (width: number) => void }) {
+  const { width, onChange } = props;
+
+  const start = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    const startX = event.clientX;
+    let next = width;
+    const previousCursor = document.body.style.cursor;
+    document.body.style.cursor = 'col-resize';
+    const onMove = (move: PointerEvent) => {
+      next = clampRail(width + move.clientX - startX);
+      onChange(next);
+    };
+    const onUp = () => {
+      document.body.style.cursor = previousCursor;
+      saveRailWidth(next);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const nudge = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
+      return;
+    }
+    event.preventDefault();
+    const next = clampRail(width + (event.key === 'ArrowLeft' ? -16 : 16));
+    onChange(next);
+    saveRailWidth(next);
+  };
+
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize projects sidebar"
+      aria-valuenow={width}
+      aria-valuemin={MIN_RAIL}
+      aria-valuemax={MAX_RAIL}
+      tabIndex={0}
+      title="Drag to resize · Double-click to reset"
+      onPointerDown={start}
+      onKeyDown={nudge}
+      onDoubleClick={() => {
+        onChange(RAIL_WIDTH);
+        saveRailWidth(null);
+      }}
+      className="group/resize absolute inset-y-0 -right-1 z-30 w-2 cursor-col-resize outline-none"
+    >
+      <span className="absolute inset-y-0 left-1/2 w-px transition-colors group-hover/resize:bg-accent/60 group-focus-visible/resize:bg-accent" />
+    </div>
+  );
+}
+
+function NamesToggle(props: { wide: boolean }) {
+  const { wide } = props;
+  const label = wide ? 'Hide project names' : 'Show project names';
+  const hint = shortcutHint('toggle-project-names');
+
+  return (
+    <div className={cn('group relative flex justify-center', wide ? 'w-9' : 'w-full mb-1')}>
+      <button
+        onClick={toggleProjectNames}
+        aria-label={label}
+        aria-pressed={wide}
+        className="w-9 h-9 rounded-[10px] flex items-center justify-center text-text-secondary hover:text-text hover:bg-hover transition-colors cursor-pointer"
+      >
+        <ProjectsSidebarIcon size="md" />
+      </button>
+      <RailTooltip title={label} detail={wide ? undefined : 'Names, branches and uncommitted changes'} shortcut={hint ?? null} />
+    </div>
+  );
+}
+
+function SettingsButton() {
+  return (
+    <div className="group relative w-full flex justify-center">
+      <button
+        onClick={openSettings}
+        aria-label="Settings"
+        className="w-9 h-9 rounded-[10px] flex items-center justify-center text-text-secondary hover:text-text hover:bg-hover transition-colors cursor-pointer"
+      >
+        <SettingsIcon size="md" />
+      </button>
+      <RailTooltip title="Settings" shortcut={`${modKey},`} />
+    </div>
+  );
+}
+
 /** Feedback, bug reports, What's new, shortcuts and the GitHub star, in one place above Settings. */
-function HelpButton() {
+function HelpButton(props: { wide: boolean }) {
+  const { wide } = props;
   const menu = useMenu();
   const run = (action: () => void) => () => {
     menu.close();
@@ -75,7 +200,7 @@ function HelpButton() {
   };
 
   return (
-    <div className="group relative w-full flex justify-center mb-1">
+    <div className={cn('group relative w-full flex justify-center', !wide && 'mb-1')}>
       <button
         ref={menu.anchorRef}
         onClick={menu.toggle}
@@ -87,7 +212,7 @@ function HelpButton() {
           menu.open && 'bg-hover text-text',
         )}
       >
-        <HelpIcon size="xl" />
+        <HelpIcon size="md" />
       </button>
       {!menu.open && <RailTooltip title="Help and feedback" />}
       <Popover open={menu.open} onClose={menu.close} anchorRef={menu.anchorRef} width={240}>
@@ -196,19 +321,136 @@ interface ProjectTileProps {
   dropHint: string | null;
   /** This tile, while dragged, is over another one it would group with. */
   dropOnto: boolean;
+  wide: boolean;
+}
+
+function useProjectStatus(path: string, enabled: boolean, current: boolean) {
+  const tick = useRepoChange((state) => state.tick);
+  const query = useQuery({
+    queryKey: ['project-status', path, current ? tick : 0],
+    queryFn: () => tauri.gitStatus(path),
+    enabled,
+    staleTime: 30_000,
+    refetchInterval: enabled ? 60_000 : false,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+  return query.data ?? null;
+}
+
+function statusDot(waiting: boolean, busy: boolean, changed: boolean) {
+  if (waiting) {
+    return { className: 'bg-modified', title: 'Waiting for your approval' };
+  }
+  if (busy) {
+    return { className: 'bg-claude', title: 'An agent is working here' };
+  }
+  if (changed) {
+    return { className: 'bg-accent', title: 'An agent changed files here' };
+  }
+  return null;
+}
+
+function plural(count: number, word: string) {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
 function ProjectTile(props: ProjectTileProps) {
-  const { path, index, current, busy, waiting, changed, dragging, placeholder, onPointerDown, onOpen, onMenu, loading, menuTarget, menusOpen, dropTarget, dropHint, dropOnto } = props;
+  const { path, index, current, busy, waiting, changed, dragging, placeholder, onPointerDown, onOpen, onMenu, loading, menuTarget, menusOpen, dropTarget, dropHint, dropOnto, wide } = props;
   const spinning = useDelayedFlag(loading, 150);
   const name = repoName(path);
   const initials = useProjectInitials(name);
   const color = useProjectColor(path);
   const emoji = useProjectEmoji(path);
   const { logo, fill, shown: logoShown, pending: logoPending } = useProjectLogo(path);
+  const status = useProjectStatus(path, wide, current);
   const showLogo = (logoShown || logoPending) && !emoji;
   const filled = showLogo && fill;
   const shortcut = index < 9 ? `${modKey}${index + 1}` : null;
+  const dot = statusDot(waiting, busy, !!changed);
+  const changes = status ? status.staged + status.unstaged + status.untracked : 0;
+  const sync = status ? [status.ahead > 0 && `↑${status.ahead}`, status.behind > 0 && `↓${status.behind}`].filter(Boolean).join(' ') : '';
+
+  const openMenuAt = (rect: DOMRect, gap: number) => onMenu({ x: rect.right + gap, y: rect.top });
+  const handlers = {
+    onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => onPointerDown(event, index),
+    onClick: (event: React.MouseEvent<HTMLButtonElement>) => onOpen(openInFor(event)),
+    onContextMenu: (event: React.MouseEvent<HTMLButtonElement>) => {
+      event.preventDefault();
+      openMenuAt(event.currentTarget.getBoundingClientRect(), 6);
+    },
+    onKeyDown: (event: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+        event.preventDefault();
+        openMenuAt(event.currentTarget.getBoundingClientRect(), 4);
+      }
+    },
+  };
+  const mark = (
+    <>
+      {showLogo && logo && <img alt="" src={logo} decoding="sync" draggable={false} className={cn('pointer-events-none transition-opacity', filled ? 'absolute inset-0 w-full h-full rounded-[inherit] object-cover' : wide ? 'w-5 h-5 object-contain' : 'w-6 h-6 object-contain', spinning && 'opacity-30')} />}
+      {logoPending && !logo && !emoji && !spinning && <Skeleton className={cn(wide ? 'w-5 h-5' : 'w-6 h-6', 'rounded-md')} />}
+      {emoji && <span className={cn('leading-none transition-opacity', wide ? 'text-[15px]' : 'text-[18px]', spinning && 'opacity-30')}>{emoji}</span>}
+      {!showLogo && !emoji && !spinning && initials}
+      {spinning && <Spinner className={cn('w-3.5 h-3.5 text-current', ((showLogo && logo) || emoji) && 'absolute')} label="Opening" />}
+    </>
+  );
+  const hoverTint = wide ? 'group-hover:project-tint-strong' : 'hover:project-tint-strong';
+  const tint = cn(
+    !showLogo && !emoji && (current ? 'project-solid' : cn('project-tint', hoverTint)),
+    (showLogo || emoji) && !filled && (current ? 'project-tint-strong' : cn('project-tint', hoverTint)),
+  );
+
+  if (wide) {
+    return (
+      <div data-rail-tile={dragging ? undefined : true} data-flip={dragging ? undefined : path} className="group relative w-full">
+        {placeholder ? <DropGap wide /> : (
+        <>
+        <button
+          {...handlers}
+          aria-label={name}
+          aria-current={current ? 'page' : undefined}
+          title={changed ? undefined : shortPath(path)}
+          className={cn(
+            'relative flex items-center gap-2.5 w-full h-10 pl-1.5 pr-2 rounded-lg text-left touch-none outline-none focus-visible:ring-2 focus-visible:ring-focus',
+            current ? 'bg-active' : 'hover:bg-hover',
+            dragging ? 'cursor-grabbing bg-raised ring-1 ring-control-border shadow-lg' : 'cursor-pointer',
+            dragging && dropOnto && 'scale-90',
+            (menuTarget || dropTarget) && 'ring-2 ring-focus',
+          )}
+        >
+          <span style={colorStyle(color)} className={cn('relative w-7 h-7 shrink-0 rounded-lg flex items-center justify-center text-[10.5px] font-semibold tracking-wide', tint)}>
+            {mark}
+          </span>
+          <span className="flex-1 min-w-0 flex flex-col">
+            <span className={cn('truncate text-[13px] leading-[18px]', current ? 'text-text font-medium' : 'text-text-secondary group-hover:text-text')}>{name}</span>
+            <span className="flex items-center gap-1 min-w-0 text-[11px] leading-4 text-text-muted">
+              {status?.branch ? (
+                <>
+                  <GitBranchIcon size="xs" className="shrink-0" />
+                  <span className="truncate">{status.branch}</span>
+                </>
+              ) : <span className="truncate">{status ? 'Detached HEAD' : shortPath(path)}</span>}
+              {sync && <span className="shrink-0 font-mono text-[10.5px] tabular-nums" title={[status && status.ahead > 0 && `${plural(status.ahead, 'commit')} to push`, status && status.behind > 0 && `${plural(status.behind, 'commit')} to pull`].filter(Boolean).join(' · ')}>{sync}</span>}
+            </span>
+          </span>
+          {dot && <span className={cn('w-2 h-2 rounded-full shrink-0', dot.className)} title={dot.title} />}
+          {changes > 0 && (
+            <span className={cn('shrink-0 inline-flex items-center gap-0.5 h-[18px] pl-1 pr-1.5 rounded-full text-text-secondary font-mono text-[10.5px] tabular-nums', current ? 'bg-bg' : 'bg-bg-tertiary')} title={plural(changes, 'uncommitted change')}>
+              <PlusMinusIcon size="xs" className="shrink-0 text-text-muted" />
+              {changes}
+            </span>
+          )}
+        </button>
+        {changed && !dragging && !menusOpen && (
+          <RailTooltip title={name} detail={`${changed.agent} changed ${changedFiles(changed.files)} here · open to review`} shortcut={shortcut} />
+        )}
+        {dragging && dropHint && <DropHint text={dropHint} />}
+        </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div data-rail-tile={dragging ? undefined : true} data-flip={dragging ? undefined : path} className="group relative w-full flex justify-center">
@@ -217,28 +459,13 @@ function ProjectTile(props: ProjectTileProps) {
       {current && !dragging && <span aria-hidden className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-r-full bg-text" />}
       <button
         style={colorStyle(color)}
-        onPointerDown={(event) => onPointerDown(event, index)}
-        onClick={(event) => onOpen(openInFor(event))}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          const rect = event.currentTarget.getBoundingClientRect();
-          onMenu({ x: rect.right + 6, y: rect.top });
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
-            event.preventDefault();
-            const rect = event.currentTarget.getBoundingClientRect();
-            onMenu({ x: rect.right + 4, y: rect.top });
-          }
-        }}
+        {...handlers}
         aria-label={name}
         aria-current={current ? 'page' : undefined}
         className={cn(
           tileBase,
           'text-[12px] font-semibold tracking-wide touch-none',
-          !showLogo && !emoji && (current ? 'project-solid' : 'project-tint hover:project-tint-strong'),
-          // Logo and emoji tiles show they're current by the bar at the left edge, like every tile, not by an outline.
-          (showLogo || emoji) && !filled && (current ? 'project-tint-strong' : 'project-tint hover:project-tint-strong'),
+          tint,
           dragging ? 'cursor-grabbing ring-1 ring-control-border opacity-90 shadow-lg' : 'cursor-pointer',
           dragging && dropOnto && 'scale-75 opacity-100 shadow-lg',
           menuTarget && 'ring-2 ring-focus ring-offset-2 ring-offset-frame',
@@ -246,14 +473,8 @@ function ProjectTile(props: ProjectTileProps) {
           dropTarget && 'ring-2 ring-focus ring-offset-2 ring-offset-frame scale-110',
         )}
       >
-        {showLogo && logo && <img alt="" src={logo} decoding="sync" draggable={false} className={cn('pointer-events-none transition-opacity', filled ? 'absolute inset-0 w-full h-full rounded-[inherit] object-cover' : 'w-6 h-6 object-contain', spinning && 'opacity-30')} />}
-        {logoPending && !logo && !emoji && !spinning && <Skeleton className="w-6 h-6 rounded-md" />}
-        {emoji && <span className={cn('text-[18px] leading-none transition-opacity', spinning && 'opacity-30')}>{emoji}</span>}
-        {!showLogo && !emoji && !spinning && initials}
-        {spinning && <Spinner className={cn('w-3.5 h-3.5 text-current', ((showLogo && logo) || emoji) && 'absolute')} label="Opening" />}
-        {waiting && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-modified ring-2 ring-frame" title="Waiting for your approval" />}
-        {busy && !waiting && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-claude ring-2 ring-frame" title="An agent is working here" />}
-        {changed && !busy && !waiting && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-accent ring-2 ring-frame" />}
+        {mark}
+        {dot && <span className={cn('absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-frame', dot.className)} title={dot.title} />}
       </button>
       {!dragging && !menusOpen && (
         <RailTooltip
@@ -342,8 +563,10 @@ function useScrollEdges(scrollRef: RefObject<HTMLElement | null>, listRef: RefOb
   return edges;
 }
 
-function DropGap() {
-  return <div aria-hidden className={cn(tileBase, 'border border-dashed border-control-border bg-hover')} />;
+function DropGap(props: { wide?: boolean }) {
+  const { wide = false } = props;
+
+  return <div aria-hidden className={cn(wide ? 'w-full h-10 rounded-lg' : tileBase, 'border border-dashed border-control-border bg-hover')} />;
 }
 
 function useProjectOrder(currentPath: string, openingPath: string | null) {
@@ -456,6 +679,8 @@ function ActivityRail() {
   const editingPath = useProjectEditorPath();
   const editor = useEditorName();
   const changedProjects = useLinkedChanges((state) => state.byPath);
+  const wide = useUi((state) => state.projectNames);
+  const [railWidth, setRailWidth] = useState(readRailWidth);
 
   useEffect(() => {
     setRailProjects(all);
@@ -734,6 +959,7 @@ function ActivityRail() {
       dropTarget={!ghost && drop?.onto === path}
       dropHint={ghost ? drop?.hint ?? null : null}
       dropOnto={ghost && !!drop?.onto}
+      wide={wide}
     />
   );
   const stackTile = (group: ProjectGroup, first: string, ghost: boolean) => {
@@ -754,6 +980,7 @@ function ActivityRail() {
         onPointerDown={handlePointerDown}
         onExpand={() => setGroups(toggleCollapsed(getGroups(), group.id))}
         menusOpen={quiet}
+        wide={wide}
       />
     );
   };
@@ -761,7 +988,8 @@ function ActivityRail() {
   return (
     <nav
       ref={navRef}
-      className="relative z-20 w-[52px] shrink-0 flex flex-col items-center bg-frame select-none"
+      style={wide ? { width: railWidth } : undefined}
+      className={cn('relative z-20 shrink-0 flex flex-col bg-frame select-none', wide ? 'items-stretch' : 'w-[52px] items-center')}
       aria-label="Projects"
       onClickCapture={(event) => {
         if (!suppressClick.current) {
@@ -776,7 +1004,7 @@ function ActivityRail() {
       <div className="relative min-h-0 w-full flex flex-col">
       <div aria-hidden className={cn('pointer-events-none absolute inset-x-0 top-0 z-10 h-8 bg-linear-to-b from-frame to-transparent transition-opacity duration-150', edges.above ? 'opacity-100' : 'opacity-0')} />
       <div ref={scrollRef} className="min-h-0 w-full overflow-y-auto overscroll-contain scrollbar-none">
-      <div ref={listRef} className="flex flex-col items-center gap-2.5 w-full pt-1.5 pb-2">
+      <div ref={listRef} className={cn('flex flex-col w-full pt-1.5 pb-2', wide ? 'gap-0.5 px-2' : 'items-center gap-2.5')}>
         {railSegments(view.projects, view.groups).map((segment) => {
           const group = segment.group;
           if (group?.collapsed) {
@@ -786,6 +1014,7 @@ function ActivityRail() {
                 group={group}
                 highlighted={groupMenu?.groupId === group.id || editingGroupId === group.id}
                 menusOpen={quiet}
+                wide={wide}
                 onToggle={() => setGroups(toggleCollapsed(getGroups(), group.id))}
                 onMenu={(at) => setGroupMenu({ groupId: group.id, at })}
               >
@@ -803,6 +1032,7 @@ function ActivityRail() {
               group={group}
               highlighted={dropGroup?.id === group.id || groupMenu?.groupId === group.id || editingGroupId === group.id}
               menusOpen={quiet}
+              wide={wide}
               onToggle={() => setGroups(toggleCollapsed(getGroups(), group.id))}
               onMenu={(at) => setGroupMenu({ groupId: group.id, at })}
             >
@@ -810,16 +1040,29 @@ function ActivityRail() {
             </GroupBox>
           );
         })}
-        <div className="group relative w-full flex justify-center mt-1.5">
+        {wide ? (
           <button
             onClick={openQuickOpen}
-            aria-label="Open folder"
-            className={cn(tileBase, 'border border-dashed border-control-border text-text-muted hover:text-text hover:border-text-muted hover:bg-hover cursor-pointer')}
+            title={`A folder, a recent project or a GitHub URL (${modKey}O)`}
+            className="flex items-center gap-2.5 w-full h-9 mt-1 pl-1.5 pr-2 rounded-lg text-left text-[13px] text-text-muted hover:text-text hover:bg-hover cursor-pointer"
           >
-            <PlusIcon size="md" />
+            <span className="w-7 h-7 shrink-0 rounded-lg flex items-center justify-center border border-dashed border-control-border">
+              <PlusIcon size="sm" />
+            </span>
+            Open project…
           </button>
-          <RailTooltip title="Open…" detail="A folder, a recent project or a GitHub URL" shortcut={`${modKey}O`} />
-        </div>
+        ) : (
+          <div className="group relative w-full flex justify-center mt-1.5">
+            <button
+              onClick={openQuickOpen}
+              aria-label="Open folder"
+              className={cn(tileBase, 'border border-dashed border-control-border text-text-muted hover:text-text hover:border-text-muted hover:bg-hover cursor-pointer')}
+            >
+              <PlusIcon size="md" />
+            </button>
+            <RailTooltip title="Open…" detail="A folder, a recent project or a GitHub URL" shortcut={`${modKey}O`} />
+          </div>
+        )}
       </div>
       </div>
       <div aria-hidden className={cn('pointer-events-none absolute inset-x-0 bottom-0 z-10 h-10 bg-linear-to-t from-frame to-transparent transition-opacity duration-150', edges.below ? 'opacity-100' : 'opacity-0')} />
@@ -827,25 +1070,38 @@ function ActivityRail() {
       {drag?.active && draggedPath && (
         <div
           ref={ghostRef}
-          className="fixed z-50 pointer-events-none"
+          className={cn('fixed z-50 pointer-events-none', wide && 'px-2')}
           style={{ left: drag.left, width: drag.width, top: drag.geometry.tiles[drag.from].top + drag.dy - drag.scrolled }}
         >
           {draggedStack?.collapsed ? stackTile(draggedStack, draggedPath, true) : projectTile(draggedPath, true)}
         </div>
       )}
       <div data-tauri-drag-region className="flex-1 w-full" />
-      <ActivityButton tooltip={(title, detail) => <RailTooltip title={title} detail={detail} />} />
-      <HelpButton />
-      <div className="group relative w-full flex justify-center pb-3">
-        <button
-          onClick={openSettings}
-          aria-label="Settings"
-          className="w-9 h-9 rounded-[10px] flex items-center justify-center text-text-secondary hover:text-text hover:bg-hover transition-colors cursor-pointer"
-        >
-          <SettingsIcon size="xl" />
-        </button>
-        <RailTooltip title="Settings" shortcut={`${modKey},`} />
-      </div>
+      {wide ? (
+        <div className="flex items-center gap-0.5 px-2 pt-1 pb-3">
+          <div className="w-9">
+            <SettingsButton />
+          </div>
+          <div className="w-9">
+            <HelpButton wide />
+          </div>
+          <div className="w-9 empty:hidden">
+            <ActivityButton tooltip={(title, detail) => <RailTooltip title={title} detail={detail} />} />
+          </div>
+          <div data-tauri-drag-region className="flex-1 self-stretch" />
+          <NamesToggle wide />
+        </div>
+      ) : (
+        <>
+          <ActivityButton tooltip={(title, detail) => <RailTooltip title={title} detail={detail} />} />
+          <HelpButton wide={false} />
+          <NamesToggle wide={false} />
+          <div className="pb-3 w-full">
+            <SettingsButton />
+          </div>
+        </>
+      )}
+      {wide && <RailResizer width={railWidth} onChange={setRailWidth} />}
       {menu && (
         <ContextMenu position={menu.at} onClose={() => setMenu(null)} width={240}>
           <ProjectMenuItems
@@ -906,11 +1162,12 @@ function GroupBox(props: {
   group: ProjectGroup;
   highlighted: boolean;
   menusOpen: boolean;
+  wide: boolean;
   onToggle: () => void;
   onMenu: (at: { x: number; y: number }) => void;
   children: ReactNode;
 }) {
-  const { group, highlighted, menusOpen, onToggle, onMenu, children } = props;
+  const { group, highlighted, menusOpen, wide, onToggle, onMenu, children } = props;
 
   const openMenu = (event: React.MouseEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) {
@@ -923,19 +1180,45 @@ function GroupBox(props: {
 
   if (group.collapsed) {
     return (
-      <div data-group-id={group.id} onContextMenu={openMenu} className="w-full flex flex-col items-center">
+      <div data-group-id={group.id} onContextMenu={openMenu} className={cn('w-full flex flex-col', !wide && 'items-center')}>
         {children}
       </div>
     );
   }
   const emoji = groupEmoji(group);
 
+  if (wide) {
+    return (
+      <div
+        data-group-id={group.id}
+        onContextMenu={openMenu}
+        style={colorStyle(groupColor(group))}
+        className={cn('flex flex-col w-full my-0.5 pb-1 rounded-[10px] group-tray [&_[data-rail-tile]>*]:rounded-none', highlighted && 'ring-2 ring-focus')}
+      >
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded
+          aria-label={`${group.name} group, ${group.paths.length} projects. Collapse`}
+          title="Agents can work across all of them · drag a project in or out · click to collapse"
+          className="flex items-center gap-1.5 w-full h-7 mt-1 px-2 rounded-t-[10px] text-[11px] font-semibold project-text hover:text-text cursor-pointer"
+        >
+          <ChevronDownIcon size="xs" className="shrink-0" />
+          {emoji && <span className="text-[13px] leading-none">{emoji}</span>}
+          <span className="truncate">{group.name}</span>
+          <span className="font-normal text-text-muted">{group.paths.length}</span>
+        </button>
+        {children}
+      </div>
+    );
+  }
+
   return (
     <div
       data-group-id={group.id}
       onContextMenu={openMenu}
       style={colorStyle(groupColor(group))}
-      className={cn('flex flex-col items-center gap-1.5 w-11 pb-1 rounded-[13px] project-wash', highlighted && 'ring-2 ring-focus')}
+      className={cn('flex flex-col items-center gap-1.5 w-11 pb-1 rounded-[13px] group-tray', highlighted && 'ring-2 ring-focus')}
     >
       <div className="group relative w-full flex justify-center">
         <button
@@ -945,7 +1228,7 @@ function GroupBox(props: {
           aria-label={`${group.name} group, ${group.paths.length} projects. Collapse`}
           className={cn(
             'w-full px-1 rounded-t-[13px] font-semibold project-text hover:text-text cursor-pointer',
-            emoji ? 'h-6 pt-1 text-[14px] leading-5' : 'h-4 mt-0.5 text-[9px] leading-4 truncate',
+            emoji ? 'h-7 pt-2 text-[14px] leading-5' : 'h-4 mt-2 text-[9px] leading-4 truncate',
           )}
         >
           {emoji ?? group.name}
@@ -973,12 +1256,48 @@ function StackTile(props: {
   dragging: boolean;
   placeholder: boolean;
   menusOpen: boolean;
+  wide: boolean;
   onPointerDown: (event: React.PointerEvent<HTMLButtonElement>, index: number) => void;
   onExpand: () => void;
 }) {
-  const { group, members, openPath, index, highlighted, dropTarget, busy, waiting, changed, dragging, placeholder, menusOpen, onPointerDown, onExpand } = props;
+  const { group, members, openPath, index, highlighted, dropTarget, busy, waiting, changed, dragging, placeholder, menusOpen, wide, onPointerDown, onExpand } = props;
   const names = members.map((member) => (member === openPath ? `${repoName(member)} (open)` : repoName(member)));
   const emoji = groupEmoji(group);
+  const dot = statusDot(waiting, busy, changed);
+
+  if (wide) {
+    return (
+      <div data-rail-tile={dragging ? undefined : true} data-flip={dragging ? undefined : `group:${group.id}`} className="group relative w-full">
+        {placeholder ? <DropGap wide /> : (
+        <>
+        <button
+          onPointerDown={(event) => onPointerDown(event, index)}
+          onClick={onExpand}
+          aria-label={`${group.name} group: ${names.join(', ')}. Expand`}
+          aria-current={openPath ? 'page' : undefined}
+          title={`${names.join(', ')} · click to expand · right-click for more`}
+          className={cn(
+            'relative flex items-center gap-2.5 w-full h-10 pl-1.5 pr-2 rounded-lg text-left touch-none outline-none focus-visible:ring-2 focus-visible:ring-focus',
+            openPath ? 'bg-active' : 'hover:bg-hover',
+            dragging ? 'cursor-grabbing bg-raised ring-1 ring-control-border shadow-lg' : 'cursor-pointer',
+            (highlighted || dropTarget) && 'ring-2 ring-focus',
+          )}
+        >
+          <span style={colorStyle(groupColor(group))} className="w-7 h-7 shrink-0 rounded-lg flex items-center justify-center text-[10.5px] font-semibold tracking-wide project-tint group-hover:project-tint-strong">
+            {emoji ? <span className="text-[15px] leading-none">{emoji}</span> : repoInitials(group.name)}
+          </span>
+          <span className="flex-1 min-w-0 flex flex-col">
+            <span className={cn('truncate text-[13px] leading-[18px]', openPath ? 'text-text font-medium' : 'text-text-secondary group-hover:text-text')}>{group.name}</span>
+            <span className="truncate text-[11px] leading-4 text-text-muted">{members.map(repoName).join(', ')}</span>
+          </span>
+          {dot && <span className={cn('w-2 h-2 rounded-full shrink-0', dot.className)} title={dot.title} />}
+          <span style={colorStyle(groupColor(group))} className="shrink-0 min-w-5 h-[18px] px-1.5 rounded-full project-solid text-[10px] leading-[18px] font-bold text-center">{members.length}</span>
+        </button>
+        </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div data-rail-tile={dragging ? undefined : true} data-flip={dragging ? undefined : `group:${group.id}`} className="group relative w-full flex justify-center">
@@ -1003,9 +1322,7 @@ function StackTile(props: {
         <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full project-solid text-[9px] leading-4 font-bold text-center ring-2 ring-frame">
           {members.length}
         </span>
-        {waiting && <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-modified ring-2 ring-frame" title="Waiting for your approval" />}
-        {busy && !waiting && <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-claude ring-2 ring-frame" title="An agent is working here" />}
-        {changed && !busy && !waiting && <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-accent ring-2 ring-frame" />}
+        {dot && <span className={cn('absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-frame', dot.className)} title={dot.title} />}
       </button>
       {!dragging && !menusOpen && (
         <RailTooltip

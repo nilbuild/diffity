@@ -48,6 +48,7 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       { id: 'browse', label: 'Browse for a folder', keys: [chord('O', { shift: true })] },
       { id: 'go-home', label: 'Home: history and what to review', keys: [chord('H', { shift: true })] },
       { id: 'go-history', label: 'Commit history', keys: [chord('Y')] },
+      { id: 'toggle-project-names', label: 'Show or hide project names', keys: [chord('\\', { shift: true })] },
       { label: 'Switch to project 1 to 9', keys: [chord('1–9')] },
       { label: 'Previous or next project', keys: [chord('[', { shift: true }), chord(']', { shift: true })] },
       ...(hasNativeTabs ? [{ label: 'Open a project in a new tab', keys: ['⌘Click'] }] : []),

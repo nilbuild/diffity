@@ -2,6 +2,7 @@ import { create } from 'zustand';
 
 const SIDEBAR_KEY = 'diffity-sidebar-collapsed';
 const FLAT_KEY = 'diffity-sidebar-flat';
+const PROJECT_NAMES_KEY = 'diffity-project-names';
 
 export type SettingsSection = 'general' | 'agents' | 'tasks' | 'github' | 'terminal' | 'editor' | 'shortcuts' | 'data' | 'about';
 
@@ -15,6 +16,7 @@ interface UiState {
   focusThreadId: string | null;
   sidebarCollapsed: boolean;
   sidebarFlat: boolean;
+  projectNames: boolean;
 }
 
 export const useUi = create<UiState>(() => ({
@@ -27,6 +29,7 @@ export const useUi = create<UiState>(() => ({
   focusThreadId: null,
   sidebarCollapsed: readSidebarCollapsed(),
   sidebarFlat: readFlag(FLAT_KEY),
+  projectNames: readFlag(PROJECT_NAMES_KEY),
 }));
 
 function readFlag(key: string) {
@@ -61,6 +64,19 @@ export function setSidebarCollapsed(collapsed: boolean) {
   } catch {
     return;
   }
+}
+
+export function setProjectNames(shown: boolean) {
+  useUi.setState({ projectNames: shown });
+  try {
+    localStorage.setItem(PROJECT_NAMES_KEY, shown ? '1' : '0');
+  } catch {
+    return;
+  }
+}
+
+export function toggleProjectNames() {
+  setProjectNames(!useUi.getState().projectNames);
 }
 
 export function toggleSidebar() {
