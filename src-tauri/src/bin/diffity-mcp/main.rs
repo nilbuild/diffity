@@ -108,8 +108,10 @@ fn sibling_app() -> Option<PathBuf> {
 }
 
 /// Runs the app on its own: a second copy hands its arguments to the running one and quits (single-instance).
+/// Fails when it quits with an error instead, e.g. an AppImage in a container without FUSE, so a call doesn't
+/// report success for an app that never started.
 #[cfg(not(target_os = "macos"))]
-fn spawn_app(app: &Path, args: &[&str]) -> std::io::Result<()> {
+async fn spawn_app(app: &Path, args: &[&str]) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     let mut child = std::process::Command::new(app)
         .args(args)
@@ -117,7 +119,17 @@ fn spawn_app(app: &Path, args: &[&str]) -> std::io::Result<()> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .process_group(0)
-        .spawn()?;
+        .spawn()
+        .map_err(|e| format!("couldn't run {}: {e}", app.display()))?;
+    for _ in 0..30 {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(format!("{} quit with {status}", app.display())),
+            Ok(None) => tokio::time::sleep(Duration::from_millis(100)).await,
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    // Still running: no Diffity was open, so this copy is the app now.
     std::thread::spawn(move || child.wait());
     Ok(())
 }
@@ -127,7 +139,7 @@ async fn launch_app() -> Result<(), String> {
     let Some(app) = sibling_app() else {
         return Err("Diffity isn't running. Open it and try again.".into());
     };
-    spawn_app(&app, &[]).map_err(|_| "Couldn't start Diffity. Is it installed?".to_string())
+    spawn_app(&app, &[]).await.map_err(|e| format!("Couldn't start Diffity ({e}). Open it and try again."))
 }
 
 #[cfg(target_os = "macos")]
@@ -135,13 +147,26 @@ async fn open_link(link: &str) -> bool {
     tokio::process::Command::new("open").arg(link).status().await.is_ok_and(|s| s.success())
 }
 
-/// Hands the link to this install's app when it can, so it never opens another copy registered for the scheme.
+/// Hands the link to the desktop's registered handler first: from a container or sandbox this install's app
+/// may not start (an AppImage needs FUSE), while the handler reaches the app the user runs. Falls back to the
+/// app installed next to this sidecar when no handler is registered.
 #[cfg(not(target_os = "macos"))]
 async fn open_link(link: &str) -> bool {
-    if let Some(app) = sibling_app() {
-        return spawn_app(&app, &[link]).is_ok();
+    let opened = tokio::process::Command::new("xdg-open")
+        .arg(link)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .await
+        .is_ok_and(|s| s.success());
+    if opened {
+        return true;
     }
-    tokio::process::Command::new("xdg-open").arg(link).status().await.is_ok_and(|s| s.success())
+    match sibling_app() {
+        Some(app) => spawn_app(&app, &[link]).await.is_ok(),
+        None => false,
+    }
 }
 
 impl Bridge {
@@ -406,4 +431,18 @@ async fn main() -> anyhow::Result<()> {
     let service = server.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn spawn_app_reports_how_the_app_quit() {
+        assert!(spawn_app(Path::new("/bin/true"), &[]).await.is_ok());
+        assert!(spawn_app(Path::new("/bin/false"), &[]).await.is_err());
+        assert!(spawn_app(Path::new("/nonexistent/diffity-desktop"), &[]).await.is_err());
+        // A copy that keeps running became the app.
+        assert!(spawn_app(Path::new("/bin/sleep"), &["5"]).await.is_ok());
+    }
 }
