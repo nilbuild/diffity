@@ -9,6 +9,8 @@ import { useRepoNav } from '../../hooks/use-repo';
 import { useDiffPr, useGitHubAuth, useGitHubPr, useGitStatus, useOwnPr } from '../../hooks/use-repo-state';
 import { prReviewRef } from '../../lib/pr-ref';
 import { openCommitDialog } from './commit-dialog';
+import { isWorkingTreeRef } from '../../lib/diff-utils';
+import { uncommittedTwin } from '../../components/layout/ref-menu';
 import { MarkdownContent } from '../../components/layout/markdown-content';
 import { Spinner } from '../../components/icons/spinner';
 import { buttonClaude, buttonGhost, buttonOutline, buttonPrimary } from '../../components/ui/button-styles';
@@ -19,7 +21,6 @@ import type { CommentThread } from '../../components/comments/types';
 import { PrStateIcon, ReviewDecision, headLabel, relative } from './pr-meta';
 import {
   autoSyncPrComments,
-  prRefFor,
   returnFromPullRequest,
   returnLabel,
   syncKey,
@@ -376,7 +377,7 @@ export function OwnPrAction(props: { diffRef: string | null }) {
   if (!ownPr || !pr || !status || !diffRef) {
     return null;
   }
-  if (diffRef !== prRefFor(pr) && diffRef !== 'work' && diffRef !== 'staged' && diffRef !== 'unstaged') {
+  if (!isWorkingTreeRef(diffRef) && !uncommittedTwin(diffRef)) {
     return null;
   }
   const uncommitted = status.staged + status.unstaged + status.untracked;
