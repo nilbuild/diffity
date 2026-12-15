@@ -9,6 +9,7 @@ export const TREE_REF = '__tree__';
 export interface AppError {
   code: string;
   message: string;
+  detail?: string;
 }
 
 export interface RepoInfo {
@@ -215,6 +216,23 @@ export interface TaskStorage {
 export interface TaskRound {
   round: number;
   commitSha: string;
+}
+
+export interface HeldPr {
+  number: number;
+  path: string;
+  branch: string;
+}
+
+export interface PrHead {
+  number: number;
+  headRef: string;
+  headRepo: string | null;
+}
+
+export interface BranchMove {
+  carried: boolean;
+  unapplied: string | null;
 }
 
 export interface GitStatus {

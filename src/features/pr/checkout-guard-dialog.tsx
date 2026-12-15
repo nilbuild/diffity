@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { useRepoNav } from '../../hooks/use-repo';
+import { cn } from '../../lib/cn';
 import type { GitStatus } from '../../lib/types';
-import { checkoutPullRequest, dismissGuard, openPrWorktree, prNumberOf, returnLabel, useCheckoutState, viewPullRequest, type CheckoutGuard } from './pr-checkout';
+import { checkoutPullRequest, moveBranchHere, dismissGuard, folderName, openPullRequestIn, openPrWorktree, prNumberOf, returnLabel, useCheckoutState, viewPullRequest, type CheckoutGuard } from './pr-checkout';
+import { openRepoAt, shortPath } from '../welcome/recent-repos';
 import { stopRunsOnCheckout } from '../claude/claude-runner';
-import { buttonOutline, buttonPrimary } from '../../components/ui/button-styles';
+import { buttonGhost, buttonOutline, buttonPrimary } from '../../components/ui/button-styles';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog';
 import { AlertCircleIcon, CopyIcon } from '../../components/ui/icon';
 import { UnsavedWorktreeDialog } from '../tasks/remove-worktree';
@@ -162,6 +164,83 @@ function WorktreeGuard(props: { guard: Extract<CheckoutGuard, { kind: 'worktree'
   );
 }
 
+function ElsewhereGuard(props: { guard: Extract<CheckoutGuard, { kind: 'elsewhere' }> }) {
+  const { guard } = props;
+  const nav = useRepoNav();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const title = `#${guard.number} is checked out in another worktree`;
+  const changes = plural(guard.changes, 'uncommitted file');
+
+  const openWorktree = () => {
+    dismissGuard();
+    void openRepoAt(guard.path, navigate);
+  };
+  const viewReadOnly = () => {
+    dismissGuard();
+    void openPullRequestIn(guard.repoPath, `#${guard.number}`, nav);
+  };
+  const bringHere = async () => {
+    setBusy(true);
+    useCheckoutState.setState({ moving: true });
+    const moved = await moveBranchHere(guard.repoPath, guard.input, guard.path, guard.branch, true, nav, guard.stayOn);
+    useCheckoutState.setState({ moving: false });
+    if (moved) {
+      dismissGuard();
+      return;
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 font-sans" onMouseDown={dismissGuard}>
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        aria-label={title}
+        onMouseDown={(event) => event.stopPropagation()}
+        className="mx-4 w-full max-w-[640px] rounded-xl bg-overlay p-5 ring-1 ring-overlay-border"
+      >
+        <div className="flex items-start gap-3">
+          <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-modified/10 text-modified">
+            <AlertCircleIcon className="h-4 w-4" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm font-semibold text-text">{title}</h3>
+            <p className="mt-1 text-xs leading-relaxed text-text-secondary">
+              <code className="font-mono text-text">{guard.branch}</code> is open in <code className="font-mono text-text" title={guard.path}>{shortPath(guard.path)}</code>
+              {guard.changes > 0 && <> with <span className="text-modified">{changes}</span></>}
+              {guard.agents && <>{guard.changes > 0 ? ',' : ''} and an agent is working there</>}. A branch can be checked out in only one place.
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-text-muted">
+              {guard.agents
+                ? 'Its changes can’t be moved until the agent finishes.'
+                : 'Moving brings the branch, its commits and its changes to this folder. If a step fails, Diffity puts everything back, or tells you where your changes are. Ignored files, like .env, stay in the worktree.'}
+            </p>
+          </div>
+        </div>
+        <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+          <button onClick={viewReadOnly} disabled={busy} className={buttonGhost} title="Read the diff and comment without checking anything out">
+            View read-only
+          </button>
+          <span className="flex-1" />
+          <button onClick={dismissGuard} disabled={busy} className={buttonOutline}>
+            Cancel
+          </button>
+          {!guard.agents && (
+            <button onClick={() => void bringHere()} disabled={busy} className={buttonOutline}>
+              {busy ? 'Moving…' : 'Move branch and changes here'}
+            </button>
+          )}
+          <button onClick={openWorktree} disabled={busy} className={cn(buttonPrimary, 'max-w-[220px]')} title={guard.path} autoFocus>
+            <span className="truncate">Open {folderName(guard.path)}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function CheckoutGuardDialog() {
   const guard = useCheckoutState((state) => state.guard);
   const nav = useRepoNav();
@@ -188,6 +267,9 @@ export function CheckoutGuardDialog() {
   }
   if (guard.kind === 'worktree') {
     return <WorktreeGuard guard={guard} />;
+  }
+  if (guard.kind === 'elsewhere') {
+    return <ElsewhereGuard guard={guard} />;
   }
   if (guard.kind === 'review') {
     return (

@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { UncommittedRing } from './diff-context-bar';
 import { useInfo } from '../../hooks/use-info';
-import { expectsPullRequest, useBaseBranchState, useBranches, useGitHubAuth, useGitHubPr, useGitStatus, useRecentCommits, useRepoMeta } from '../../hooks/use-repo-state';
+import { expectsPullRequest, useBaseBranchState, useBranches, useGitHubAuth, useGitHubPr, useGitStatus, useRecentCommits, useRepoMeta, useWorktrees } from '../../hooks/use-repo-state';
+import { openRepoAt, shortPath } from '../../features/welcome/recent-repos';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { openUrl } from '../../lib/tauri';
+import { gitHeldPrs, openUrl } from '../../lib/tauri';
 import { diffOptions } from '../../queries/diff';
 import { ReviewPopover, requestAskClaude } from '../../features/claude/review-form';
 import { agentMeta } from '../../features/claude/agents';
 import { usePullRequests } from '../../features/pr/pull-requests-dialog';
-import { checkoutPullRequest, openPrWorktree, openPullRequestIn, openViewedReview, reviewEnded, useMergeLeftoverReview, usePrWorkMode, useViewedPrs } from '../../features/pr/pr-checkout';
+import { checkoutPullRequest, openPrWorktree, openPullRequestIn, openViewedReview, reviewEnded, useMergeLeftoverReview, usePrWorkMode, folderName, uncommittedFileCount, useViewedPrs } from '../../features/pr/pr-checkout';
 import { prViewRefFor, viewedPrNumber } from '../../lib/pr-ref';
 import { WorkingBadge } from '../ui/working-badge';
 import { BranchSwitcher } from '../../features/pr/branch-switcher';
@@ -50,6 +52,23 @@ import { sameView } from '../../features/claude/conversation';
 
 interface DashboardProps {
   onNavigate: (ref: string) => void;
+}
+
+function HeldWorktreeTag(props: { path: string }) {
+  const { data } = useQuery({ queryKey: ['uncommitted-at', props.path], queryFn: () => uncommittedFileCount(props.path), staleTime: 15_000, retry: false });
+  const changes = data ?? 0;
+  const title = `Checked out in ${shortPath(props.path)}${changes > 0 ? `, with ${changes} uncommitted file${changes === 1 ? '' : 's'}` : ''}`;
+
+  return (
+    <span className="shrink-0 min-w-0 max-w-[45%] inline-flex items-center gap-1 px-1.5 rounded-full bg-fill text-[10px] font-medium text-text-secondary" title={title}>
+      <span className="truncate">In {folderName(props.path)}</span>
+      {changes > 0 && (
+        <span className="shrink-0 inline-flex items-center gap-1 text-modified">
+          · <UncommittedRing /> {changes} uncommitted
+        </span>
+      )}
+    </span>
+  );
 }
 
 function ComparePopover(props: { onNavigate: (ref: string) => void; defaultBase: string | null; label?: string; className?: string }) {
@@ -291,6 +310,12 @@ export function Dashboard(props: DashboardProps) {
   const worktreeStatuses = useTaskStatuses(worktrees);
   const unsavedWorktrees = useUnsavedWorktrees(worktrees, worktreeStatuses);
   const { mode: workMode } = usePrWorkMode();
+  const { data: gitTrees } = useWorktrees();
+  const heldBy = (number: number) => heldPrs?.find((item) => item.number === number)?.path ?? null;
+  const heldActions = (path: string, number: number, stayOn?: string) => [
+    { label: `Open ${folderName(path)}`, title: shortPath(path), icon: <FolderSimpleIcon size="sm" />, separated: true, onSelect: () => void openRepoAt(path, nav.navigate) },
+    { label: 'Check out here…', title: 'Move the PR’s branch to this folder', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${number}`, nav, stayOn) },
+  ];
   const workActions = (number: number, stayOn?: string) => {
     const worktree = { label: 'Open in worktree', title: 'Edit in a separate folder; your branch stays as it is', icon: <FolderSimpleIcon size="sm" />, onSelect: () => void openPrWorktree(nav.repoPath, number, nav) };
     const checkout = { label: 'Check out', title: 'Switch this folder to the PR’s branch to edit it', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${number}`, nav, stayOn) };
@@ -330,6 +355,15 @@ export function Dashboard(props: DashboardProps) {
   const branchDiff = useDiffSummary(branchRef);
   const prs = usePullRequests(hasRemote && !!auth?.authenticated);
   const prsLoading = hasRemote && !!auth?.authenticated && prs.isPending && !prs.isError;
+  const prHeads = (prs.data ?? []).map((pr) => ({ number: pr.number, headRef: pr.headRef, headRepo: pr.headRepo }));
+  const otherTrees = (gitTrees ?? []).filter((tree) => !tree.isCurrent && tree.branch);
+  const { data: heldPrs } = useQuery({
+    queryKey: ['held-prs', nav.repoPath, otherTrees.map((tree) => `${tree.path}:${tree.branch}`).join('|'), prHeads.map((head) => `${head.number}:${head.headRepo}:${head.headRef}`).join('|')],
+    queryFn: () => gitHeldPrs(nav.repoPath, prHeads),
+    enabled: otherTrees.length > 0 && prHeads.length > 0,
+    staleTime: 30_000,
+    retry: false,
+  });
   const viewedQuery = useViewedPrs(nav.repoPath, hasRemote, true);
   useMergeLeftoverReview(nav.repoPath, viewedQuery.data, details?.prNumber ?? null);
   const viewedReviews = (viewedQuery.data ?? []).filter((pr) => pr.number !== details?.prNumber);
@@ -639,6 +673,7 @@ export function Dashboard(props: DashboardProps) {
                       })}
                       {openReviews.map((pr) => {
                         const ref = reviewRef(pr);
+                        const held = heldBy(pr.number);
                         const comments = ref ? threadGroups.get(ref)?.count ?? 0 : 0;
                         const working = ref ? verbOn(ref) : null;
                         const live = prs.data?.find((item) => item.number === pr.number);
@@ -653,6 +688,7 @@ export function Dashboard(props: DashboardProps) {
                                 {pr.author && <><span aria-hidden>·</span><span className="truncate">{pr.author}</span></>}
                                 {comments > 0 && <OpenComments count={comments} />}
                                 {comments === 0 && live?.updatedAt && <><span aria-hidden>·</span><span className="shrink-0">updated {relative(live.updatedAt)}</span></>}
+                                {held && <HeldWorktreeTag path={held} />}
                                 {live?.isDraft && <span className="shrink-0 px-1.5 rounded-full bg-fill text-[10px] font-medium text-text-secondary">Draft</span>}
                                 {live?.reviewDecision === 'REVIEW_REQUIRED' && <span className="shrink-0 px-1.5 rounded-full bg-modified/12 text-[10px] font-medium text-modified">Review required</span>}
                                 {live?.checks && <span className={cn('shrink-0 w-1.5 h-1.5 rounded-full', live.checks === 'SUCCESS' ? 'bg-added' : live.checks === 'FAILURE' || live.checks === 'ERROR' ? 'bg-deleted' : 'bg-modified')} title={`Checks: ${live.checks.toLowerCase()}`} />}
@@ -668,7 +704,7 @@ export function Dashboard(props: DashboardProps) {
                             onClick={() => void openViewedReview(nav.repoPath, pr, nav)}
                             actions={[
                               ...(ref ? [{ label: 'Review changes', icon: <SparkleIcon size="sm" className="text-claude" />, onSelect: () => askClaudeFor(ref) }] : []),
-                              ...workActions(pr.number, ref ?? undefined),
+                              ...(held ? heldActions(held, pr.number, ref ?? undefined) : workActions(pr.number, ref ?? undefined)),
                               ...(pr.url ? [githubAction(pr.url)] : []),
                             ]}
                           />
@@ -683,31 +719,35 @@ export function Dashboard(props: DashboardProps) {
                         />
                       )}
                       {Array.from({ length: prPlaceholderRows }, (_, index) => <ListRowSkeleton key={`pr-skeleton-${index}`} index={index} />)}
-                      {otherPrs.map((pr) => (
-                        <ListRow
-                          key={`pr-${pr.number}`}
-                          icon={<GitPullRequestIcon size="sm" className={pr.isDraft ? 'text-text-muted' : 'text-added'} />}
-                          title={pr.title}
-                          meta={
-                            <>
-                              <span className="tabular-nums">#{pr.number}</span>
-                              <span aria-hidden>·</span>
-                              <span className="truncate">{pr.author}</span>
-                              {pr.updatedAt && <><span aria-hidden>·</span><span className="shrink-0">updated {relative(pr.updatedAt)}</span></>}
-                              {pr.isDraft && <span className="shrink-0 px-1.5 rounded-full bg-fill text-[10px] font-medium text-text-secondary">Draft</span>}
-                              {pr.reviewDecision === 'REVIEW_REQUIRED' && <span className="shrink-0 px-1.5 rounded-full bg-modified/12 text-[10px] font-medium text-modified">Review required</span>}
-                              {pr.checks && <span className={cn('shrink-0 w-1.5 h-1.5 rounded-full', pr.checks === 'SUCCESS' ? 'bg-added' : pr.checks === 'FAILURE' || pr.checks === 'ERROR' ? 'bg-deleted' : 'bg-modified')} title={`Checks: ${pr.checks.toLowerCase()}`} />}
-                            </>
-                          }
-                          stats={<StatCell additions={pr.additions} deletions={pr.deletions} bar={<DiffStatBar additions={pr.additions} deletions={pr.deletions} />} />}
-                          tooltip="Open read-only"
-                          onClick={() => void openPullRequestIn(nav.repoPath, `#${pr.number}`, nav)}
-                          actions={[
-                            ...workActions(pr.number),
-                            githubAction(pr.url),
-                          ]}
-                        />
-                      ))}
+                      {otherPrs.map((pr) => {
+                        const held = heldBy(pr.number);
+                        return (
+                          <ListRow
+                            key={`pr-${pr.number}`}
+                            icon={<GitPullRequestIcon size="sm" className={pr.isDraft ? 'text-text-muted' : 'text-added'} />}
+                            title={pr.title}
+                            meta={
+                              <>
+                                <span className="tabular-nums">#{pr.number}</span>
+                                <span aria-hidden>·</span>
+                                <span className="truncate">{pr.author}</span>
+                                {pr.updatedAt && <><span aria-hidden>·</span><span className="shrink-0">updated {relative(pr.updatedAt)}</span></>}
+                                {held && <HeldWorktreeTag path={held} />}
+                                {pr.isDraft && <span className="shrink-0 px-1.5 rounded-full bg-fill text-[10px] font-medium text-text-secondary">Draft</span>}
+                                {pr.reviewDecision === 'REVIEW_REQUIRED' && <span className="shrink-0 px-1.5 rounded-full bg-modified/12 text-[10px] font-medium text-modified">Review required</span>}
+                                {pr.checks && <span className={cn('shrink-0 w-1.5 h-1.5 rounded-full', pr.checks === 'SUCCESS' ? 'bg-added' : pr.checks === 'FAILURE' || pr.checks === 'ERROR' ? 'bg-deleted' : 'bg-modified')} title={`Checks: ${pr.checks.toLowerCase()}`} />}
+                              </>
+                            }
+                            stats={<StatCell additions={pr.additions} deletions={pr.deletions} bar={<DiffStatBar additions={pr.additions} deletions={pr.deletions} />} />}
+                            tooltip="Open read-only"
+                            onClick={() => void openPullRequestIn(nav.repoPath, `#${pr.number}`, nav)}
+                            actions={[
+                              ...(held ? heldActions(held, pr.number) : workActions(pr.number)),
+                              githubAction(pr.url),
+                            ]}
+                          />
+                        );
+                      })}
                     </ul>
                   </Panel>
                 )}

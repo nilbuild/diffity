@@ -628,7 +628,7 @@ impl GithubService {
         let branch = pr_branch(repo_path, &remote_name, &slug, &pr, number).await?;
         let worktrees = git::list_worktrees(Path::new(repo_path))?;
         if let Some(tree) = worktrees.iter().find(|tree| !tree.is_current && tree.branch.as_deref() == Some(branch.local.as_str())) {
-            return Err(AppError::new("in_worktree", tree.path.clone()));
+            return Err(AppError::new("in_worktree", tree.path.clone()).with_detail(branch.local.clone()));
         }
         // Already on the PR's branch (e.g. its own worktree): keep local work, only fast-forward when that applies
         // cleanly. A copy that can't fast-forward (a rebased PR) is flagged in the PR view, see `update_pr_branch`.
@@ -710,6 +710,23 @@ impl GithubService {
 
     pub async fn stash_restore(&self, repo_path: &str, sha: &str) -> Result<()> {
         gitcli::stash_restore(repo_path, sha).await
+    }
+
+    /// The PRs among `heads` whose local branch is checked out in another worktree, and where.
+    pub async fn held_prs(&self, repo_path: &str, heads: Vec<PrHead>) -> Result<Vec<HeldPr>> {
+        let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
+        let trees: Vec<_> = git::list_worktrees(Path::new(repo_path))?.into_iter().filter(|tree| !tree.is_current).collect();
+        let mut held = Vec::new();
+        if trees.is_empty() {
+            return Ok(held);
+        }
+        for head in heads {
+            let branch = local_pr_branch(repo_path, &remote_name, &slug, head.head_repo.as_deref(), &head.head_ref, head.number).await?;
+            if let Some(tree) = trees.iter().find(|tree| tree.branch.as_deref() == Some(branch.local.as_str())) {
+                held.push(HeldPr { number: head.number, path: tree.path.clone(), branch: branch.local });
+            }
+        }
+        Ok(held)
     }
 
     pub async fn checkout(&self, repo_path: &str, target: &str) -> Result<()> {
@@ -1392,17 +1409,21 @@ struct PrBranch {
 /// and no local branch of that name tracks something else (your own `main`, another fork's `fix`); otherwise
 /// `pr-<n>`, checked out from `pull/<n>/head`.
 async fn pr_branch(repo_path: &str, remote_name: &str, slug: &RepoSlug, pr: &PrNode, number: u64) -> Result<PrBranch> {
+    local_pr_branch(repo_path, remote_name, slug, pr.head_repo_full_name(), &pr.head_ref_name, number).await
+}
+
+async fn local_pr_branch(repo_path: &str, remote_name: &str, slug: &RepoSlug, head_repo: Option<&str>, head_ref: &str, number: u64) -> Result<PrBranch> {
     let full = slug.full_name();
-    let same_repo = pr.head_repo_full_name().is_some_and(|name| name.eq_ignore_ascii_case(&full));
+    let same_repo = head_repo.is_some_and(|name| name.eq_ignore_ascii_case(&full));
     let remote = if same_repo {
         Some(remote_name.to_string())
     } else {
-        match pr.head_repo_full_name().and_then(|name| remote::parse_remote_url(&format!("https://github.com/{name}"))) {
+        match head_repo.and_then(|name| remote::parse_remote_url(&format!("https://github.com/{name}"))) {
             Some(head_slug) => gitcli::remote_for(repo_path, &head_slug).await?,
             None => None,
         }
     };
-    let head = pr.head_ref_name.clone();
+    let head = head_ref.to_string();
     let head_remote = match remote {
         Some(remote) => match gitcli::upstream_of(repo_path, &head).await? {
             Some((tracked, merge)) if tracked != remote || merge != format!("refs/heads/{head}") => None,

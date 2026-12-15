@@ -460,6 +460,8 @@ pub fn run() {
             commands::github::update_pr_branch,
             commands::github::git_stash_push,
             commands::github::git_stash_restore,
+            commands::github::git_move_branch,
+            commands::github::git_held_prs,
             commands::github::git_checkout,
             commands::github::git_clone,
             commands::github::push_review,

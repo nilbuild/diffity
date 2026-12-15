@@ -479,6 +479,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   project_icon: () => null,
   take_open_requests: () => [],
   list_worktrees: () => [],
+  git_held_prs: () => [],
   list_viewed_prs: () => [],
   refresh_viewed_prs: () => [],
   quick_open_roots: () => ({ home: MOCK_HOME, roots: [`${MOCK_HOME}/code`, `${MOCK_HOME}/work`] }),

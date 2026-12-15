@@ -6,9 +6,10 @@ import { create } from 'zustand';
 import * as tauri from '../../lib/tauri';
 import { toGitHubDetails } from '../../lib/api';
 import { queryClient } from '../../lib/query-client';
+import { repoBase } from '../../hooks/use-repo';
 import { repoInfoOptions } from '../../queries/info';
 import { openSettingsAt } from '../../lib/ui-store';
-import type { GitStatus, PullRequest, PullResult, StashResult, Task, ViewedPr } from '../../lib/types';
+import type { BranchMove, GitStatus, PullRequest, PullResult, RepoInfo, StashResult, Task, ViewedPr } from '../../lib/types';
 import { prBaseFor, prRefFor, prViewRefFor, viewedPrNumber } from '../../lib/pr-ref';
 import { openRepoAt } from '../welcome/recent-repos';
 import { runsOnCheckout, stopRun, useClaude } from '../claude/claude-runner';
@@ -34,6 +35,7 @@ export type CheckoutGuard =
   | { kind: 'branch'; repoPath: string; branch: string; status: GitStatus }
   | { kind: 'review'; repoPath: string; number: number; proceed: () => void }
   | { kind: 'worktree'; repoPath: string; input: string; number: number; task: Task; stayOn?: string }
+  | { kind: 'elsewhere'; repoPath: string; input: string; number: number; path: string; branch: string; changes: number; agents: boolean; stayOn?: string }
   | { kind: 'agents'; repoPath: string; target: string; count: number; queued: number; editing: boolean; proceed: () => void };
 
 /** What opening a pull request is doing, shown in place of the diff of the repository it runs in. */
@@ -49,9 +51,10 @@ interface CheckoutState {
   guard: CheckoutGuard | null;
   busy: string | null;
   progress: CheckoutProgress | null;
+  moving: boolean;
 }
 
-export const useCheckoutState = create<CheckoutState>(() => ({ guard: null, busy: null, progress: null }));
+export const useCheckoutState = create<CheckoutState>(() => ({ guard: null, busy: null, progress: null, moving: false }));
 
 function shownRef(pathname: string, search: string): string | null {
   if (!pathname.endsWith('/diff')) {
@@ -91,6 +94,9 @@ export function settleOpening(pathname: string, search: string) {
 }
 
 export function dismissGuard() {
+  if (useCheckoutState.getState().moving) {
+    return;
+  }
   useCheckoutState.setState({ guard: null });
 }
 
@@ -332,10 +338,44 @@ async function liveWorktree(repoPath: string, number: number): Promise<Task | nu
   return tasks.find((task) => isPrTask(task) && task.prNumber === number && task.repoPath === parent && !task.archivedAt) ?? null;
 }
 
-async function prWorktreeAt(path: string): Promise<Task | null> {
-  const tasks = await queryClient.fetchQuery({ queryKey: TASKS_KEY, queryFn: () => tauri.listTasks(null), staleTime: 0 }).catch(() => [] as Task[]);
+/** The active task whose worktree is `path`; `null` when the task list can't be read, so callers don't take it over. */
+async function worktreeOwner(path: string): Promise<{ task: Task | null } | null> {
+  const tasks = await queryClient.fetchQuery({ queryKey: TASKS_KEY, queryFn: () => tauri.listTasks(null), staleTime: 0 }).catch(() => null);
+  if (!tasks) {
+    return null;
+  }
   const clean = (value: string) => value.replace(/\/+$/, '');
-  return tasks.find((task) => isPrTask(task) && !task.archivedAt && clean(task.path) === clean(path)) ?? null;
+  return { task: tasks.find((task) => !task.archivedAt && clean(task.path) === clean(path)) ?? null };
+}
+
+/** After the PR's branch is checked out here: adopts its read-only review, keeps the way back and opens it. */
+async function landPr(
+  repoPath: string,
+  pr: PullRequest,
+  repo: RepoInfo,
+  existing: ReturnPoint | null,
+  nav: PrNav,
+  stayOn: string | undefined,
+  id: string | number,
+): Promise<string | null> {
+  forgetBranchViews();
+  const adopted = !reviewRunning(repoPath, pr.number) && (await tauri.adoptViewedPr(repoPath, pr.number).catch(() => false));
+  const landed = await tauri.gitStatus(repoPath).catch(() => null);
+  const keep = existing?.prBranch && existing.prBranch === repo.branch ? { ...existing } : null;
+  const point: ReturnPoint = keep ?? { branch: repo.branch, sha: repo.headSha, stash: null, prNumber: pr.number };
+  point.prNumber = pr.number;
+  point.prBranch = landed?.branch ?? null;
+  await saveReturnPoint(repoPath, point);
+  queryClient.setQueryData(['github-details', landed?.branch ?? null], toGitHubDetails(pr));
+  queryClient.invalidateQueries();
+  toast.loading(`Pulling review comments for #${pr.number}…`, { id });
+  useCheckoutState.setState({ progress: { repoPath, title: `Opening pull request #${pr.number}`, step: 'Pulling review comments…' } });
+  const target = stayOn && !(adopted && viewedPrNumber(stayOn) === pr.number) ? stayOn : prRefFor(pr);
+  const pulled = await pullPrComments(repoPath, pr, target).catch((error) => `Could not pull review comments: ${tauri.errorMessage(error)}`);
+  await queryClient.fetchQuery({ ...repoInfoOptions(target), staleTime: 0 }).catch(() => null);
+  openWhenShown(target);
+  nav.toDiff(target);
+  return pulled;
 }
 
 async function goToWorktree(task: Task, nav: PrNav): Promise<void> {
@@ -494,18 +534,18 @@ export async function closeReview(repoPath: string, number: number, onClosed?: (
  * Checks out a PR in `repoPath`, or opens the worktree that already has its branch checked out. `stayOn` keeps the
  * diff on that view afterwards; a viewed PR's review moves onto the branch and opens there.
  */
-export async function checkoutPullRequest(repoPath: string, input: string, nav: PrNav, stayOn?: string) {
+export async function checkoutPullRequest(repoPath: string, input: string, nav: PrNav, stayOn?: string): Promise<boolean> {
   const label = labelFor(input);
   const before = await tauri.gitStatus(repoPath).catch(() => null);
   if (before && hasTrackedChanges(before)) {
     useCheckoutState.setState({ guard: { kind: 'checkout', repoPath, input, label, status: before, viewing: !!stayOn } });
-    return;
+    return false;
   }
   if (agentsInTheWay(repoPath, `pull request ${label}`, () => void checkoutPullRequest(repoPath, input, nav, stayOn))) {
-    return;
+    return false;
   }
   if (!(await signedIn('check out'))) {
-    return;
+    return false;
   }
   const title = `Opening pull request ${label}`;
   useCheckoutState.setState({ guard: null, busy: label, progress: { repoPath, title, step: 'Checking out its branch…' } });
@@ -514,46 +554,169 @@ export async function checkoutPullRequest(repoPath: string, input: string, nav: 
     const existing = await loadReturnPoint(repoPath);
     const repo = await tauri.openRepo(repoPath);
     const pr = await tauri.checkoutPr(repoPath, input);
-    forgetBranchViews();
-    const adopted = !reviewRunning(repoPath, pr.number) && (await tauri.adoptViewedPr(repoPath, pr.number).catch(() => false));
-    const landed = await tauri.gitStatus(repoPath).catch(() => null);
-    const keep = existing?.prBranch && existing.prBranch === repo.branch ? existing : null;
-    const point: ReturnPoint = keep ?? { branch: repo.branch, sha: repo.headSha, stash: null, prNumber: pr.number };
-    point.prNumber = pr.number;
-    point.prBranch = landed?.branch ?? null;
-    await saveReturnPoint(repoPath, point);
-    queryClient.setQueryData(['github-details', landed?.branch ?? null], toGitHubDetails(pr));
-    queryClient.invalidateQueries();
-    toast.loading(`Pulling review comments for #${pr.number}…`, { id });
-    useCheckoutState.setState({ progress: { repoPath, title: `Opening pull request #${pr.number}`, step: 'Pulling review comments…' } });
-    const target = stayOn && !(adopted && viewedPrNumber(stayOn) === pr.number) ? stayOn : prRefFor(pr);
-    const pulled = await pullPrComments(repoPath, pr, target).catch((error) => `Could not pull review comments: ${tauri.errorMessage(error)}`);
-    await queryClient.fetchQuery({ ...repoInfoOptions(target), staleTime: 0 }).catch(() => null);
-    openWhenShown(target);
-    nav.toDiff(target);
+    const pulled = await landPr(repoPath, pr, repo, existing, nav, stayOn, id);
     toast.success(`Checked out #${pr.number}`, { id, description: pulled ? `${pulled}.` : undefined });
+    return true;
   } catch (error) {
     if (tauri.isAppError(error) && error.code === 'dirty') {
       toast.dismiss(id);
       const fresh = await tauri.gitStatus(repoPath);
       useCheckoutState.setState({ guard: { kind: 'checkout', repoPath, input, label, status: fresh, viewing: !!stayOn } });
-      return;
+      return false;
     }
     if (tauri.isAppError(error) && error.code === 'in_worktree') {
-      const held = await prWorktreeAt(error.message);
-      if (held) {
-        toast.dismiss(id);
-        useCheckoutState.setState({ guard: { kind: 'worktree', repoPath, input, number: held.prNumber ?? prNumberOf(label) ?? 0, task: held, stayOn } });
-        return;
+      const owner = await worktreeOwner(error.message);
+      if (!owner) {
+        toast.error(`Could not check out ${label}`, { id, description: `Its branch is checked out in ${error.message}.` });
+        return false;
       }
-      toast.info(`Opening the worktree of ${label}`, { id });
-      void openRepoAt(error.message, nav.navigate, { extra: { pr: input } });
-      return;
+      const task = owner.task;
+      if (task && isPrTask(task)) {
+        toast.dismiss(id);
+        useCheckoutState.setState({ guard: { kind: 'worktree', repoPath, input, number: task.prNumber ?? prNumberOf(label) ?? 0, task, stayOn } });
+        return false;
+      }
+      if (task) {
+        toast.info(`${label} is open in the task “${task.title}”`, { id, description: 'Its branch belongs to that task, so it stays there.' });
+        await openTask(task, nav.navigate);
+        return false;
+      }
+      toast.dismiss(id);
+      stopOpening();
+      return takeFromWorktree(repoPath, input, error.message, error.detail ?? null, nav, stayOn);
     }
     toast.error(`Could not check out ${label}`, { id, description: tauri.errorMessage(error) });
+    return false;
   } finally {
     stopOpening();
   }
+}
+
+export function folderName(path: string): string {
+  return path.replace(/\/+$/, '').split('/').pop() || path;
+}
+
+export function plural(count: number, word: string): string {
+  return `${count} ${word}${count === 1 ? '' : 's'}`;
+}
+
+export async function uncommittedFileCount(path: string): Promise<number> {
+  const files = await tauri.repoOverview(path, true);
+  return files.length;
+}
+
+/** The branch of PR `input` is checked out in `path`, another worktree: moves it here when that is safe, else asks. */
+async function takeFromWorktree(repoPath: string, input: string, path: string, branch: string | null, nav: PrNav, stayOn?: string): Promise<boolean> {
+  const label = labelFor(input);
+  const other = await tauri.gitStatus(path).catch(() => null);
+  if (!other?.branch) {
+    toast.error(`Could not check out ${label}`, { description: `Its branch is checked out in ${path}.` });
+    return false;
+  }
+  if (branch && other.branch !== branch) {
+    toast.error(`Could not check out ${label}`, { description: `${folderName(path)} just switched branches. Try again.` });
+    return false;
+  }
+  const changes = await uncommittedFileCount(path).catch(() => (other.dirty ? 1 : 0));
+  const agents = runsOnCheckout(path).length > 0;
+  if (changes > 0 || other.dirty || agents) {
+    useCheckoutState.setState({ guard: { kind: 'elsewhere', repoPath, input, number: prNumberOf(label) ?? 0, path, branch: other.branch, changes, agents, stayOn } });
+    return false;
+  }
+  return moveBranchHere(repoPath, input, path, other.branch, false, nav, stayOn);
+}
+
+async function moveBranchBack(repoPath: string, path: string, branch: string, previous: string, point: ReturnPoint | null, nav: PrNav) {
+  const name = folderName(path);
+  try {
+    await tauri.gitMoveBranch(repoPath, path, branch, false, '');
+  } catch (error) {
+    toast.error(`Could not give ${branch} back to ${name}`, { description: tauri.errorMessage(error) });
+    return;
+  }
+  try {
+    await tauri.gitCheckout(repoPath, previous);
+  } catch (error) {
+    toast.error(`${branch} is back in ${name}, but this folder couldn’t switch to ${previous}`, { description: `It has no branch checked out; run git switch ${previous}. ${tauri.errorMessage(error)}`, duration: Infinity });
+    return;
+  }
+  await saveReturnPoint(repoPath, point);
+  queryClient.invalidateQueries();
+  nav.navigate(`${repoBase(repoPath)}/overview`);
+  toast.success(`${branch} is back in ${name}`, { description: `This folder is on ${previous} again.` });
+}
+
+/**
+ * Moves `branch` from the worktree at `path` here as it is, local commits included, and with `carry` its uncommitted
+ * changes; then opens the PR. The backend refuses anything it would overwrite and puts things back on failure.
+ */
+export async function moveBranchHere(repoPath: string, input: string, path: string, branch: string, carry: boolean, nav: PrNav, stayOn?: string): Promise<boolean> {
+  const label = labelFor(input);
+  const name = folderName(path);
+  const here = await tauri.gitStatus(repoPath).catch(() => null);
+  if (!here) {
+    toast.error(`Could not check out ${label}`, { description: 'Could not read this folder’s status. Nothing was moved.' });
+    return false;
+  }
+  if (hasTrackedChanges(here)) {
+    useCheckoutState.setState({ guard: { kind: 'checkout', repoPath, input, label, status: here, viewing: !!stayOn } });
+    return false;
+  }
+  if (agentsInTheWay(repoPath, `pull request ${label}`, () => void moveBranchHere(repoPath, input, path, branch, carry, nav, stayOn))) {
+    return false;
+  }
+  const existing = await loadReturnPoint(repoPath).catch(() => null);
+  const repo = await tauri.openRepo(repoPath).catch(() => null);
+  if (!repo) {
+    toast.error(`Could not check out ${label}`, { description: 'Could not read this folder. Nothing was moved.' });
+    return false;
+  }
+  const stashLabel = `diffity: moved from ${name} at ${new Date().toLocaleString()}`;
+  let moved: BranchMove;
+  try {
+    moved = await tauri.gitMoveBranch(path, repoPath, branch, carry, stashLabel);
+  } catch (error) {
+    const stranded = tauri.isAppError(error) && (error.code === 'stash_kept' || error.code === 'detached');
+    toast.error(stranded ? `Could not move ${branch}; here is where things are` : `Could not move ${branch}`, {
+      description: tauri.errorMessage(error),
+      duration: stranded ? Infinity : undefined,
+    });
+    return false;
+  }
+  if (moved.unapplied) {
+    toast.error(`Moved ${branch} here; its changes are in git stash`, {
+      description: `Look for “${stashLabel}” in git stash list and apply it here. ${moved.unapplied}`,
+      duration: Infinity,
+    });
+  }
+  const id = toast.loading(`Opening ${label}…`);
+  const pr = await tauri.viewPr(repoPath, input).catch(() => null);
+  const pulled = pr ? await landPr(repoPath, pr, repo, existing, nav, stayOn, id).catch((error) => `Could not open the review: ${tauri.errorMessage(error)}`) : null;
+  stopOpening();
+  if (!pr) {
+    const keep = existing?.prBranch && existing.prBranch === repo.branch ? existing : null;
+    await saveReturnPoint(repoPath, { ...(keep ?? { branch: repo.branch, sha: repo.headSha, stash: null }), prNumber: prNumberOf(label) ?? 0, prBranch: branch }).catch(() => undefined);
+    queryClient.invalidateQueries();
+    nav.navigate(`${repoBase(repoPath)}/overview`);
+  }
+  if (moved.unapplied) {
+    toast.dismiss(id);
+    return true;
+  }
+  const after = `${name} no longer has a branch checked out (detached HEAD).`;
+  const notes = [
+    moved.carried ? `${after} Its changes moved here.` : `${after} Its files are unchanged.`,
+    pulled ? `${pulled}.` : '',
+    pr ? '' : `Could not load ${label} from GitHub; open it again once you're online.`,
+  ];
+  const previous = repo.branch;
+  toast.success(moved.carried ? `Moved ${branch} and its changes here` : `Moved ${branch} here`, {
+    id,
+    description: notes.filter(Boolean).join(' '),
+    duration: 10_000,
+    action: !moved.carried && previous ? { label: 'Undo', onClick: () => void moveBranchBack(repoPath, path, branch, previous, existing, nav) } : undefined,
+  });
+  return true;
 }
 
 export function prNumberOf(label: string): number | null {

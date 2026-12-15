@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub struct AppError {
     pub code: String,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 pub type Result<T, E = AppError> = std::result::Result<T, E>;
@@ -15,7 +17,13 @@ impl AppError {
         Self {
             code: code.into(),
             message: message.into(),
+            detail: None,
         }
+    }
+
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
     }
 
     pub fn not_implemented() -> Self {

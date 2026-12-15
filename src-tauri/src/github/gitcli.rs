@@ -187,6 +187,197 @@ pub async fn stash_restore(repo: &str, sha: &str) -> Result<()> {
     Ok(())
 }
 
+fn holds_only_tracked(target: &std::path::Path, folder: &str, tracked: &std::collections::HashSet<&str>) -> bool {
+    let Ok(entries) = std::fs::read_dir(target.join(folder)) else {
+        return false;
+    };
+    let mut any = false;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return false;
+        };
+        let path = format!("{folder}/{}", entry.file_name().to_string_lossy());
+        let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
+        let kept = if is_dir { holds_only_tracked(target, &path, tracked) } else { tracked.contains(path.as_str()) };
+        if !kept {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+fn untracked_obstruction(target: &std::path::Path, tracked: &std::collections::HashSet<&str>, path: &str) -> bool {
+    if !tracked.contains(path) {
+        if let Ok(meta) = target.join(path).symlink_metadata() {
+            if !meta.is_dir() || !holds_only_tracked(target, path, tracked) {
+                return true;
+            }
+        }
+    }
+    let mut prefix = String::new();
+    for part in path.split('/').collect::<Vec<_>>().split_last().map(|(_, dirs)| dirs.to_vec()).unwrap_or_default() {
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+        let meta = target.join(&prefix).symlink_metadata();
+        if meta.map(|m| !m.is_dir()).unwrap_or(false) && !tracked.contains(prefix.as_str()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Files that moving `branch` with its changes from the worktree at `from` to `to` would write, but that `to` already
+/// has outside git (untracked or ignored, like `.env`, or a file where a folder must go): they would clash or be lost.
+pub async fn move_collisions(from: &str, to: &str, branch: &str) -> Result<Vec<String>> {
+    let reference = format!("refs/heads/{branch}");
+    let incoming = [
+        run_ok(from, &["ls-tree", "-r", "--name-only", "-z", &reference]).await?,
+        run_ok(from, &["diff", "--cached", "--no-renames", "--name-only", "--diff-filter=A", "-z"]).await?,
+        run_ok(from, &["ls-files", "--others", "--exclude-standard", "-z"]).await?,
+    ];
+    let tracked = run_ok(to, &["ls-files", "-z"]).await?;
+    let tracked: std::collections::HashSet<&str> = tracked.split('\0').filter(|p| !p.is_empty()).collect();
+    let target = std::path::Path::new(to);
+    let mut hits: Vec<String> = incoming
+        .iter()
+        .flat_map(|list| list.split('\0'))
+        .filter(|p| !p.is_empty() && untracked_obstruction(target, &tracked, p))
+        .map(str::to_string)
+        .collect();
+    hits.sort();
+    hits.dedup();
+    Ok(hits)
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchMove {
+    /// Uncommitted changes were brought along.
+    pub carried: bool,
+    /// The changes stayed in this stash entry, because applying them here failed (the reason).
+    pub unapplied: Option<String>,
+}
+
+async fn on_branch(repo: &str, branch: &str) -> bool {
+    let Ok(out) = run(repo, &["symbolic-ref", "--quiet", "HEAD"]).await else {
+        return false;
+    };
+    out.ok && out.output.trim() == format!("refs/heads/{branch}")
+}
+
+async fn has_uncommitted(repo: &str) -> Result<bool> {
+    Ok(!run_ok(repo, &["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"]).await?.trim().is_empty())
+}
+
+async fn operation_in_progress(repo: &str) -> Result<bool> {
+    for head in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"] {
+        if run(repo, &["rev-parse", "--quiet", "--verify", head]).await?.ok {
+            return Ok(true);
+        }
+    }
+    let dirs = run_ok(repo, &["rev-parse", "--git-path", "rebase-merge", "--git-path", "rebase-apply"]).await?;
+    Ok(dirs.lines().any(|dir| std::path::Path::new(repo).join(dir.trim()).exists()))
+}
+
+/// The stash entry whose message is `label` (unique per move), so a stash another worktree pushed meanwhile isn't taken.
+async fn own_stash(repo: &str, label: &str) -> Option<String> {
+    let out = run(repo, &["log", "-g", "--format=%H%x00%gs", "refs/stash"]).await.ok()?;
+    if !out.ok {
+        return None;
+    }
+    out.output
+        .lines()
+        .filter_map(|line| line.split_once('\0'))
+        .find(|(_, subject)| subject.ends_with(label))
+        .map(|(sha, _)| sha.to_string())
+}
+
+/// Puts `branch` back in `from` and restores `stash` there, after a failed move; says where things are if it can't.
+async fn put_back(from: &str, branch: &str, stash: Option<&str>, label: &str, reason: String) -> AppError {
+    let reattached = run(from, &["checkout", branch, "--"]).await.map(|out| out.ok).unwrap_or(false) && on_branch(from, branch).await;
+    let Some(sha) = stash else {
+        if reattached {
+            return AppError::new("git", format!("Nothing changed. {reason}"));
+        }
+        return AppError::new("detached", format!("{from} has no branch checked out; run git switch {branch} there. {reason}"));
+    };
+    if !reattached {
+        return AppError::new(
+            "stash_kept",
+            format!("Your changes are safe in git stash as “{label}”. {from} has no branch checked out: run git switch {branch} there, then apply the stash. {reason}"),
+        );
+    }
+    match stash_restore(from, sha).await {
+        Ok(()) => AppError::new("git", format!("Nothing changed. {reason}")),
+        Err(error) => AppError::new(
+            "stash_kept",
+            format!("Your changes are safe in git stash as “{label}”; apply it in {from}. {}", error.message),
+        ),
+    }
+}
+
+/// Moves local `branch` from the worktree at `from` to the one at `to`, as it is: nothing is fetched or reset. With
+/// `carry`, its uncommitted changes (untracked files included) come along, applied at the same commit so they can't
+/// conflict. Refuses when `to` has tracked changes or files the move would overwrite, or when `from` moved on.
+pub async fn move_branch(from: &str, to: &str, branch: &str, carry: bool, label: &str) -> Result<BranchMove> {
+    if branch.is_empty() || branch.starts_with('-') {
+        return Err(AppError::invalid("invalid branch name"));
+    }
+    let reference = format!("refs/heads/{branch}");
+    let sha = run_ok(from, &["rev-parse", "--verify", &format!("{reference}^{{commit}}")]).await?;
+    if !on_branch(from, branch).await {
+        return Err(AppError::new("changed", format!("{from} is no longer on {branch}. Nothing was moved.")));
+    }
+    ensure_clean(to, "moving a branch here").await?;
+    if operation_in_progress(from).await? {
+        return Err(AppError::new("changed", format!("{from} is in the middle of a merge, rebase or cherry-pick. Finish or abort it first.")));
+    }
+    let dirty = has_uncommitted(from).await?;
+    if dirty && !carry {
+        return Err(AppError::new("changed", format!("{from} has new uncommitted changes. Nothing was moved.")));
+    }
+    let clashes = move_collisions(from, to, branch).await?;
+    if !clashes.is_empty() {
+        let shown: Vec<&str> = clashes.iter().take(3).map(String::as_str).collect();
+        let more = if clashes.len() > 3 { "…" } else { "" };
+        return Err(AppError::new(
+            "collisions",
+            format!("Nothing was moved: {}{more} already exist here outside git (ignored files like .env count). Move or rename them first.", shown.join(", ")),
+        ));
+    }
+    let mut stash = None;
+    if dirty {
+        let before = stash_top(from).await?;
+        let pushed = run_ok(from, &["stash", "push", "--include-untracked", "-m", label]).await;
+        stash = own_stash(from, label).await.filter(|sha| Some(sha) != before.as_ref());
+        if let Err(error) = pushed {
+            if stash.is_some() {
+                return Err(put_back(from, branch, stash.as_deref(), label, error.message).await);
+            }
+            return Err(AppError::new("git", format!("Could not stash the changes. Nothing was moved. {}", error.message)));
+        }
+        if stash.is_none() || has_uncommitted(from).await? {
+            return Err(put_back(from, branch, stash.as_deref(), label, "Some changes could not be stashed (a submodule?), so nothing was moved.".into()).await);
+        }
+    }
+    if let Err(error) = run_ok(from, &["checkout", "--detach", sha.trim()]).await {
+        return Err(put_back(from, branch, stash.as_deref(), label, error.message).await);
+    }
+    if let Err(error) = run_ok(to, &["checkout", "--no-overwrite-ignore", branch, "--"]).await {
+        if !on_branch(to, branch).await {
+            return Err(put_back(from, branch, stash.as_deref(), label, error.message).await);
+        }
+    }
+    let Some(sha) = stash else {
+        return Ok(BranchMove { carried: false, unapplied: None });
+    };
+    let unapplied = stash_restore(to, &sha).await.err().map(|error| error.message);
+    Ok(BranchMove { carried: true, unapplied })
+}
+
 /// Switches to a local branch or commit; refuses when tracked files have uncommitted changes.
 pub async fn checkout(repo: &str, target: &str) -> Result<()> {
     let target = target.trim();
@@ -194,7 +385,7 @@ pub async fn checkout(repo: &str, target: &str) -> Result<()> {
         return Err(AppError::invalid("invalid branch name"));
     }
     ensure_clean(repo, "switching branches").await?;
-    run_ok(repo, &["checkout", target, "--"]).await?;
+    run_ok(repo, &["checkout", "--no-overwrite-ignore", target, "--"]).await?;
     Ok(())
 }
 
@@ -277,6 +468,112 @@ mod tests {
         git(dir.path(), &["commit", "-qm", "init"]);
         git(dir.path(), &["branch", "other"]);
         dir
+    }
+
+    #[tokio::test]
+    async fn move_collisions_lists_files_already_here() {
+        let dir = scratch();
+        let repo = dir.path().to_str().unwrap();
+        let other = dir.path().join("wt");
+        git(dir.path(), &["worktree", "add", "-q", other.to_str().unwrap(), "other"]);
+        std::fs::write(other.join("secret.env"), "theirs\n").unwrap();
+        git(&other, &["add", "secret.env"]);
+        git(&other, &["commit", "-qm", "track env"]);
+        std::fs::write(other.join("new.txt"), "n\n").unwrap();
+        std::fs::write(other.join("staged.txt"), "s\n").unwrap();
+        git(&other, &["add", "staged.txt"]);
+        std::fs::write(other.join("solo.txt"), "s\n").unwrap();
+        std::fs::write(dir.path().join(".git/info/exclude"), "secret.env\nstaged.txt\nwt/\n").unwrap();
+        std::fs::write(dir.path().join("secret.env"), "mine\n").unwrap();
+        std::fs::write(dir.path().join("staged.txt"), "mine\n").unwrap();
+        std::fs::write(dir.path().join("new.txt"), "mine\n").unwrap();
+        let hits = move_collisions(other.to_str().unwrap(), repo, "other").await.unwrap();
+        assert_eq!(hits, vec!["new.txt".to_string(), "secret.env".to_string(), "staged.txt".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn move_collisions_catch_renames_and_files_in_the_way_of_folders() {
+        let dir = scratch();
+        let repo = dir.path().to_str().unwrap();
+        let other = dir.path().join("wt");
+        git(dir.path(), &["worktree", "add", "-q", other.to_str().unwrap(), "other"]);
+        std::fs::create_dir(other.join("config")).unwrap();
+        std::fs::write(other.join("config/settings.json"), "{}\n").unwrap();
+        git(&other, &["add", "config"]);
+        git(&other, &["commit", "-qm", "config"]);
+        git(&other, &["mv", "a.txt", "renamed.env"]);
+        std::fs::write(dir.path().join(".git/info/exclude"), "config\nrenamed.env\nwt/\n").unwrap();
+        std::fs::write(dir.path().join("config"), "mine\n").unwrap();
+        std::fs::write(dir.path().join("renamed.env"), "mine\n").unwrap();
+        let hits = move_collisions(other.to_str().unwrap(), repo, "other").await.unwrap();
+        assert_eq!(hits, vec!["config/settings.json".to_string(), "renamed.env".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn move_collisions_allow_a_tracked_folder_the_branch_turns_into_a_file() {
+        let dir = scratch();
+        let repo = dir.path().to_str().unwrap();
+        std::fs::create_dir(dir.path().join("docs")).unwrap();
+        std::fs::write(dir.path().join("docs/a.md"), "a\n").unwrap();
+        git(dir.path(), &["add", "docs"]);
+        git(dir.path(), &["commit", "-qm", "docs"]);
+        let other = dir.path().join("wt");
+        std::fs::write(dir.path().join(".git/info/exclude"), "wt/\n").unwrap();
+        git(dir.path(), &["worktree", "add", "-q", "-b", "flat", other.to_str().unwrap()]);
+        git(&other, &["rm", "-rq", "docs"]);
+        std::fs::write(other.join("docs"), "flat\n").unwrap();
+        git(&other, &["add", "docs"]);
+        git(&other, &["commit", "-qm", "flat"]);
+        let from = other.to_str().unwrap();
+        std::fs::write(dir.path().join("docs/notes.local"), "mine\n").unwrap();
+        assert_eq!(move_collisions(from, repo, "flat").await.unwrap(), vec!["docs".to_string()]);
+        std::fs::remove_file(dir.path().join("docs/notes.local")).unwrap();
+        assert!(move_collisions(from, repo, "flat").await.unwrap().is_empty());
+        move_branch(from, repo, "flat", false, "").await.unwrap();
+        assert_eq!(std::fs::read_to_string(dir.path().join("docs")).unwrap(), "flat\n");
+    }
+
+    #[tokio::test]
+    async fn move_branch_carries_changes_and_ignores_a_same_named_tag() {
+        let dir = scratch();
+        let main = dir.path().to_str().unwrap();
+        let other = dir.path().join("wt");
+        std::fs::write(dir.path().join(".git/info/exclude"), "wt/\n").unwrap();
+        git(dir.path(), &["tag", "other"]);
+        git(dir.path(), &["worktree", "add", "-q", other.to_str().unwrap(), "other"]);
+        std::fs::write(other.join("b.txt"), "b\n").unwrap();
+        git(&other, &["add", "b.txt"]);
+        git(&other, &["commit", "-qm", "b"]);
+        std::fs::write(other.join("a.txt"), "edited\n").unwrap();
+        std::fs::write(other.join("staged.txt"), "s\n").unwrap();
+        git(&other, &["add", "staged.txt"]);
+        std::fs::write(other.join("new.txt"), "n\n").unwrap();
+        let from = other.to_str().unwrap();
+        let moved = move_branch(from, main, "other", true, "diffity: test").await.unwrap();
+        assert!(moved.carried);
+        assert_eq!(moved.unapplied, None);
+        assert!(on_branch(main, "other").await);
+        assert_eq!(current_branch(from).await.unwrap(), None);
+        assert!(dir.path().join("b.txt").exists());
+        assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "edited\n");
+        assert!(dir.path().join("new.txt").exists());
+        assert_eq!(run_ok(main, &["diff", "--cached", "--name-only"]).await.unwrap(), "staged.txt");
+        assert!(!has_uncommitted(from).await.unwrap());
+        assert_eq!(stash_top(main).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn move_branch_refuses_without_carry_when_changes_appeared() {
+        let dir = scratch();
+        let main = dir.path().to_str().unwrap();
+        let other = dir.path().join("wt");
+        std::fs::write(dir.path().join(".git/info/exclude"), "wt/\n").unwrap();
+        git(dir.path(), &["worktree", "add", "-q", other.to_str().unwrap(), "other"]);
+        std::fs::write(other.join("new.txt"), "n\n").unwrap();
+        let error = move_branch(other.to_str().unwrap(), main, "other", false, "x").await.unwrap_err();
+        assert_eq!(error.code, "changed");
+        assert_eq!(current_branch(main).await.unwrap().as_deref(), Some("main"));
+        assert!(other.join("new.txt").exists());
     }
 
     #[tokio::test]

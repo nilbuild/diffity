@@ -211,3 +211,19 @@ pub struct CreatedPr {
     pub number: i64,
     pub url: String,
 }
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrHead {
+    pub number: u64,
+    pub head_ref: String,
+    pub head_repo: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldPr {
+    pub number: u64,
+    pub path: String,
+    pub branch: String,
+}

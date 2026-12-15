@@ -40,6 +40,9 @@ import type {
   BinaryVersions,
   Guide,
   GitOpResult,
+  BranchMove,
+  HeldPr,
+  PrHead,
   GitStatus,
   GithubAuthStatus,
   NewThread,
@@ -147,7 +150,7 @@ export const openInTerminal = (path: string) => invoke<void>('open_in_terminal',
 export const openUrl = (url: string) => invoke<void>('open_link', { url });
 export const prWorktreePatch = (taskId: string) => invoke<string>('pr_worktree_patch', { taskId });
 export const gitStatus = (repoPath: string) => invoke<GitStatus>('git_status', { repoPath });
-export const repoOverview = (repoPath: string) => invoke<OverviewFile[]>('repo_overview', { repoPath });
+export const repoOverview = (repoPath: string, all?: boolean) => invoke<OverviewFile[]>('repo_overview', { repoPath, all });
 export const openInEditor = (repoPath: string, path: string, line?: number | null, editor?: string | null) =>
   invoke<void>('open_in_editor', { repoPath, path, line: line ?? null, editor: editor ?? null });
 export const reportIssue = () => invoke<void>('report_issue');
@@ -298,6 +301,8 @@ export const checkoutPr = (repoPath: string, urlOrNumber: string) =>
   invoke<PullRequest>('checkout_pr', { repoPath, urlOrNumber });
 export const updatePrBranch = (repoPath: string, prNumber: number, reset: boolean) =>
   invoke<void>('update_pr_branch', { repoPath, prNumber, reset });
+export const gitHeldPrs = (repoPath: string, heads: PrHead[]) => invoke<HeldPr[]>('git_held_prs', { repoPath, heads });
+export const gitMoveBranch = (from: string, to: string, branch: string, carry: boolean, label: string) => invoke<BranchMove>('git_move_branch', { from, to, branch, carry, label });
 export const gitStashRestore = (repoPath: string, sha: string) => invoke<void>('git_stash_restore', { repoPath, sha });
 export const gitCheckout = (repoPath: string, target: string) => invoke<void>('git_checkout', { repoPath, target });
 export const pushReview = (
