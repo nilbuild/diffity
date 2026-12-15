@@ -9,6 +9,7 @@ import { ContextMenu, MenuItem, MenuSeparator } from '../ui/popover';
 import { errorMessage, openInEditor } from '../../lib/api';
 import { useEditorName } from '../../hooks/use-editor-name';
 import { AgentReadingDot } from '../../features/claude/run-details';
+import { UncommittedMark } from '../diff/uncommitted-mark';
 import { chord } from '../../lib/shortcuts';
 import { useRepoNav } from '../../hooks/use-repo';
 
@@ -253,6 +254,7 @@ export function FileTreeRow(props: FileTreeRowProps) {
         <AgentReadingDot path={node.path} />
         <CommentCount count={threadCount} />
         {changedSinceViewed && <ChangedSinceViewedDot />}
+        {node.file && <UncommittedMark path={node.path} />}
         {reviewed && <span className="text-added text-[11px] shrink-0" title="Viewed">&#10003;</span>}
         {fileStatus && <StatusLetter status={fileStatus} />}
       </button>

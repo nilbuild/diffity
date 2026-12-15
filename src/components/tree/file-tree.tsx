@@ -13,6 +13,7 @@ import {
 import { ChangedSinceViewedDot, CommentCount, FileTreeRow, StatusLetter, TreeItemMenu } from './file-tree-item';
 import { getFilePath } from '../../lib/diff-utils';
 import { AgentReadingDot } from '../../features/claude/run-details';
+import { UncommittedMark } from '../diff/uncommitted-mark';
 import { cn } from '../../lib/cn';
 import { readViewState, useRestoredScroll, useViewState } from '../../lib/view-state';
 
@@ -213,6 +214,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
         <AgentReadingDot path={entry.path} />
         <CommentCount count={commentCountsByFile.get(entry.path) ?? 0} />
         {changedSinceViewed?.has(entry.path) && <ChangedSinceViewedDot />}
+        <UncommittedMark path={entry.path} />
         {isReviewed && <span className="text-added text-[11px] shrink-0" title="Viewed">&#10003;</span>}
         <StatusLetter status={entry.file.status} />
       </button>

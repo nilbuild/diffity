@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { create } from 'zustand';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import dayjs from 'dayjs';
@@ -94,6 +95,10 @@ function plural(count: number, word: string) {
 
 const NO_PATHS = new Set<string>();
 
+export function UncommittedRing() {
+  return <span className="shrink-0 size-[7px] rounded-full border-[1.5px] border-modified" aria-hidden />;
+}
+
 function uncommittedFilesOptions(signature: string) {
   return {
     queryKey: ['diff', 'uncommitted-files', signature],
@@ -112,7 +117,7 @@ function useUncommittedState(): { paths: Set<string> | null; settled: boolean; s
     placeholderData: (previous) => previous,
   });
   const { data } = filesQuery;
-  const paths = useMemo(() => (data ? new Set(data.files.map(getFilePath)) : null), [data]);
+  const paths = useMemo(() => (data ? new Set([...data.files.map(getFilePath), ...(data.hiddenFiles ?? [])]) : null), [data]);
   if (!status) {
     return { paths: null, settled: statusQuery.isError, signature };
   }
@@ -163,6 +168,35 @@ export function useUncommittedPathsReady(enabled: boolean) {
     ? client.fetchQuery(gitStatusOptions())
     : client.fetchQuery(uncommittedFilesOptions(signature));
   throw pending.catch(() => undefined);
+}
+
+interface ShownUncommitted {
+  ref: string | null;
+  paths: Set<string>;
+  all: boolean;
+}
+
+const NONE = new Set<string>();
+const useShownUncommitted = create<ShownUncommitted>(() => ({ ref: null, paths: NONE, all: false }));
+
+/** Records which files of the diff shown at `ref` have uncommitted changes, so file rows and the note read one set. */
+export function useTrackShownUncommitted(ref: string, diffPaths: Set<string>, uncommitted: Set<string> | null) {
+  useEffect(() => {
+    if (!isAllChangesRef(ref) || !uncommitted) {
+      useShownUncommitted.setState({ ref, paths: NONE, all: false });
+      return;
+    }
+    const paths = new Set([...diffPaths].filter((path) => uncommitted.has(path)));
+    useShownUncommitted.setState({ ref, paths, all: paths.size > 0 && paths.size === diffPaths.size });
+  }, [ref, diffPaths, uncommitted]);
+}
+
+export function useShownUncommittedState(ref: string | null): { paths: Set<string>; all: boolean } {
+  const state = useShownUncommitted();
+  if (!ref || state.ref !== ref) {
+    return { paths: NONE, all: false };
+  }
+  return state;
 }
 
 /** Files with uncommitted changes (a file both staged and edited counts once); 0 when the tree is clean. */
@@ -326,7 +360,7 @@ export function ChangesModeSwitch(props: { diffRef: string }) {
         {
           value: 'all',
           label: 'All changes',
-          icon: <span className="w-1.5 h-1.5 rounded-full bg-modified" aria-hidden />,
+          icon: <UncommittedRing />,
           title: `Commits on this branch plus ${count}`,
         },
         {
@@ -338,6 +372,38 @@ export function ChangesModeSwitch(props: { diffRef: string }) {
         },
       ]}
     />
+  );
+}
+
+function UncommittedNote(props: { diffRef: string }) {
+  const nav = useRepoNav();
+  const files = useUncommittedFiles();
+  const shown = useShownUncommittedState(props.diffRef);
+  const twin = uncommittedTwin(props.diffRef);
+
+  if (files === 0 || !twin) {
+    return null;
+  }
+  if (!isAllChangesRef(props.diffRef)) {
+    return (
+      <span className="shrink-0 text-text-muted">
+        ·{' '}
+        <button onClick={() => nav.toDiff(twin)} className="cursor-pointer underline decoration-dotted underline-offset-2 hover:text-text" title="Show All changes">
+          Uncommitted changes in {plural(files, 'file')} not shown
+        </button>
+      </span>
+    );
+  }
+  if (shown.paths.size === 0) {
+    return null;
+  }
+  if (shown.all) {
+    return <span className="shrink-0 inline-flex items-center gap-1.5">· <UncommittedRing /> Every file has uncommitted changes</span>;
+  }
+  return (
+    <span className="shrink-0 inline-flex items-center gap-1.5" title="Marked with a ring in the file list">
+      · <UncommittedRing /> {plural(shown.paths.size, 'uncommitted file')} included
+    </span>
   );
 }
 
@@ -431,6 +497,7 @@ export function DiffContextHeader(props: { diffRef: string }) {
           ? <>Every change after <code className="font-mono text-text">{base}</code>, up to <code className="font-mono text-text">{head}</code></>
           : <>Changes on <code className="font-mono text-text">{head}</code> since it split from <BasePicker diffRef={diffRef} base={base} /></>}
       </span>
+      <UncommittedNote diffRef={diffRef} />
     </div>
   );
 }

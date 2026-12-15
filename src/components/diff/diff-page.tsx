@@ -37,7 +37,7 @@ import { requestSendToClaude } from '../../features/claude/send-comments';
 import { openPrInbox } from '../../features/palette/quick-open';
 import { OtherViewThreads, OutsideThreads, threadsOutside } from '../comments/outside-threads';
 import { splitThreadsByView } from '../../lib/thread-views';
-import { useUncommittedPaths, useUncommittedPathsReady } from '../layout/diff-context-bar';
+import { useTrackShownUncommitted, useUncommittedPaths, useUncommittedPathsReady } from '../layout/diff-context-bar';
 import type { CommentThread, LineSelection } from '../comments/types';
 import { DiffBar, hiddenFilesLabel, SPLIT_NO_ROOM, SPLIT_NO_ROOM_HINT } from './view-options';
 import { ViewBar, ViewPicker } from '../layout/view-picker';
@@ -128,6 +128,7 @@ export function DiffPage(props: DiffPageProps) {
   const twin = uncommittedTwin(refParam);
   const uncommittedPaths = useUncommittedPaths();
   const diffPaths = useMemo(() => new Set(diff?.files.map(getFilePath) ?? []), [diff]);
+  useTrackShownUncommitted(refParam, diffPaths, uncommittedPaths);
   const { here: threads, elsewhere: otherViewThreads } = useMemo(
     () => (twin ? splitThreadsByView(allThreads, refParam, diffPaths, uncommittedPaths) : { here: allThreads, elsewhere: NO_THREADS }),
     [twin, allThreads, refParam, diffPaths, uncommittedPaths],
