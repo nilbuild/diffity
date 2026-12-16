@@ -147,10 +147,19 @@ function ButtonCluster(props: { side: Side; buttons: WindowButton[]; focused: bo
   );
 }
 
+function useDrawnMarker() {
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.setAttribute('data-window-controls', '');
+    return () => root.removeAttribute('data-window-controls');
+  }, []);
+}
+
 function WindowButtons() {
   const { focused, maximized } = useWindowState();
   const layout = useButtonLayout();
   useQuitShortcut();
+  useDrawnMarker();
 
   return (
     <>

@@ -1008,6 +1008,12 @@ tr.guide-line-focus.guide-range-top.guide-range-bottom > td:first-child {
 :root[data-window-controls-start] .window-top:not(.window-rail-frame .window-top) {
   padding-left: var(--window-controls-start);
 }
+:root[data-window-controls]:not([data-window-controls-start]) .window-rail-frame .window-columns > :first-child .window-top {
+  position: relative;
+  z-index: 30;
+  margin-left: calc(-1 * var(--rail-width, 52px));
+  padding-left: 0.5rem;
+}
 :root[data-window-controls-start] .window-rail-frame .window-columns > :first-child .window-top {
   padding-left: max(0.5rem, calc(var(--window-controls-start) - var(--rail-width, 52px)));
 }
