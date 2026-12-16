@@ -49,7 +49,8 @@ export function GuideDiagram(props: { guide: Guide }) {
       <div className="px-4 pb-1">
         <MermaidDiagram
           chart={chart}
-          frameClassName="max-h-[340px]"
+          frameClassName="overflow-x-auto justify-center-safe"
+          minScale={0.75}
           links={links}
           focus={focus}
           onLinkClick={(key) => {

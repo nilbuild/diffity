@@ -24,7 +24,9 @@ function initMermaid(mermaid: Mermaid, theme: 'light' | 'dark') {
     startOnLoad: false,
     theme: theme === 'dark' ? 'dark' : 'default',
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-    fontSize: 12,
+    // `fontSize` alone does not reach flowchart labels.
+    fontSize: 13,
+    themeVariables: { fontSize: '13px' },
     flowchart: { padding: 8 },
     securityLevel: 'strict',
   });
@@ -141,6 +143,8 @@ interface MermaidDiagramProps {
   /** Node ids and `from->to` arrow keys that open something on click. */
   links?: Set<string>;
   onLinkClick?: (key: string) => void;
+  /** Scrolls sideways instead of shrinking the diagram below this share of its natural size. */
+  minScale?: number;
   /** Lights up one step of a walkthrough and dims the rest. */
   focus?: DiagramFocus | null;
 }
@@ -204,6 +208,13 @@ export function MermaidDiagram(props: MermaidDiagramProps) {
     };
   }, [props.chart, theme, linkKey]);
 
+  useLayoutEffect(() => {
+    const svg = containerRef.current?.querySelector('svg');
+    if (svg && props.minScale) {
+      svg.style.minWidth = `${Math.round(svg.viewBox.baseVal.width * props.minScale)}px`;
+    }
+  }, [svgContent, props.minScale]);
+
   useEffect(() => {
     if (containerRef.current && svgContent) {
       applyFocus(containerRef.current, focus);
@@ -211,6 +222,8 @@ export function MermaidDiagram(props: MermaidDiagramProps) {
   }, [svgContent, focus]);
 
   const linked = !!onLinkClick && !!links && links.size > 0;
+  // A cover over the diagram would take its clicks, or its sideways scrolling.
+  const cornerButton = linked || !!props.minScale;
   const handleNodeClick = (event: React.MouseEvent | React.KeyboardEvent, inDialog: boolean) => {
     if (!linked) {
       return;
@@ -251,7 +264,7 @@ export function MermaidDiagram(props: MermaidDiagramProps) {
           onKeyDown={(event) => handleNodeClick(event, false)}
           className={`mermaid-links flex justify-center overflow-hidden [&_svg]:max-w-full ${props.frameClassName ?? 'max-h-[200px]'}`}
         />
-        {svgContent && linked && (
+        {svgContent && cornerButton && (
           <button
             onClick={openDialog}
             className="absolute top-1 right-1 px-2 py-1 text-[11px] font-medium rounded-md bg-bg border border-border text-text-secondary hover:text-text opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
@@ -259,7 +272,7 @@ export function MermaidDiagram(props: MermaidDiagramProps) {
             View full diagram
           </button>
         )}
-        {svgContent && !linked && (
+        {svgContent && !cornerButton && (
           <button
             onClick={openDialog}
             className="absolute inset-0 flex items-end justify-center bg-gradient-to-t from-bg/80 to-transparent opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
