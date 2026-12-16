@@ -359,20 +359,13 @@ function Notices(props: NoticesProps) {
       detail: `${agent} can’t edit this code because it isn’t checked out. Check out the branch to let it edit.`,
     });
   }
-  if (prTask) {
-    notices.push(prStatus?.fork
-      ? {
-        key: 'dependencies',
-        icon: <InfoIcon size="xs" />,
-        text: `From a fork: ${agent} can edit, but can’t run commands or tests here.`,
-        detail: `Code from a fork is untrusted, so ${agent} never runs its scripts. CI runs the checks after you push.`,
-      }
-      : {
-        key: 'dependencies',
-        icon: <InfoIcon size="xs" />,
-        text: 'No dependencies installed, so tests and typecheck don’t run here.',
-        detail: `This worktree has no installed dependencies. ${agent} can read and edit the code, and CI runs the checks after you push.`,
-      });
+  if (prStatus?.fork) {
+    notices.push({
+      key: 'fork',
+      icon: <InfoIcon size="xs" />,
+      text: `From a fork: ${agent} can edit, but can’t run commands or tests here.`,
+      detail: `Code from a fork is untrusted, so ${agent} never runs its scripts. CI runs the checks after you push.`,
+    });
   }
   if (notices.length === 0 && readOnlyPr === null) {
     return null;
