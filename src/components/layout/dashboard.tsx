@@ -10,7 +10,7 @@ import { diffOptions } from '../../queries/diff';
 import { ReviewPopover, requestAskClaude } from '../../features/claude/review-form';
 import { agentMeta } from '../../features/claude/agents';
 import { usePullRequests } from '../../features/pr/pull-requests-dialog';
-import { checkoutPullRequest, openPrWorktree, openPullRequestIn, openViewedReview, reviewEnded, useMergeLeftoverReview, usePrWorkMode, folderName, uncommittedFileCount, useViewedPrs } from '../../features/pr/pr-checkout';
+import { checkoutPullRequest, clearFailedOpen, openPrWorktree, openPullRequestIn, openViewedReview, reviewEnded, useCheckoutState, useMergeLeftoverReview, usePrWorkMode, folderName, uncommittedFileCount, useViewedPrs } from '../../features/pr/pr-checkout';
 import { prViewRefFor, viewedPrNumber } from '../../lib/pr-ref';
 import { WorkingBadge } from '../ui/working-badge';
 import { BranchSwitcher } from '../../features/pr/branch-switcher';
@@ -39,7 +39,7 @@ import { isOpenThread, useRepoThreads } from '../../hooks/use-repo-threads';
 import { openSettingsAt } from '../../lib/ui-store';
 import { cn } from '../../lib/cn';
 import { buttonClaude, buttonGhost, buttonOutline, buttonPrimary } from '../ui/button-styles';
-import { ArrowLeftIcon, ChangesIcon, CheckCircleIcon, ChevronDownIcon, CommentIcon, GitCommitIcon, EditorIcon, FilesIcon, FolderSimpleIcon, GitCompareIcon, GitHubIcon, GitPullRequestIcon, HistoryIcon, SparkleIcon, TrashIcon } from '../ui/icon';
+import { AlertCircleIcon, ArrowLeftIcon, ChangesIcon, CheckCircleIcon, ChevronDownIcon, CommentIcon, GitCommitIcon, EditorIcon, FilesIcon, FolderSimpleIcon, GitCompareIcon, GitHubIcon, GitPullRequestIcon, HistoryIcon, RefreshIcon, SparkleIcon, TrashIcon } from '../ui/icon';
 import { shortcutHint } from '../../lib/shortcuts';
 import { Popover } from '../ui/popover';
 import { Panel } from '../ui/panel';
@@ -277,9 +277,84 @@ function ContinueView(props: { repoPath: string }) {
   );
 }
 
+function OpeningMeta(props: { number: number; text: string; failed?: boolean }) {
+  const { number, text, failed = false } = props;
+
+  return (
+    <>
+      <span className="tabular-nums">#{number}</span>
+      <span aria-hidden>·</span>
+      <span className={cn('truncate', failed ? 'text-deleted' : 'text-text-secondary')} title={failed ? text : undefined}>{text}</span>
+    </>
+  );
+}
+
+function RetryButton(props: { onRetry: () => void }) {
+  const { onRetry } = props;
+
+  return (
+    <button
+      onClick={(event) => {
+        event.stopPropagation();
+        onRetry();
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+      className={cn(buttonOutline, 'h-6 px-2 text-xs')}
+    >
+      <RefreshIcon size="xs" className="text-text-secondary" />
+      Retry
+    </button>
+  );
+}
+
+interface PrRowLook {
+  icon: ReactNode;
+  meta: ReactNode;
+  stats?: ReactNode;
+}
+
+function usePrRowOpening(repoPath: string) {
+  const busy = useCheckoutState((state) => state.busy !== null);
+  const openingLabel = useCheckoutState((state) => (state.progress?.repoPath === repoPath ? state.busy : null));
+  const openingStep = useCheckoutState((state) => state.progress?.step ?? null);
+  const failed = useCheckoutState((state) => (state.failed?.repoPath === repoPath ? state.failed : null));
+
+  useEffect(() => () => clearFailedOpen(), []);
+
+  return (number: number, look: PrRowLook, open: () => void) => {
+    const label = `#${number}`;
+    const onClick = () => {
+      if (busy) {
+        return;
+      }
+      open();
+    };
+    if (openingLabel === label) {
+      return {
+        icon: <Spinner className="w-3.5 h-3.5 text-text-secondary" label="Opening" />,
+        meta: <OpeningMeta number={number} text={openingStep ?? 'Opening…'} />,
+        stats: look.stats,
+        tone: 'busy' as const,
+        onClick,
+      };
+    }
+    if (failed?.label === label) {
+      return {
+        icon: <AlertCircleIcon size="sm" className="text-deleted" />,
+        meta: <OpeningMeta number={number} text={`Could not open: ${failed.message}`} failed />,
+        stats: <RetryButton onRetry={onClick} />,
+        tone: 'failed' as const,
+        onClick,
+      };
+    }
+    return { ...look, tone: undefined, onClick };
+  };
+}
+
 export function Dashboard(props: DashboardProps) {
   const { onNavigate } = props;
   const nav = useRepoNav();
+  const prRow = usePrRowOpening(nav.repoPath);
   const { data: info } = useInfo();
   const statusQuery = useGitStatus();
   const status = statusQuery.data;
@@ -680,28 +755,29 @@ export function Dashboard(props: DashboardProps) {
                         return (
                           <ListRow
                             key={`review-${pr.number}`}
-                            icon={<GitPullRequestIcon size="sm" className={live?.isDraft ? 'text-text-muted' : 'text-added'} />}
                             title={pr.title}
-                            meta={
-                              <>
-                                <span className="tabular-nums">#{pr.number}</span>
-                                {pr.author && <><span aria-hidden>·</span><span className="truncate">{pr.author}</span></>}
-                                {comments > 0 && <OpenComments count={comments} />}
-                                {comments === 0 && live?.updatedAt && <><span aria-hidden>·</span><span className="shrink-0">updated {relative(live.updatedAt)}</span></>}
-                                {held && <HeldWorktreeTag path={held} />}
-                                {live?.isDraft && <span className="shrink-0 px-1.5 rounded-full bg-fill text-[10px] font-medium text-text-secondary">Draft</span>}
-                                {live?.reviewDecision === 'REVIEW_REQUIRED' && <span className="shrink-0 px-1.5 rounded-full bg-modified/12 text-[10px] font-medium text-modified">Review required</span>}
-                                {live?.checks && <span className={cn('shrink-0 w-1.5 h-1.5 rounded-full', live.checks === 'SUCCESS' ? 'bg-added' : live.checks === 'FAILURE' || live.checks === 'ERROR' ? 'bg-deleted' : 'bg-modified')} title={`Checks: ${live.checks.toLowerCase()}`} />}
-                              </>
-                            }
-                            stats={
-                              <span className="flex items-center gap-2">
-                                {working && <WorkingBadge label={working} />}
-                                {(pr.additions > 0 || pr.deletions > 0) && <StatCell additions={pr.additions} deletions={pr.deletions} bar={<DiffStatBar additions={pr.additions} deletions={pr.deletions} />} />}
-                              </span>
-                            }
+                            {...prRow(pr.number, {
+                              icon: <GitPullRequestIcon size="sm" className={live?.isDraft ? 'text-text-muted' : 'text-added'} />,
+                              meta: (
+                                <>
+                                  <span className="tabular-nums">#{pr.number}</span>
+                                  {pr.author && <><span aria-hidden>·</span><span className="truncate">{pr.author}</span></>}
+                                  {comments > 0 && <OpenComments count={comments} />}
+                                  {comments === 0 && live?.updatedAt && <><span aria-hidden>·</span><span className="shrink-0">updated {relative(live.updatedAt)}</span></>}
+                                  {held && <HeldWorktreeTag path={held} />}
+                                  {live?.isDraft && <span className="shrink-0 px-1.5 rounded-full bg-fill text-[10px] font-medium text-text-secondary">Draft</span>}
+                                  {live?.reviewDecision === 'REVIEW_REQUIRED' && <span className="shrink-0 px-1.5 rounded-full bg-modified/12 text-[10px] font-medium text-modified">Review required</span>}
+                                  {live?.checks && <span className={cn('shrink-0 w-1.5 h-1.5 rounded-full', live.checks === 'SUCCESS' ? 'bg-added' : live.checks === 'FAILURE' || live.checks === 'ERROR' ? 'bg-deleted' : 'bg-modified')} title={`Checks: ${live.checks.toLowerCase()}`} />}
+                                </>
+                              ),
+                              stats: (
+                                <span className="flex items-center gap-2">
+                                  {working && <WorkingBadge label={working} />}
+                                  {(pr.additions > 0 || pr.deletions > 0) && <StatCell additions={pr.additions} deletions={pr.deletions} bar={<DiffStatBar additions={pr.additions} deletions={pr.deletions} />} />}
+                                </span>
+                              ),
+                            }, () => void openViewedReview(nav.repoPath, pr, nav, { inline: true }))}
                             tooltip="Open read-only"
-                            onClick={() => void openViewedReview(nav.repoPath, pr, nav)}
                             actions={[
                               ...(ref ? [{ label: 'Review changes', icon: <SparkleIcon size="sm" className="text-claude" />, onSelect: () => askClaudeFor(ref) }] : []),
                               ...(held ? heldActions(held, pr.number, ref ?? undefined) : workActions(pr.number, ref ?? undefined)),
@@ -724,23 +800,24 @@ export function Dashboard(props: DashboardProps) {
                         return (
                           <ListRow
                             key={`pr-${pr.number}`}
-                            icon={<GitPullRequestIcon size="sm" className={pr.isDraft ? 'text-text-muted' : 'text-added'} />}
                             title={pr.title}
-                            meta={
-                              <>
-                                <span className="tabular-nums">#{pr.number}</span>
-                                <span aria-hidden>·</span>
-                                <span className="truncate">{pr.author}</span>
-                                {pr.updatedAt && <><span aria-hidden>·</span><span className="shrink-0">updated {relative(pr.updatedAt)}</span></>}
-                                {held && <HeldWorktreeTag path={held} />}
-                                {pr.isDraft && <span className="shrink-0 px-1.5 rounded-full bg-fill text-[10px] font-medium text-text-secondary">Draft</span>}
-                                {pr.reviewDecision === 'REVIEW_REQUIRED' && <span className="shrink-0 px-1.5 rounded-full bg-modified/12 text-[10px] font-medium text-modified">Review required</span>}
-                                {pr.checks && <span className={cn('shrink-0 w-1.5 h-1.5 rounded-full', pr.checks === 'SUCCESS' ? 'bg-added' : pr.checks === 'FAILURE' || pr.checks === 'ERROR' ? 'bg-deleted' : 'bg-modified')} title={`Checks: ${pr.checks.toLowerCase()}`} />}
-                              </>
-                            }
-                            stats={<StatCell additions={pr.additions} deletions={pr.deletions} bar={<DiffStatBar additions={pr.additions} deletions={pr.deletions} />} />}
+                            {...prRow(pr.number, {
+                              icon: <GitPullRequestIcon size="sm" className={pr.isDraft ? 'text-text-muted' : 'text-added'} />,
+                              meta: (
+                                <>
+                                  <span className="tabular-nums">#{pr.number}</span>
+                                  <span aria-hidden>·</span>
+                                  <span className="truncate">{pr.author}</span>
+                                  {pr.updatedAt && <><span aria-hidden>·</span><span className="shrink-0">updated {relative(pr.updatedAt)}</span></>}
+                                  {held && <HeldWorktreeTag path={held} />}
+                                  {pr.isDraft && <span className="shrink-0 px-1.5 rounded-full bg-fill text-[10px] font-medium text-text-secondary">Draft</span>}
+                                  {pr.reviewDecision === 'REVIEW_REQUIRED' && <span className="shrink-0 px-1.5 rounded-full bg-modified/12 text-[10px] font-medium text-modified">Review required</span>}
+                                  {pr.checks && <span className={cn('shrink-0 w-1.5 h-1.5 rounded-full', pr.checks === 'SUCCESS' ? 'bg-added' : pr.checks === 'FAILURE' || pr.checks === 'ERROR' ? 'bg-deleted' : 'bg-modified')} title={`Checks: ${pr.checks.toLowerCase()}`} />}
+                                </>
+                              ),
+                              stats: <StatCell additions={pr.additions} deletions={pr.deletions} bar={<DiffStatBar additions={pr.additions} deletions={pr.deletions} />} />,
+                            }, () => void openPullRequestIn(nav.repoPath, `#${pr.number}`, nav, { inline: true }))}
                             tooltip="Open read-only"
-                            onClick={() => void openPullRequestIn(nav.repoPath, `#${pr.number}`, nav)}
                             actions={[
                               ...(held ? heldActions(held, pr.number) : workActions(pr.number)),
                               githubAction(pr.url),

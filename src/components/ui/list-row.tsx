@@ -2,6 +2,7 @@ import { Fragment, useState, type ReactNode } from 'react';
 import { ChevronRightIcon, EllipsisIcon } from './icon';
 import { ContextMenu, MenuItem, MenuSeparator, Popover, useMenu } from './popover';
 import { Skeleton } from './skeleton';
+import { cn } from '../../lib/cn';
 
 export const ROW_GRID = 'grid grid-cols-[20px_minmax(0,1fr)_auto_28px] items-center gap-3';
 
@@ -21,11 +22,12 @@ interface ListRowProps {
   onClick: () => void;
   actions?: RowAction[];
   tooltip?: string;
+  tone?: 'busy' | 'failed';
 }
 
 /** One row layout for every list on Home: the whole row opens the item (›); secondary actions live behind ⋯ / right-click. */
 export function ListRow(props: ListRowProps) {
-  const { icon, title, meta, stats, onClick, actions = [], tooltip } = props;
+  const { icon, title, meta, stats, onClick, actions = [], tooltip, tone } = props;
   const menu = useMenu();
   const [contextAt, setContextAt] = useState<{ x: number; y: number } | null>(null);
   const hasActions = actions.length > 0;
@@ -64,7 +66,13 @@ export function ListRow(props: ListRowProps) {
           setContextAt({ x: event.clientX, y: event.clientY });
         }}
         title={tooltip}
-        className={`${ROW_GRID} w-full min-h-[52px] px-3 py-1.5 rounded-lg text-left hover:bg-hover focus-visible:bg-hover outline-none transition-colors cursor-pointer ${contextAt ? 'bg-hover' : ''}`}
+        aria-busy={tone === 'busy' || undefined}
+        className={cn(
+          ROW_GRID,
+          'w-full min-h-[52px] px-3 py-1.5 rounded-lg text-left hover:bg-hover focus-visible:bg-hover outline-none transition-colors cursor-pointer',
+          (contextAt || tone === 'busy') && 'bg-hover',
+          tone === 'failed' && 'bg-deleted/7 hover:bg-deleted/10',
+        )}
       >
         <span className="flex justify-center text-text-secondary">{icon}</span>
         <span className="min-w-0">

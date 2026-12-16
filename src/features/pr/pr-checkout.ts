@@ -47,14 +47,29 @@ export interface CheckoutProgress {
   from?: string | null;
 }
 
+export interface FailedOpen {
+  repoPath: string;
+  label: string;
+  message: string;
+}
+
 interface CheckoutState {
   guard: CheckoutGuard | null;
   busy: string | null;
   progress: CheckoutProgress | null;
+  failed: FailedOpen | null;
   moving: boolean;
 }
 
-export const useCheckoutState = create<CheckoutState>(() => ({ guard: null, busy: null, progress: null, moving: false }));
+export interface OpenOptions {
+  inline?: boolean;
+}
+
+export const useCheckoutState = create<CheckoutState>(() => ({ guard: null, busy: null, progress: null, failed: null, moving: false }));
+
+export function clearFailedOpen() {
+  useCheckoutState.setState({ failed: null });
+}
 
 function shownRef(pathname: string, search: string): string | null {
   if (!pathname.endsWith('/diff')) {
@@ -396,8 +411,8 @@ async function openLiveWorktree(repoPath: string, input: string, nav: PrNav): Pr
   return true;
 }
 
-export async function openPullRequestIn(repoPath: string, input: string, nav: PrNav) {
-  await viewPullRequest(repoPath, input, nav);
+export async function openPullRequestIn(repoPath: string, input: string, nav: PrNav, options: OpenOptions = {}) {
+  await viewPullRequest(repoPath, input, nav, options);
 }
 
 async function signedIn(action: string): Promise<boolean> {
@@ -411,29 +426,50 @@ async function signedIn(action: string): Promise<boolean> {
   return false;
 }
 
-export async function viewPullRequest(repoPath: string, input: string, nav: PrNav) {
+export async function viewPullRequest(repoPath: string, input: string, nav: PrNav, options: OpenOptions = {}) {
   const label = labelFor(input);
-  if (await openLiveWorktree(repoPath, input, nav)) {
-    return;
-  }
-  if (!(await signedIn('open'))) {
-    return;
-  }
   const title = `Opening pull request ${label}`;
-  useCheckoutState.setState({ busy: label, progress: { repoPath, title, step: 'Fetching its commits…' } });
-  const id = toast.loading(`Opening pull request ${label}…`);
+  const opening = { busy: label, failed: null, progress: { repoPath, title, step: 'Fetching its commits…' } };
+  if (options.inline) {
+    useCheckoutState.setState(opening);
+  }
+  let id: string | number | undefined;
   try {
+    if (await openLiveWorktree(repoPath, input, nav)) {
+      return;
+    }
+    if (!(await signedIn('open'))) {
+      return;
+    }
+    if (!options.inline) {
+      useCheckoutState.setState(opening);
+      id = toast.loading(`Opening pull request ${label}…`);
+    }
     const pr = await tauri.viewPr(repoPath, input);
     const checkedOut = await tauri.findPr(repoPath).catch(() => null);
     const ref = checkedOut?.number === pr.number ? prRefFor(checkedOut) : prViewRefFor(pr);
     queryClient.setQueryData(['viewed-pr', pr.number], pr);
     void queryClient.invalidateQueries();
     useCheckoutState.setState({ progress: { repoPath, title: `Opening pull request #${pr.number}`, step: 'Pulling review comments…' } });
-    const pulled = await pullPrComments(repoPath, pr, ref).catch((error) => `Could not pull review comments: ${tauri.errorMessage(error)}`);
+    const pulled = await pullPrComments(repoPath, pr, ref).then(
+      (summary) => ({ summary, error: null as string | null }),
+      (error) => ({ summary: null, error: tauri.errorMessage(error) }),
+    );
     openWhenShown(ref);
     nav.toDiff(ref);
-    toast.success(`Opened #${pr.number}`, { id, description: pulled ? `${pulled}.` : undefined });
+    if (options.inline) {
+      if (pulled.error) {
+        toast.error('Could not pull review comments', { description: pulled.error });
+      }
+      return;
+    }
+    const description = pulled.error ? `Could not pull review comments: ${pulled.error}.` : pulled.summary ? `${pulled.summary}.` : undefined;
+    toast.success(`Opened #${pr.number}`, { id, description });
   } catch (error) {
+    if (options.inline) {
+      useCheckoutState.setState({ failed: { repoPath, label, message: tauri.errorMessage(error) } });
+      return;
+    }
     toast.error(`Could not open ${label}`, { id, description: tauri.errorMessage(error) });
   } finally {
     stopOpening();
@@ -478,7 +514,7 @@ export function reviewEnded(pr: ViewedPr): 'Merged' | 'Closed' | null {
   return null;
 }
 
-export async function openViewedReview(repoPath: string, pr: ViewedPr, nav: PrNav) {
+export async function openViewedReview(repoPath: string, pr: ViewedPr, nav: PrNav, options: OpenOptions = {}) {
   if (await openLiveWorktree(repoPath, `#${pr.number}`, nav)) {
     return;
   }
@@ -488,7 +524,7 @@ export async function openViewedReview(repoPath: string, pr: ViewedPr, nav: PrNa
     return;
   }
   if (!pr.baseRef) {
-    void viewPullRequest(repoPath, `#${pr.number}`, nav);
+    void viewPullRequest(repoPath, `#${pr.number}`, nav, options);
     return;
   }
   nav.toDiff(prViewRefFor(pr));
