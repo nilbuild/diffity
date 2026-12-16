@@ -91,6 +91,20 @@ interface DiffPageProps {
   diffRef: string;
 }
 
+function CheckoutStatus(props: { title: string; step: string }) {
+  const { title, step } = props;
+
+  return (
+    <div className="flex flex-1 min-w-0 flex-col items-center justify-center gap-3 pb-24" role="status" aria-live="polite">
+      <Spinner className="w-5 h-5" />
+      <div className="flex flex-col items-center gap-1">
+        <h2 className="text-[15px] font-semibold text-text">{title}</h2>
+        <p className="text-[13px] text-text-muted">{step}</p>
+      </div>
+    </div>
+  );
+}
+
 export function DiffPage(props: DiffPageProps) {
   const { diffRef: refParam } = props;
 
@@ -699,6 +713,14 @@ export function DiffPage(props: DiffPageProps) {
     }
   }, [diff, activeFile]);
 
+  if (error && checkout) {
+    return (
+      <div className="flex flex-col min-h-screen bg-bg text-text font-sans">
+        <CheckoutStatus title={checkout.title} step={checkout.step} />
+      </div>
+    );
+  }
+
   if (error) {
     return (
       <div className="flex flex-col min-h-screen bg-bg text-text font-sans">
@@ -789,13 +811,7 @@ export function DiffPage(props: DiffPageProps) {
         />
         )}
         {checkout ? (
-          <div className="flex flex-1 min-w-0 flex-col items-center justify-center gap-3 pb-24" role="status" aria-live="polite">
-            <Spinner className="w-5 h-5" />
-            <div className="flex flex-col items-center gap-1">
-              <h2 className="text-[15px] font-semibold text-text">{checkout.title}</h2>
-              <p className="text-[13px] text-text-muted">{checkout.step}</p>
-            </div>
-          </div>
+          <CheckoutStatus title={checkout.title} step={checkout.step} />
         ) : isEmpty ? (
           <div className="flex flex-1 min-w-0 flex-col overflow-y-auto">
             <TaskRunBar />
