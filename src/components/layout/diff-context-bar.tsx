@@ -21,7 +21,7 @@ import { closeReview, pullPrComments } from '../../features/pr/pr-checkout';
 import { CheckoutMenu } from '../../features/pr/checkout-menu';
 import { AuthorAvatar } from './commit-list';
 import { isAllChangesRef, isPrShapedRef, prDiffRef, rangeParts, shortBase, uncommittedTwin } from './ref-menu';
-import { CheckIcon, ChevronDownIcon, CopyIcon, GitCompareIcon, HistoryIcon, XIcon } from '../ui/icon';
+import { CheckIcon, ChevronDownIcon, CopyIcon, EyeIcon, GitCompareIcon, HistoryIcon, XIcon } from '../ui/icon';
 import { Popover } from '../ui/popover';
 import { CompareForm } from './compare-form';
 import { TaskRoundBar, useShowsRoundBar } from '../../features/tasks/round-bar';
@@ -246,8 +246,8 @@ function PrBehindNotice(props: { pr: PullRequest }) {
   };
 
   return (
-    <div className="flex items-center gap-2 h-9 px-3 rounded-lg border border-border bg-bg-secondary text-[13px] text-text-secondary">
-      <span className="w-1.5 h-1.5 rounded-full bg-deleted shrink-0" aria-hidden />
+    <div className="flex items-center gap-2 shrink-0 h-9 px-5 border-b border-border bg-modified/8 text-[13px] text-text-secondary">
+      <span className="w-1.5 h-1.5 rounded-full bg-modified shrink-0" aria-hidden />
       <span className="min-w-0 flex-1 truncate" title="Reviews and comments use your local copy, and GitHub only takes comments on the PR's latest commit">
         Your copy is at <code className="font-mono text-xs text-text">{local.slice(0, 7)}</code>, but #{pr.number} is at <code className="font-mono text-xs text-text">{pr.headSha.slice(0, 7)}</code>. This diff may be out of date.
       </span>
@@ -298,8 +298,10 @@ function PrViewNotice(props: { pr: PullRequest; diffRef: string }) {
   };
 
   return (
-    <div className="flex items-center gap-2 h-9 px-3 rounded-lg border border-border bg-bg-secondary text-[13px] text-text-secondary">
-      <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', behind ? 'bg-deleted' : 'bg-accent')} aria-hidden />
+    <div className={cn('flex items-center gap-2 shrink-0 h-9 px-5 border-b border-border text-[13px] text-text-secondary', behind ? 'bg-modified/8' : 'bg-accent/8')}>
+      {behind
+        ? <span className="w-1.5 h-1.5 rounded-full bg-modified shrink-0" aria-hidden />
+        : <EyeIcon size="xs" className="shrink-0 text-accent" />}
       <span className="min-w-0 flex-1 truncate" title="Diffity fetched this pull request's commits without switching your branch. Your uncommitted changes and running agents are untouched.">
         {behind
           ? <>#{pr.number} has new commits since you opened it. This diff shows <code className="font-mono text-xs text-text">{shown?.slice(0, 7)}</code>.</>
@@ -447,6 +449,20 @@ function BasePicker(props: { diffRef: string; base: string }) {
 }
 
 /** A light header at the top of the diff for a commit or a compared range (not a sticky bar). */
+export function DiffBanner(props: { diffRef: string }) {
+  const { diffRef } = props;
+  const { details, viewing } = useDiffPr(diffRef);
+  const showsRoundBar = useShowsRoundBar(diffRef);
+
+  if (showsRoundBar || !details || diffRef !== prDiffRef(details)) {
+    return null;
+  }
+  if (viewing) {
+    return <PrViewNotice pr={details.pr} diffRef={diffRef} />;
+  }
+  return <PrBehindNotice pr={details.pr} />;
+}
+
 export function DiffContextHeader(props: { diffRef: string }) {
   const { diffRef } = props;
   const { details, loading: prLoading, viewing } = useDiffPr(diffRef);
@@ -473,15 +489,8 @@ export function DiffContextHeader(props: { diffRef: string }) {
   if (showsRoundBar) {
     return <TaskRoundBar diffRef={diffRef} />;
   }
-  if (viewing) {
-    return isPr && details ? <PrViewNotice pr={details.pr} diffRef={diffRef} /> : null;
-  }
-  if (isPr && details) {
-    return (
-      <>
-        <PrBehindNotice pr={details.pr} />
-      </>
-    );
+  if (viewing || isPr) {
+    return null;
   }
   if (mayBePr || (!diffRef.includes('..') && !isAllChangesRef(diffRef))) {
     return null;

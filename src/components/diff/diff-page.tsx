@@ -37,7 +37,7 @@ import { requestSendToClaude } from '../../features/claude/send-comments';
 import { openPrInbox } from '../../features/palette/quick-open';
 import { OtherViewThreads, OutsideThreads, threadsOutside } from '../comments/outside-threads';
 import { splitThreadsByView } from '../../lib/thread-views';
-import { useTrackShownUncommitted, useUncommittedPaths, useUncommittedPathsReady } from '../layout/diff-context-bar';
+import { DiffBanner, useTrackShownUncommitted, useUncommittedPaths, useUncommittedPathsReady } from '../layout/diff-context-bar';
 import type { CommentThread, LineSelection } from '../comments/types';
 import { DiffBar, hiddenFilesLabel, SPLIT_NO_ROOM, SPLIT_NO_ROOM_HINT } from './view-options';
 import { ViewBar, ViewPicker } from '../layout/view-picker';
@@ -816,6 +816,7 @@ export function DiffPage(props: DiffPageProps) {
           <div className="flex flex-1 min-w-0 flex-col overflow-y-auto">
             <TaskRunBar />
             <ViewBar diffRef={refParam} branch={info?.branch || null} />
+            <DiffBanner diffRef={refParam} />
             <DiffEmptyState
               diffRef={refParam}
               hideWhitespace={hideWhitespace}
@@ -878,6 +879,7 @@ export function DiffPage(props: DiffPageProps) {
                 onClearReview={reviewsEnabled && sessionId && hasReview ? handleClearReview : undefined}
               />
             )}
+            <DiffBanner diffRef={refParam} />
             {composerMoved && pendingSelection && (
               <MovedComposer selection={pendingSelection} onSubmit={handleAddThread} onCancel={() => setPendingSelection(null)} />
             )}
