@@ -349,7 +349,7 @@ function Notices(props: NoticesProps) {
   });
   const notices: Notice[] = [];
   const viewedPr = viewedPrNumber(viewRef);
-  const readOnlyPr = target === 'none' ? viewedPr : null;
+  const readOnlyPr = target === 'none' && draft.trim() ? viewedPr : null;
 
   if (target === 'none' && viewedPr === null) {
     notices.push({
