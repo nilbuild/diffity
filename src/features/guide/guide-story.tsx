@@ -111,7 +111,7 @@ export function ChapterStory(props: ChapterStoryProps) {
   };
 
   return (
-    <div>
+    <div className="guide-size">
       <Eyebrow>
         <span className="font-mono">{chapter.extra ? 'Not in the guide' : `${String(index + 1).padStart(2, '0')} / ${String(numbered).padStart(2, '0')}`}</span>
         {chapter.phase && <span className="text-text-secondary">{chapter.phase}</span>}
@@ -240,7 +240,7 @@ export function ChapterNav(props: ChapterNavProps) {
     </button>
   ) : null;
   const mark = !complete ? (
-    <button onClick={onMarkViewed} className={cn(next ? buttonOutline : buttonPrimary, stacked && 'w-full justify-center')} title="Mark every file in this chapter as viewed">
+    <button onClick={onMarkViewed} className={cn(next ? buttonOutline : buttonPrimary, stacked && 'w-full h-auto min-h-7 justify-center whitespace-normal')} title="Mark every file in this chapter as viewed">
       <CheckIcon size="xs" />
       {next ? 'Mark viewed and continue' : 'Mark viewed'}
     </button>

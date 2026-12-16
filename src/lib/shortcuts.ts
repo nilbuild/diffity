@@ -37,6 +37,8 @@ export const SHORTCUT_SECTIONS: ShortcutSection[] = [
       { id: 'shortcuts', label: 'Keyboard shortcuts', keys: ['?'] },
       { id: 'settings', label: 'Settings', keys: [chord(',')] },
       { id: 'toggle-sidebar', label: 'Show or hide the sidebar', keys: [chord('\\')] },
+      { label: 'Larger or smaller interface', keys: [chord('+'), chord('-')] },
+      { label: 'Interface back to 100%', keys: [chord('0')] },
       { id: 'refresh', label: 'Refresh, keeping your place and unsent comments', keys: [chord('R')] },
       { label: 'Close, or cancel', keys: ['Esc'] },
     ],

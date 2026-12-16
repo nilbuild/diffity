@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { splitCharsPerSide, splitFits } from '../lib/split-room';
-import { useTypography } from '../lib/typography';
+import { codePixels, useTypography } from '../lib/typography';
 
 let canvas: HTMLCanvasElement | null = null;
 
@@ -20,7 +20,7 @@ function measureCharWidth(codeSize: number): number {
  * so the first paint already uses the right layout, then on every resize.
  */
 export function useSplitRoom(): { ref: (node: HTMLElement | null) => void; fits: boolean } {
-  const codeSize = useTypography((state) => state.codeSize);
+  const codeSize = useTypography(codePixels);
   const codeFont = useTypography((state) => state.codeFont);
   const [fits, setFits] = useState(true);
   const fitsRef = useRef<boolean | null>(null);
@@ -40,7 +40,10 @@ export function useSplitRoom(): { ref: (node: HTMLElement | null) => void; fits:
   useEffect(() => {
     charWidthRef.current = measureCharWidth(codeSize);
     if (nodeRef.current) {
+      fitsRef.current = null;
       evaluate(nodeRef.current.clientWidth);
+      // A new interface size changes the column's width only after this, so that measure counts as the first one too.
+      fitsRef.current = null;
     }
   }, [codeSize, codeFont, evaluate]);
 

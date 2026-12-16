@@ -22,7 +22,7 @@ export function GuideNoteCard(props: { note: GuideNote; className?: string }) {
   return (
     <div
       className={cn(
-        'flex items-start gap-2 max-w-[720px] px-3 py-2 rounded-lg border text-[13px] leading-5 font-sans select-text',
+        'guide-size flex items-start gap-2 max-w-[720px] px-3 py-2 rounded-lg border text-[13px] leading-5 font-sans select-text',
         note.critical ? 'border-modified/40 bg-modified/10' : 'border-border bg-bg-secondary',
         className,
       )}
