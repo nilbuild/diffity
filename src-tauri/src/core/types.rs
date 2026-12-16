@@ -134,6 +134,10 @@ pub struct DiffResult {
     pub files: Vec<DiffFileSummary>,
     pub patch: String,
     pub fingerprint: String,
+    /// Names the change itself: the same files with the same contents give the same id on any checkout, committed
+    /// or not. `fingerprint` also moves with HEAD and file times.
+    #[serde(default)]
+    pub content_id: String,
     /// Changed files left out because `.diffityignore` (or the repo's local list) hides them.
     #[serde(default)]
     pub hidden_files: Vec<String>,

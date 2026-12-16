@@ -128,11 +128,11 @@ export function stepLabel(chapters: ReadingChapter[], step: string): string {
 }
 
 /** The guide describes a different version of the changes than the one on screen. */
-export function isGuideStale(guide: Guide, fingerprint: string | undefined, chapters: ReadingChapter[]): boolean {
+export function isGuideStale(guide: Guide, diff: { fingerprint?: string; contentId?: string } | undefined, chapters: ReadingChapter[]): boolean {
   if (chapters.some((chapter) => chapter.extra)) {
     return true;
   }
-  return !!fingerprint && guide.fingerprint !== fingerprint;
+  return !!diff?.fingerprint && guide.fingerprint !== diff.fingerprint && guide.fingerprint !== diff.contentId;
 }
 
 /** Mermaid lines that colour the nodes for the current theme: `:::added`, `:::changed` and `:::removed` ones the agent marked, the rest neutral. */

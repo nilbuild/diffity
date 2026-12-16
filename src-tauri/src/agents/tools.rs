@@ -765,7 +765,7 @@ async fn set_guide(backend: &dyn ReviewBackend, b: &Binding, a: GuideArgs) -> Re
         .save_guide(Guide {
             session_id: b.session_id.clone(),
             r#ref: b.r#ref.clone(),
-            fingerprint: diff.fingerprint,
+            fingerprint: if diff.content_id.is_empty() { diff.fingerprint } else { diff.content_id },
             agent_name: b.agent_name.clone(),
             created_at: now(),
             content,

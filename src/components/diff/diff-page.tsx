@@ -169,7 +169,7 @@ export function DiffPage(props: DiffPageProps) {
   const guideRun = useGuideRun(repoPath, refParam);
   const reviewPick = useRunPick('review', repoPath);
   const chapters = useMemo(() => (guide && diff ? readingChapters(guide, diff.files) : []), [guide, diff]);
-  const guideStale = !!guide && isGuideStale(guide, showIgnored ? undefined : rawDiff?.fingerprint, chapters);
+  const guideStale = !!guide && isGuideStale(guide, showIgnored ? undefined : rawDiff, chapters);
   const guideMode = mode === 'guide' && reviewsEnabled;
   const guideViewMode = useDiffLayout((state) => state.guide);
   const shownViewMode = guideMode ? guideViewMode : viewMode;

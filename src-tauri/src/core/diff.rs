@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -526,6 +526,72 @@ fn fingerprint_with(repo: &Path, plan: &DiffPlan, untracked: &[String], rules_ha
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+/// Working-tree files over this size count by size and time instead of being read for `content_id`.
+const MAX_HASHED_BYTES: u64 = 16 * 1024 * 1024;
+
+/// What a working-tree file would be stored as, or a stand-in when it isn't a regular file of a sensible size.
+/// `None` when git has to hash it.
+fn unhashed_side(repo: &Path, path: &str) -> Option<String> {
+    let full = repo.join(path);
+    let Ok(meta) = std::fs::symlink_metadata(&full) else {
+        return Some("gone".into());
+    };
+    if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(&full).unwrap_or_default().to_string_lossy().into_owned();
+        return Some(git::run_with_stdin(repo, &["hash-object", "--stdin"], target.as_bytes()).ok()?.trim().to_string());
+    }
+    if !meta.is_file() {
+        return Some("directory".into());
+    }
+    if meta.len() > MAX_HASHED_BYTES || path.contains(['\n', '"']) {
+        return Some(format!("{}:{:?}", meta.len(), meta.modified().ok()));
+    }
+    None
+}
+
+/// See `DiffResult::content_id`: a hash over every changed file's blob before and after.
+fn content_id(repo: &Path, plan: &DiffPlan, untracked: &[String], hidden: &Hidden) -> Result<String> {
+    let raw = git::run_bytes(repo, &diff_args(plan, &["--raw", "--no-abbrev", "--no-renames", "-z"], false))?;
+    let fields = git::split_nul(&raw);
+    // path → (blob before, blob after); `None` after means the working tree holds something git hasn't stored yet.
+    let mut changes: BTreeMap<String, (String, Option<String>)> = BTreeMap::new();
+    for [info, path] in fields.as_chunks::<2>().0 {
+        let info: Vec<&str> = info.split(' ').collect();
+        let &[_, _, old, new, status] = info.as_slice() else {
+            continue;
+        };
+        if hidden.drop_after.as_ref().is_some_and(|drop| drop.contains(path)) {
+            continue;
+        }
+        let unknown = !status.starts_with('D') && new.bytes().all(|b| b == b'0');
+        let blob = |sha: &str| if sha.bytes().all(|b| b == b'0') { String::new() } else { sha.to_string() };
+        changes.insert(path.clone(), (blob(old), (!unknown).then(|| blob(new))));
+    }
+    for path in untracked {
+        changes.insert(path.clone(), (String::new(), None));
+    }
+    let mut to_hash = Vec::new();
+    for (path, (_, new)) in changes.iter_mut().filter(|(_, (_, new))| new.is_none()) {
+        *new = unhashed_side(repo, path);
+        if new.is_none() {
+            to_hash.push(path.clone());
+        }
+    }
+    if !to_hash.is_empty() {
+        let hashes = git::run_with_stdin(repo, &["hash-object", "--stdin-paths"], to_hash.join("\n").as_bytes())?;
+        for (path, hash) in to_hash.iter().zip(hashes.lines()) {
+            if let Some((_, new)) = changes.get_mut(path) {
+                *new = Some(hash.to_string());
+            }
+        }
+    }
+    let mut hasher = Sha256::new();
+    for (path, (old, new)) in &changes {
+        hasher.update(format!("{path}\0{old}\0{}\0", new.as_deref().unwrap_or_default()).as_bytes());
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
 /// Above this many bytes of exclusion pathspecs, ignored files are dropped from the patch afterwards instead.
 const MAX_PATHSPEC_BYTES: usize = 256 * 1024;
 
@@ -701,7 +767,8 @@ pub fn get_diff_with(repo: &Path, r: &str, opts: &DiffOptions) -> Result<DiffRes
     // Taken before the patch: an edit landing in between then shows as stale (one extra refresh)
     // instead of being missed.
     let fingerprint = fingerprint_with(repo, &plan, &untracked, rules.rules_hash())?;
-    let (tracked_patch, files, untracked_entries) = std::thread::scope(|scope| {
+    let (tracked_patch, files, untracked_entries, content_id) = std::thread::scope(|scope| {
+        let content_id = scope.spawn(|| content_id(repo, &plan, &untracked, &hidden));
         let patch = scope.spawn(|| git::run(repo, &diff_args(&plan, &[&unified], ignore_whitespace)));
         let entries = scope.spawn(|| Ok(untracked.iter().map(|f| untracked_entry(repo, f)).collect::<Vec<_>>()));
         let files = file_summaries(repo, &plan, ignore_whitespace).and_then(|mut files| {
@@ -711,7 +778,7 @@ pub fn get_diff_with(repo: &Path, r: &str, opts: &DiffOptions) -> Result<DiffRes
             fill_old_line_counts(repo, &plan, &mut files)?;
             Ok(files)
         });
-        (joined(patch), files, joined(entries))
+        (joined(patch), files, joined(entries), joined(content_id))
     });
     let mut tracked_patch = tracked_patch?;
     if let Some(drop) = &hidden.drop_after {
@@ -752,6 +819,8 @@ pub fn get_diff_with(repo: &Path, r: &str, opts: &DiffOptions) -> Result<DiffRes
         files,
         patch,
         fingerprint,
+        // A file that vanishes while it is read only costs the id, not the diff.
+        content_id: content_id.unwrap_or_default(),
         hidden_files: hidden.paths,
     })
 }

@@ -50,6 +50,8 @@ export interface ParsedDiff {
   hiddenFiles?: string[];
   /** The backend's fingerprint of the files this diff was read from; staleness compares against it. */
   fingerprint?: string;
+  /** `DiffResult.contentId`: what a guide was written for. */
+  contentId?: string;
   stats: {
     totalAdditions: number;
     totalDeletions: number;

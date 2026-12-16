@@ -714,3 +714,30 @@ fn context_lines_widen_hunks() {
     let single = diff::get_file_patch(&repo.path, "work", "ctx.txt", None, false, 0).unwrap();
     assert!(single.contains("@@ -14,3 +14,3 @@"));
 }
+
+#[test]
+fn content_id_names_the_change_on_any_checkout() {
+    let id = |repo: &Repo, r: &str| diff::get_diff(&repo.path, r, false).unwrap().content_id;
+    let repo = Repo::with_commit();
+    let main = repo.git(&["branch", "--show-current"]).trim().to_string();
+    repo.git(&["switch", "-q", "-c", "feat"]);
+    repo.write("README.md", "hello\nworld\n");
+    repo.write("new.txt", "one\n");
+    let uncommitted = id(&repo, &main);
+    assert!(!uncommitted.is_empty());
+
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-q", "-m", "feat"]);
+    let all_changes = id(&repo, &main);
+    assert_eq!(all_changes, uncommitted);
+    assert_eq!(id(&repo, &format!("{main}...HEAD")), all_changes);
+
+    repo.git(&["switch", "-q", &main]);
+    assert_eq!(id(&repo, &format!("{main}...feat")), all_changes);
+    repo.git(&["switch", "-q", "feat"]);
+    assert_eq!(id(&repo, &main), all_changes);
+
+    repo.write("README.md", "hello\nthere\n");
+    assert_ne!(id(&repo, &main), all_changes);
+    assert_eq!(id(&repo, &format!("{main}...HEAD")), all_changes);
+}

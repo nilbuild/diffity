@@ -50,11 +50,12 @@ describe('isGuideStale', () => {
   it('is stale when the fingerprint moved or files are not covered', () => {
     const g = guide([chapter('All', ['src/a.ts', 'src/b.ts', 'package-lock.json'])]);
     const chapters = readingChapters(g, files);
-    expect(isGuideStale(g, 'fp1', chapters)).toBe(false);
+    expect(isGuideStale(g, { fingerprint: 'fp1' }, chapters)).toBe(false);
+    expect(isGuideStale(g, { fingerprint: 'fp2', contentId: 'fp1' }, chapters)).toBe(false);
     expect(isGuideStale(g, undefined, chapters)).toBe(false);
-    expect(isGuideStale(g, 'fp2', chapters)).toBe(true);
+    expect(isGuideStale(g, { fingerprint: 'fp2', contentId: 'id2' }, chapters)).toBe(true);
     const partial = guide([chapter('Some', ['src/a.ts'])]);
-    expect(isGuideStale(partial, 'fp1', readingChapters(partial, files))).toBe(true);
+    expect(isGuideStale(partial, { fingerprint: 'fp1' }, readingChapters(partial, files))).toBe(true);
   });
 });
 

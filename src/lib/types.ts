@@ -60,6 +60,8 @@ export interface DiffResult {
   files: DiffFileSummary[];
   patch: string;
   fingerprint: string;
+  /** Names the change itself: the same on any checkout, committed or not. */
+  contentId?: string;
   /** Changed files hidden by `.diffityignore` or the repo's local ignore list. */
   hiddenFiles?: string[];
 }
