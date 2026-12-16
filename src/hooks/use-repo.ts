@@ -137,6 +137,7 @@ export function useRepoEvents(repoPath: string) {
       .onThreadsChanged((payload) => {
         queryClient.invalidateQueries({ queryKey: ['threads', payload.sessionId] });
         queryClient.invalidateQueries({ queryKey: ['reviews', payload.sessionId] });
+        queryClient.invalidateQueries({ queryKey: ['guide', payload.sessionId] });
         queryClient.invalidateQueries({ queryKey: ['repo-threads'] });
       })
       .then(keep, () => undefined);

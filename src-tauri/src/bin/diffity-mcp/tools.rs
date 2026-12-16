@@ -221,7 +221,7 @@ pub fn terminal() -> Vec<Tool> {
             "type": "object",
             "properties": {
                 "path": { "type": "string", "description": PATH_ARG },
-                "ref": { "type": "string", "description": "The view to open, e.g. \"main...HEAD\" for the branch. Omit to let Diffity pick." }
+                "ref": { "type": "string", "description": "The view to open, e.g. \"main\" for the checked-out branch. Omit to let Diffity pick." }
             }
         }),
         true,
@@ -232,8 +232,10 @@ pub fn terminal() -> Vec<Tool> {
 pub const OPEN_TOOL: &str = "open_in_diffity";
 
 const PATH_ARG: &str = "The repository or worktree to use, when it is not your working directory.";
-const REF_ARG: &str = "The Diffity view: \"work\" for uncommitted changes, \"main...HEAD\" for the branch, and so on. \
-                       Omit it to use the view the user last commented in; every answer names the view it used.";
+const REF_ARG: &str = "The Diffity view: \"work\" for uncommitted changes, \"main\" for everything on the checked-out \
+                       branch since it split from main, the way the app opens it, and \"main...other\" for a branch that \
+                       isn't checked out. Omit it to use the view the user last commented in; every answer names the \
+                       view it used.";
 
 #[cfg(test)]
 mod tests {
