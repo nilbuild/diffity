@@ -107,7 +107,7 @@ function ClaudePanelBody() {
 
   return (
     <SidePanel label="Chat panel" className="bg-bg text-xs text-text">
-      <div data-tauri-drag-region className="flex items-center gap-1 h-[45px] shrink-0 pl-2 pr-2 bg-frame border-b border-frame-border">
+      <div data-tauri-drag-region className="window-top flex items-center gap-1 h-[45px] shrink-0 pl-2 pr-2 bg-frame border-b border-frame-border">
         {back ? (
           <button type="button" onClick={() => showRunDetails(null)} className={buttonIcon} aria-label="Back to the chat" title="Back">
             <ArrowLeftIcon size="sm" />

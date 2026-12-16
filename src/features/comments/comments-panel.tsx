@@ -591,7 +591,7 @@ function CommentsPanelBody() {
 
   return (
     <>
-      <div className="flex items-center gap-2 h-12 shrink-0 pl-4 pr-2" data-tauri-drag-region>
+      <div className="window-top flex items-center gap-2 h-12 shrink-0 pl-4 pr-2" data-tauri-drag-region>
         <CommentIcon size="md" className="text-text-secondary" />
         <h2 className="text-[14px] font-semibold text-text">Comments</h2>
         <span className="flex-1" data-tauri-drag-region />

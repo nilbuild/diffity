@@ -216,7 +216,7 @@ export function RepoLayout() {
     <>
       <RepoPrefetch />
       <RailFrame>
-        <div className="flex h-screen">
+        <div className="window-columns flex h-screen">
         <div className="flex-1 min-w-0 relative">
         <RouteErrorBoundary
           resetKey={location.pathname + location.search}

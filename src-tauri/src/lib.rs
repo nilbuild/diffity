@@ -18,6 +18,7 @@ mod open_link;
 mod state;
 #[cfg(target_os = "macos")]
 mod traffic_lights;
+mod window_buttons;
 mod window_tabs;
 
 use std::sync::Arc;
@@ -262,6 +263,8 @@ pub fn run() {
                 let _ = window.set_decorations(false);
             }
             #[cfg(target_os = "linux")]
+            window_buttons::watch(app.handle());
+            #[cfg(target_os = "linux")]
             appimage::register_link_handler(app.handle());
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {
@@ -306,6 +309,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             quit_app,
+            window_buttons::window_button_layout,
             window_tabs::open_as_tab,
             window_tabs::open_as_window,
             window_tabs::native_tabs_showing,

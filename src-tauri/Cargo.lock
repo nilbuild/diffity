@@ -967,6 +967,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "chrono",
+ "gtk",
  "ignore",
  "keyring",
  "notify",
