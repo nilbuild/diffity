@@ -132,8 +132,7 @@ pub fn list(store: &Store, repo_path: &str, r#ref: Option<&str>) -> Result<Vec<C
            AND (?2 IS NULL OR s.session_id IN (SELECT id FROM review_sessions WHERE repo_path = ?1 AND ref = ?2 AND scope = ?3))
          ORDER BY c.updated_at DESC"
     ))?;
-    let scope = r#ref.map(|r| crate::core::store::session_scope(repo_path, r)).unwrap_or_default();
-    let shared = r#ref.map(crate::core::store::shared_session_ref);
+    let (shared, scope) = r#ref.map(|r| crate::core::store::session_key(repo_path, r)).unzip();
     let rows = stmt.query_map(params![repo_path, shared, scope], chat_from_row)?;
     let mut out = Vec::new();
     for row in rows {

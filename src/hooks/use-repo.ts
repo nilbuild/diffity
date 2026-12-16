@@ -90,11 +90,15 @@ export function useRepoNav() {
     navigate(`${base}/history${query ? `?${query}` : ''}`);
   }, [navigate, base]);
 
+  const toReviews = useCallback(() => {
+    navigate(`${base}/reviews`);
+  }, [navigate, base]);
+
   const toWelcome = useCallback(() => {
     navigate('/');
   }, [navigate]);
 
-  return { repoPath, navigate, toDiff, toLastDiff, toTree, toOverview, toHistory, toWelcome };
+  return { repoPath, navigate, toDiff, toLastDiff, toTree, toOverview, toHistory, toReviews, toWelcome };
 }
 
 interface RepoChangeState {
@@ -129,6 +133,7 @@ export function useRepoEvents(repoPath: string) {
         queryClient.invalidateQueries({ queryKey: ['branches'] });
         queryClient.invalidateQueries({ queryKey: ['worktrees'] });
         queryClient.invalidateQueries({ queryKey: ['repo-threads'] });
+        queryClient.invalidateQueries({ queryKey: ['branch-reviews'] });
         queryClient.invalidateQueries({ queryKey: ['repo-info'] });
         queryClient.invalidateQueries({ queryKey: ['code-search', repoPath] });
       })
@@ -138,6 +143,7 @@ export function useRepoEvents(repoPath: string) {
         queryClient.invalidateQueries({ queryKey: ['threads', payload.sessionId] });
         queryClient.invalidateQueries({ queryKey: ['reviews', payload.sessionId] });
         queryClient.invalidateQueries({ queryKey: ['repo-threads'] });
+        queryClient.invalidateQueries({ queryKey: ['branch-reviews'] });
       })
       .then(keep, () => undefined);
 

@@ -29,6 +29,7 @@ export function startGuide(repoPath: string, ref: string, sessionId: string | nu
 
 export async function deleteGuide(sessionId: string) {
   await tauri.deleteGuide(sessionId);
+  void queryClient.invalidateQueries({ queryKey: ['branch-reviews'] });
   await queryClient.invalidateQueries({ queryKey: ['guide', sessionId] });
 }
 

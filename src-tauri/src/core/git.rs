@@ -211,6 +211,13 @@ pub fn branch_created_at(repo: &Path, branch: &str) -> Result<Option<i64>> {
     Ok(selector.rsplit_once("@{").and_then(|(_, rest)| rest.strip_suffix('}')).and_then(|secs| secs.parse().ok()))
 }
 
+pub fn is_local_branch(repo: &Path, name: &str) -> Result<bool> {
+    if name.is_empty() || name.starts_with('-') {
+        return Ok(false);
+    }
+    Ok(run_opt(repo, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{name}")])?.is_some())
+}
+
 pub fn current_branch(repo: &Path) -> Result<Option<String>> {
     let out = run_opt(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
     Ok(out.map(|b| String::from_utf8_lossy(&b).trim().to_string()).filter(|s| !s.is_empty()))

@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::core::types::{
-    AuthorType, ClearedReview, Guide, NewThread, RepoThread, Review, ReviewSession, ReviewVerdict, Thread, ThreadSnapshot, ThreadStatus, ViewedFile,
+    AuthorType, BranchReview, ClearedReview, Guide, NewThread, RepoThread, Review, ReviewSession, ReviewVerdict, Thread, ThreadSnapshot, ThreadStatus, ViewedFile,
     TREE_REF,
 };
 use crate::core::{diff, repo_threads};
@@ -36,6 +36,12 @@ pub async fn list_repo_threads(
     let store = state.store.clone();
     let context_lines = context_lines.unwrap_or(crate::core::diff::DEFAULT_CONTEXT_LINES);
     blocking(move || repo_threads::list_repo_threads(&store, &repo_path, context_lines)).await
+}
+
+#[tauri::command]
+pub async fn list_branch_reviews(state: State<'_, AppState>, repo_path: String) -> Result<Vec<BranchReview>, AppError> {
+    let store = state.store.clone();
+    blocking(move || repo_threads::list_branch_reviews(&store, &repo_path)).await
 }
 
 #[tauri::command]

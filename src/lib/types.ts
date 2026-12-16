@@ -445,11 +445,27 @@ export interface GuideFlowStep {
   text: string;
 }
 
+/** A local branch's review that has a guide or open comments, opened as `ref`. */
+export interface BranchReview {
+  ref: string;
+  base: string;
+  branch: string;
+  /** Checked out in this folder. */
+  checkedOut: boolean;
+  /** The other folder (worktree) of the repository that the review lives in. */
+  folder?: string | null;
+  hasGuide: boolean;
+  openThreads: number;
+  /** Files marked as viewed. A mark can be older than the file's current change. */
+  viewedFiles: number;
+  updatedAt: string;
+}
+
 /** A reading guide an agent wrote for a review session's diff. */
 export interface Guide {
   sessionId: string;
   ref: string;
-  /** Fingerprint of the diff the guide was written for. */
+  /** `contentId` of the diff the guide was written for; older guides carry its `fingerprint`. */
   fingerprint: string;
   agentName: string;
   createdAt: string;
@@ -785,6 +801,8 @@ export interface RepoThread {
   addressedBy?: string | null;
   /** Branch a PR or branch view's thread was left on, when another branch is checked out now. */
   otherBranch?: string;
+  /** Left on a local branch that isn't checked out, whose view (`main...feat`) opens without a checkout. */
+  notCheckedOut?: boolean;
   /** Left on uncommitted changes before those were kept per branch, so which branch it belongs to is unknown. */
   unassigned?: boolean;
 }

@@ -11,6 +11,7 @@ import type {
   AppError,
   AuthorType,
   Branch,
+  BranchReview,
   Worktree,
   Task,
   TaskState,
@@ -201,6 +202,7 @@ export const readFileBase64 = (repoPath: string, path: string, pr: number | null
 export const getSession = (repoPath: string, ref: string) => invoke<ReviewSession>('get_session', { repoPath, ref });
 export const listThreads = (sessionId: string) => invoke<Thread[]>('list_threads', { sessionId });
 export const listRepoThreads = (repoPath: string, contextLines?: number) => invoke<RepoThread[]>('list_repo_threads', { repoPath, contextLines });
+export const listBranchReviews = (repoPath: string) => invoke<BranchReview[]>('list_branch_reviews', { repoPath });
 export const createThread = (input: NewThread) => invoke<Thread>('create_thread', { input });
 export const addReply = (
   threadId: string,

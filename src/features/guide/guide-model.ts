@@ -95,6 +95,34 @@ function lineCounts(files: DiffFile[]) {
   return { additions, deletions };
 }
 
+/** How many of the chapter's files are viewed. */
+export function chapterViewed(chapter: ReadingChapter, reviewedFiles: Set<string>): number {
+  return chapter.files.filter((file) => reviewedFiles.has(getFilePath(file))).length;
+}
+
+export interface ReadingProgress {
+  /** Where to read on: the first chapter with a file left, or the first one when there is none. */
+  next: ReadingChapter | undefined;
+  /** Chapters with every file viewed. */
+  viewed: number;
+  /** Every chapter is viewed. */
+  done: boolean;
+  /** For the button that opens `next`. */
+  label: string;
+}
+
+export function readingProgress(chapters: ReadingChapter[], reviewedFiles: Set<string>): ReadingProgress {
+  const left = chapters.filter((chapter) => chapterViewed(chapter, reviewedFiles) < chapter.files.length);
+  const done = chapters.length > 0 && left.length === 0;
+  const started = chapters.some((chapter) => chapterViewed(chapter, reviewedFiles) > 0);
+  return {
+    next: left[0] ?? chapters[0],
+    viewed: chapters.length - left.length,
+    done,
+    label: done ? 'Read again' : started ? 'Continue' : 'Start reading',
+  };
+}
+
 export interface ChapterGroup {
   phase: string | null;
   chapters: ReadingChapter[];

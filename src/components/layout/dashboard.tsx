@@ -406,7 +406,7 @@ export function Dashboard(props: DashboardProps) {
   };
 
   const signedOutEarly = hasRemote && !!auth && !auth.authenticated;
-  const openThreads = (repoThreads ?? []).filter((thread) => isOpenThread(thread) && !thread.otherBranch && !thread.unassigned);
+  const openThreads = (repoThreads ?? []).filter((thread) => isOpenThread(thread) && !thread.otherBranch && !thread.notCheckedOut && !thread.unassigned);
   const threadGroups = new Map<string, { label: string; count: number; claude: number }>();
   for (const thread of openThreads) {
     const group = threadGroups.get(thread.ref) ?? { label: runViewLabel(nav.repoPath, thread.ref), count: 0, claude: 0 };

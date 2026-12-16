@@ -10,14 +10,18 @@ import { buttonOutline } from '../ui/button-styles';
 import { PopoverSearch } from '../ui/popover-search';
 import { Spinner } from '../icons/spinner';
 import { useCommitDetails } from './diff-context-bar';
-import { CheckIcon, ChevronDownIcon, HistoryIcon, GitCommitIcon, GitCompareIcon, GitPullRequestIcon, HomeIcon, PencilIcon, XIcon } from '../ui/icon';
+import { CheckIcon, ChevronDownIcon, FolderSimpleIcon, HistoryIcon, GitBranchIcon, GitCommitIcon, GitCompareIcon, GitPullRequestIcon, HomeIcon, PencilIcon, XIcon } from '../ui/icon';
 import { Popover } from '../ui/popover';
 import { Skeleton, useElapsed, useRevealClass } from '../ui/skeleton';
 import { PrRefChip } from '../../features/pr/pr-chip';
 import { useCurrentPr } from '../../features/pr/pr-session';
 import { prReviewRef, prViewRefFor } from '../../lib/pr-ref';
+import type { BranchReview } from '../../lib/types';
 import { useViewedPrs } from '../../features/pr/pr-checkout';
 import { useTaskForPath } from '../../features/tasks/tasks';
+import { useFirstFew, useOpenReview, useReviewGroups } from '../../hooks/use-branch-reviews';
+import { baseLabel } from '../../lib/branch-reviews';
+import { ReviewMarks } from '../ui/review-marks';
 
 interface RefMenuProps {
   diffRef: string;
@@ -78,7 +82,7 @@ export function rangeParts(diffRef: string): { base: string; head: string } {
 export function useTargetLabel(diffRef: string, branch: string | null): { label: string; icon: ReactNode; pending: boolean } {
   const { details, loading: prLoading } = useGitHubPr();
   const viewed = useDiffPr(diffRef);
-  const { isPending: branchesPending, isError: branchesFailed } = useBranches();
+  const { data: branches, isPending: branchesPending, isError: branchesFailed } = useBranches();
   // A PR range on a branch that probably has a PR waits for GitHub, so the label doesn't go "branch vs main" → PR.
   const prExpected = usePrLookupExpected();
   const waitForPr = isPrShapedRef(diffRef) && prExpected;
@@ -118,6 +122,9 @@ export function useTargetLabel(diffRef: string, branch: string | null): { label:
   }
   if (diffRef.includes('..')) {
     const { base: from, head: to } = rangeParts(diffRef);
+    if (diffRef.includes('...') && branches?.some((item) => !item.isRemote && item.name === to)) {
+      return { label: `${to} vs ${from}`, icon: <GitCompareIcon className="w-3.5 h-3.5" />, pending: false };
+    }
     return { label: `${from} → ${to}`, icon: <GitCompareIcon className="w-3.5 h-3.5" />, pending: false };
   }
   return { label: descriptionForRef(diffRef), icon: <PencilIcon className="w-3.5 h-3.5" />, pending: false };
@@ -178,7 +185,7 @@ function CommitItem(props: { commit: Commit; selected: boolean; onClick: () => v
   );
 }
 
-function shortRelative(date: string): string {
+export function shortRelative(date: string): string {
   const minutes = Math.max(0, dayjs().diff(dayjs(date), 'minute'));
   if (minutes < 1) {
     return 'now';
@@ -222,6 +229,7 @@ function looksLikeRef(text: string) {
 export function RefMenu(props: RefMenuProps) {
   const { diffRef, branch, compact = false } = props;
   const nav = useRepoNav();
+  const openReview = useOpenReview();
   const task = useTaskForPath(nav.repoPath);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -290,6 +298,10 @@ export function RefMenu(props: RefMenuProps) {
             close();
             nav.toDiff(next);
           }}
+          onReview={(review) => {
+            close();
+            openReview(review);
+          }}
           onHistory={() => {
             close();
             nav.toHistory(parseCommitRef(diffRef) ?? undefined);
@@ -304,14 +316,16 @@ export function RefMenu(props: RefMenuProps) {
   );
 }
 
-function RefMenuPanel(props: { diffRef: string; branch: string | null; onPick: (ref: string) => void; onHistory: () => void; onPullRequests: () => void }) {
-  const { diffRef, branch, onPick, onHistory, onPullRequests } = props;
+function RefMenuPanel(props: { diffRef: string; branch: string | null; onPick: (ref: string) => void; onReview: (review: BranchReview) => void; onHistory: () => void; onPullRequests: () => void }) {
+  const { diffRef, branch, onPick, onReview, onHistory, onPullRequests } = props;
   const hasGitHubRemote = useHasGitHubRemote();
   const repoPath = useRepoPath();
   const { data: status } = useGitStatus();
   const { details, loading: prLoading } = useGitHubPr();
   const viewedQuery = useViewedPrs(repoPath, hasGitHubRemote);
   const openReviews = (viewedQuery.data ?? []).filter((pr) => pr.baseRef && pr.number !== details?.prNumber);
+  const { others: branchReviews } = useReviewGroups();
+  const { shown: shownReviews, hidden: hiddenReviews, showAll: showAllReviews } = useFirstFew(branchReviews, 5);
   const { base, trunk } = useBaseBranchState(details?.pr ?? null, branch);
   const [search, setSearch] = useState('');
   const [term, setTerm] = useState('');
@@ -479,7 +493,7 @@ function RefMenuPanel(props: { diffRef: string; branch: string | null; onPick: (
             onClick={() => onPick(trunk)}
           />
         )}
-        {showWork && openReviews.length > 0 && <div className={sectionClass}>Open reviews</div>}
+        {showWork && (openReviews.length > 0 || shownReviews.length > 0) && <div className={sectionClass}>Open reviews</div>}
         {showWork && openReviews.map((pr) => (
           <Item
             key={pr.number}
@@ -491,6 +505,27 @@ function RefMenuPanel(props: { diffRef: string; branch: string | null; onPick: (
             onClick={() => onPick(prViewRefFor(pr))}
           />
         ))}
+        {showWork && shownReviews.map((review) => (
+          <Item
+            key={review.key}
+            selected={!review.main.folder && diffRef === review.main.ref}
+            icon={review.main.folder ? <FolderSimpleIcon className="w-3.5 h-3.5" /> : <GitBranchIcon className="w-3.5 h-3.5" />}
+            title={`${review.branch} vs ${baseLabel(review, branchReviews)}`}
+            meta={
+              <span className="inline-flex items-center gap-2.5">
+                <ReviewMarks guide={review.hasGuide} comments={review.openThreads} />
+                <span className="min-w-6 text-right text-text-muted">{shortRelative(review.updatedAt)}</span>
+              </span>
+            }
+            tooltip={review.main.folder ? `Checked out in another folder; opens ${review.main.folder}` : 'Viewed, not checked out'}
+            onClick={() => onReview(review.main)}
+          />
+        ))}
+        {showWork && hiddenReviews > 0 && (
+          <button onClick={showAllReviews} className="w-full h-7 px-2.5 rounded-md text-left text-xs text-text-secondary hover:text-text hover:bg-hover transition-colors cursor-pointer">
+            Show {hiddenReviews} more
+          </button>
+        )}
         {showWork && hasGitHubRemote && (
           <Item
             selected={false}
