@@ -110,7 +110,7 @@ function OverviewPage(props: OverviewPageProps) {
   const groups = phaseGroups(chapters);
 
   return (
-    <div className="@container/guide">
+    <div className="guide-size @container/guide">
       <article className={overviewLayout}>
         <div className="min-w-0">
           <Eyebrow>Overview</Eyebrow>
@@ -184,7 +184,7 @@ function OverviewPage(props: OverviewPageProps) {
             )}
           </section>
 
-          {generalComments && <section className="mt-10">{generalComments}</section>}
+          {generalComments && <section className="guide-size-off mt-10">{generalComments}</section>}
         </div>
       </article>
     </div>

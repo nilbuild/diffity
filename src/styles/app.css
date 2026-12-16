@@ -544,6 +544,20 @@ tr.guide-line-focus.guide-range-top.guide-range-bottom > td:first-child {
 }
 
 /* Diagram nodes and arrows that open their code in the diff. */
+[data-fixed-title-bar] :is(.window-top, .rail-top) {
+  zoom: calc(1 / var(--ui-zoom, 1));
+}
+
+/* The guide at its own size (`applyGuideSize` in lib/typography.ts). */
+.guide-size {
+  zoom: var(--guide-zoom, 1);
+}
+
+/* Comments keep the interface size, and so do the menus they open. */
+.guide-size-off {
+  zoom: calc(1 / var(--guide-zoom, 1));
+}
+
 .mermaid-links [data-link] {
   cursor: pointer;
   outline: none;

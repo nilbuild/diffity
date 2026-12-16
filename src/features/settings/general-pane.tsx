@@ -7,13 +7,18 @@ import { ChevronDownIcon } from '../../components/ui/icon';
 import {
   CODE_SIZES,
   DEFAULT_CODE_SIZE,
+  DEFAULT_UI_SIZE,
+  GUIDE_SIZES,
   installedFonts,
   setCodeFont,
   setCodeSize,
+  setGuideSize,
   setTabSize,
   setUiFont,
+  setUiSize,
   setWrapLines,
   TAB_SIZES,
+  UI_SIZES,
   useTypography,
   type TabSize,
 } from '../../lib/typography';
@@ -263,7 +268,7 @@ function FontRow(props: { label: string; hint: string; defaultLabel: string; val
 }
 
 function TypographyGroup() {
-  const { uiFont, codeFont, codeSize, tabSize } = useTypography();
+  const { uiFont, codeFont, codeSize, uiSize, guideSize, tabSize } = useTypography();
   const { data: fonts } = useInstalledFonts();
 
   return (
@@ -284,6 +289,26 @@ function TypographyGroup() {
         fonts={fonts?.monospaced ?? []}
         onChange={setCodeFont}
       />
+      <PreferencesRow label="Interface size" hint="Menus, sidebars and comments. Code and the guide keep their own size.">
+        <Stepper
+          ariaLabel="Interface size"
+          value={uiSize}
+          steps={UI_SIZES}
+          defaultValue={DEFAULT_UI_SIZE}
+          format={(value) => `${value}%`}
+          onChange={setUiSize}
+        />
+      </PreferencesRow>
+      <PreferencesRow label="Guide size" hint="The overview, its diagram, and what the guide says about each chapter.">
+        <SelectField ariaLabel="Guide size" value={String(guideSize ?? '')} onChange={(next) => setGuideSize(Number(next) || null)}>
+          <option value="">Automatic</option>
+          {GUIDE_SIZES.map((size) => (
+            <option key={size} value={size}>
+              {size}%
+            </option>
+          ))}
+        </SelectField>
+      </PreferencesRow>
       <PreferencesRow label="Code font size" hint="Diffs and file contents.">
         <Stepper
           ariaLabel="Code font size"

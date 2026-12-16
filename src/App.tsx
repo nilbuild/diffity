@@ -5,7 +5,8 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router';
 import { Toaster } from 'sonner';
 import { openUrl } from './lib/tauri';
 import { queryClient } from './lib/query-client';
-import { isTauri } from './lib/platform';
+import { isMac, isTauri } from './lib/platform';
+import { DEFAULT_UI_SIZE, setUiSize, stepUiSize, useTypography } from './lib/typography';
 import { WelcomePage } from './routes/welcome';
 import { RepoLayout } from './routes/repo-layout';
 import { DiffRoute } from './routes/diff';
@@ -43,6 +44,24 @@ function useGlobalShortcuts() {
         event.preventDefault();
         openSettings();
         return;
+      }
+      if ((isMac ? event.metaKey : event.ctrlKey) && !event.altKey) {
+        const { uiSize } = useTypography.getState();
+        if (event.key === '+' || event.key === '=') {
+          event.preventDefault();
+          setUiSize(stepUiSize(uiSize, 1));
+          return;
+        }
+        if (event.key === '-' && !event.shiftKey) {
+          event.preventDefault();
+          setUiSize(stepUiSize(uiSize, -1));
+          return;
+        }
+        if (event.key === '0' && !event.shiftKey) {
+          event.preventDefault();
+          setUiSize(DEFAULT_UI_SIZE);
+          return;
+        }
       }
       if (event.key === '?' && !isTyping(event.target)) {
         event.preventDefault();

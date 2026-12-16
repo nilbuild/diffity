@@ -1008,7 +1008,7 @@ function ActivityRail() {
         event.stopPropagation();
       }}
     >
-      <div data-tauri-drag-region className="h-11 w-full shrink-0" />
+      <div data-tauri-drag-region className="rail-top h-11 w-full shrink-0" />
       <div className="relative min-h-0 w-full flex flex-col">
       <div aria-hidden className={cn('pointer-events-none absolute inset-x-0 top-0 z-10 h-8 bg-linear-to-b from-frame to-transparent transition-opacity duration-150', edges.above ? 'opacity-100' : 'opacity-0')} />
       <div ref={scrollRef} className="min-h-0 w-full overflow-y-auto overscroll-contain scrollbar-none">
