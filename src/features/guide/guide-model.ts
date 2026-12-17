@@ -95,6 +95,34 @@ function lineCounts(files: DiffFile[]) {
   return { additions, deletions };
 }
 
+/** How many of the chapter's files are viewed. */
+export function chapterViewed(chapter: ReadingChapter, reviewedFiles: Set<string>): number {
+  return chapter.files.filter((file) => reviewedFiles.has(getFilePath(file))).length;
+}
+
+export interface ReadingProgress {
+  /** Where to read on: the first chapter with a file left, or the first one when there is none. */
+  next: ReadingChapter | undefined;
+  /** Chapters with every file viewed. */
+  viewed: number;
+  /** Every chapter is viewed. */
+  done: boolean;
+  /** For the button that opens `next`. */
+  label: string;
+}
+
+export function readingProgress(chapters: ReadingChapter[], reviewedFiles: Set<string>): ReadingProgress {
+  const left = chapters.filter((chapter) => chapterViewed(chapter, reviewedFiles) < chapter.files.length);
+  const done = chapters.length > 0 && left.length === 0;
+  const started = chapters.some((chapter) => chapterViewed(chapter, reviewedFiles) > 0);
+  return {
+    next: left[0] ?? chapters[0],
+    viewed: chapters.length - left.length,
+    done,
+    label: done ? 'Read again' : started ? 'Continue' : 'Start reading',
+  };
+}
+
 export interface ChapterGroup {
   phase: string | null;
   chapters: ReadingChapter[];
@@ -128,11 +156,11 @@ export function stepLabel(chapters: ReadingChapter[], step: string): string {
 }
 
 /** The guide describes a different version of the changes than the one on screen. */
-export function isGuideStale(guide: Guide, fingerprint: string | undefined, chapters: ReadingChapter[]): boolean {
+export function isGuideStale(guide: Guide, diff: { fingerprint?: string; contentId?: string } | undefined, chapters: ReadingChapter[]): boolean {
   if (chapters.some((chapter) => chapter.extra)) {
     return true;
   }
-  return !!fingerprint && guide.fingerprint !== fingerprint;
+  return !!diff?.fingerprint && guide.fingerprint !== diff.fingerprint && guide.fingerprint !== diff.contentId;
 }
 
 /** Mermaid lines that colour the nodes for the current theme: `:::added`, `:::changed` and `:::removed` ones the agent marked, the rest neutral. */

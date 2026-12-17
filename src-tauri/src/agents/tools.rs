@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::core::scan::Importer;
-use crate::core::store::{current_scope, now};
+use crate::core::store::{now, session_key};
 use crate::core::types::{
     AuthorType, DiffResult, Guide, GuideAttention, GuideChapter, GuideContent, GuideFlowStep, GuideImpact, GuideNote,
     NewThread, Severity, Side,
@@ -765,7 +765,7 @@ async fn set_guide(backend: &dyn ReviewBackend, b: &Binding, a: GuideArgs) -> Re
         .save_guide(Guide {
             session_id: b.session_id.clone(),
             r#ref: b.r#ref.clone(),
-            fingerprint: diff.fingerprint,
+            fingerprint: if diff.content_id.is_empty() { diff.fingerprint } else { diff.content_id },
             agent_name: b.agent_name.clone(),
             created_at: now(),
             content,
@@ -781,8 +781,8 @@ async fn ensure_on_session_branch(backend: &dyn ReviewBackend, b: &Binding) -> R
     if session.scope.is_empty() {
         return Ok(());
     }
-    let repo = b.repo_path.clone();
-    let current = tokio::task::spawn_blocking(move || current_scope(&repo))
+    let (repo, view) = (b.repo_path.clone(), b.r#ref.clone());
+    let (_, current) = tokio::task::spawn_blocking(move || session_key(&repo, &view))
         .await
         .map_err(|e| AppError::internal(format!("task failed: {e}")))?;
     if current == session.scope {

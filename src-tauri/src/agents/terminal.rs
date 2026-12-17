@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::agents::backend::ReviewBackend;
 use crate::agents::tools::Binding;
 use crate::agents::types::AgentMode;
-use crate::core::store::session_scope;
+use crate::core::store::{named_branch, session_scope};
 use crate::core::types::{Thread, ThreadStatus};
 use crate::core::{AppError, Result};
 
@@ -86,23 +86,30 @@ pub async fn resolve(backend: &dyn ReviewBackend, client: &TerminalClient, args:
     if let Some(r) = asked.filter(|r| !is_safe_ref(r)) {
         return Err(AppError::invalid(format!("invalid ref `{r}`")));
     }
-    let threads: Vec<_> = backend
-        .repo_threads(repo)
-        .await?
-        .into_iter()
-        .filter(|(session, _)| session.scope == session_scope(repo, &session.r#ref))
+    let all = backend.repo_threads(repo).await?;
+    // Comments on another branch count only when they were left while reading it without a checkout (`main...feat`):
+    // the others may be about files that aren't on disk right now.
+    let threads: Vec<(String, &Thread)> = all
+        .iter()
+        .filter_map(|(session, thread)| {
+            if session.scope == session_scope(repo, &session.r#ref) {
+                return Some((session.r#ref.clone(), thread));
+            }
+            let view = thread.view_ref.as_deref().filter(|view| named_branch(repo, view).is_some())?;
+            Some((view.to_string(), thread))
+        })
         .collect();
     // The view whose open threads changed last: the one the user just commented in.
     let picked = asked.map(String::from).or_else(|| {
         threads
             .iter()
             .find(|(_, t)| t.status == ThreadStatus::Open && !t.pending)
-            .map(|(session, _)| session.r#ref.clone())
+            .map(|(view, _)| view.clone())
     });
     let r#ref = picked.unwrap_or_else(|| "work".to_string());
     let session = backend.get_or_create_session(repo, &r#ref).await?;
 
-    let mine: Vec<&Thread> = threads.iter().filter(|(s, _)| s.id == session.id).map(|(_, t)| t).collect();
+    let mine: Vec<&Thread> = all.iter().filter(|(s, _)| s.id == session.id).map(|(_, t)| t).collect();
     let open = mine.iter().filter(|t| t.status == ThreadStatus::Open && !t.pending).count();
     let drafts = mine.iter().filter(|t| is_draft(t)).count();
     let name = std::path::Path::new(repo).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -113,9 +120,8 @@ pub async fn resolve(backend: &dyn ReviewBackend, client: &TerminalClient, args:
     if open == 0 && asked.is_none() {
         let elsewhere = threads
             .iter()
-            .filter(|(s, t)| s.id != session.id && t.status == ThreadStatus::Open && !t.pending)
-            .map(|(s, _)| s.r#ref.clone())
-            .next();
+            .find(|(_, t)| t.session_id != session.id && t.status == ThreadStatus::Open && !t.pending)
+            .map(|(view, _)| view.clone());
         if let Some(other) = elsewhere {
             header.push_str(&format!(". There are open threads in {}; pass ref: \"{other}\"", ref_label(repo, &other)));
         }

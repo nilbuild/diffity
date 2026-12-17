@@ -7,6 +7,7 @@ import type {
   TerminalStatus,
   AgentEvent,
   Branch,
+  BranchReview,
   ClearedReview,
   Comment,
   Commit,
@@ -611,6 +612,16 @@ const handlers: Record<string, (args: Args) => unknown> = {
     [...threads.values()]
       .filter((t) => t.sessionId === args.sessionId)
       .map((t) => ({ ...t, comments: [...t.comments] })),
+  list_branch_reviews: (args) =>
+    [...sessions.values()].flatMap((session): BranchReview[] => {
+      const [base, branch] = session.ref.split('...');
+      const own = [...threads.values()].filter((t) => t.sessionId === session.id && t.status === 'open');
+      const guide = guides.get(session.id);
+      if (session.repoPath !== args.repoPath || !branches.some((item) => item.name === branch && !item.isCurrent) || (!guide && own.length === 0)) {
+        return [];
+      }
+      return [{ ref: session.ref, base, branch, checkedOut: false, hasGuide: !!guide, openThreads: own.length, viewedFiles: viewed.get(session.id)?.size ?? 0, updatedAt: own[0]?.updatedAt ?? guide?.createdAt ?? now() }];
+    }),
   list_repo_threads: (args) => {
     const bySession = new Map([...sessions.values()].map((session) => [session.id, session]));
     return [...threads.values()]

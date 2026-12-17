@@ -64,6 +64,7 @@ export function useViewedFiles(sessionId: string | null, diff: ParsedDiff | unde
     });
     tauri.setViewed(sessionId, path, contentHash, reviewed, viewRef).then(
       () => {
+        queryClient.invalidateQueries({ queryKey: ['branch-reviews'] });
         if (reviewed) {
           queryClient.invalidateQueries({ queryKey: ['viewed', sessionId] });
         }

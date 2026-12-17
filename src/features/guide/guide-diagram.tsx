@@ -39,7 +39,7 @@ export function GuideDiagram(props: { guide: Guide }) {
         <Legend className="bg-modified/15 border-modified/60" label="Changed" />
         {hasRemoved && <Legend className="bg-diff-del-bg border-deleted/60 border-dashed" label="Removed" />}
         <span className="flex-1" />
-        {links.size > 0 && <span className="text-text-muted">Click a box to open its code</span>}
+        {links.size > 0 && <span className="text-text-muted @max-lg/intro:hidden">Click a box to open its code</span>}
         {flow.length > 0 && (
           <span className="flex items-center gap-1">
             <StepControls stepper={stepper} count={flow.length} idleLabel={`${flow.length} steps`} noun="step" />

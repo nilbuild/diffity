@@ -1,7 +1,7 @@
 //! Repo-wide thread listing: every thread of a repo with a label for its view and whether it is still
 //! anchored in that view's current diff.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::core::diff::{self, WORKING_TREE_REFS};
@@ -9,7 +9,7 @@ use crate::core::error::Result;
 use crate::core::git;
 use crate::core::store::Store;
 use crate::core::types::{
-    CommitPointer, DiffResult, RepoThread, ReviewSession, Side, Thread, ThreadAnchor, GENERAL_FILE_PATH, TREE_REF,
+    BranchReview, CommitPointer, DiffResult, RepoThread, ReviewSession, Side, Thread, ThreadAnchor, GENERAL_FILE_PATH, TREE_REF,
 };
 
 const PATH_COMMENT_PREFIX: &str = "__path__:";
@@ -310,6 +310,69 @@ enum View {
     Unknown,
 }
 
+fn local_branches(repo: &Path) -> HashSet<String> {
+    let branches = git::list_branches(repo).unwrap_or_default();
+    branches.into_iter().filter(|b| !b.is_remote).map(|b| b.name).collect()
+}
+
+/// The base and branch a session reviews, when that branch can be read from any checkout (`main...feat`).
+fn reviewed_branch<'a>(session: &'a ReviewSession, branches: &HashSet<String>) -> Option<(&'a str, &'a str)> {
+    let (base, head) = session.r#ref.split_once("...")?;
+    let branch = if head == "HEAD" { session.scope.as_str() } else { head };
+    (!base.is_empty() && branches.contains(branch)).then_some((base, branch))
+}
+
+/// Reviews of local branches that have a guide or open comments, most recent first: those kept for this folder, and
+/// those of branches checked out in the repository's other folders.
+pub fn list_branch_reviews(store: &Store, repo_path: &str) -> Result<Vec<BranchReview>> {
+    let repo = Path::new(repo_path);
+    let branches = local_branches(repo);
+    let current = git::current_branch(repo)?;
+    let mut folders = vec![(None, store.sessions_with_activity(repo_path)?)];
+    for tree in git::list_worktrees(repo)?.into_iter().filter(|tree| !tree.is_current) {
+        let mut sessions = store.sessions_with_activity(&tree.path)?;
+        // What was reviewed there on other branches opens only after a checkout in that folder.
+        sessions.retain(|activity| tree.branch.as_deref() == Some(activity.session.scope.as_str()));
+        folders.push((Some(tree.path), sessions));
+    }
+    let mut bases: HashMap<String, bool> = HashMap::new();
+    let mut reviews: Vec<BranchReview> = Vec::new();
+    for (folder, sessions) in folders {
+        for activity in sessions {
+            let Some((base, branch)) = reviewed_branch(&activity.session, &branches) else {
+                continue;
+            };
+            let known = *bases
+                .entry(base.to_string())
+                .or_insert_with(|| git::verify_commit(repo, base).ok().flatten().is_some());
+            if !known {
+                continue;
+            }
+            let same = |review: &&mut BranchReview| review.folder == folder && review.base == base && review.branch == branch;
+            if let Some(review) = reviews.iter_mut().find(same) {
+                review.has_guide |= activity.has_guide;
+                review.open_threads += activity.open_threads;
+                review.viewed_files += activity.viewed_files;
+                continue;
+            }
+            let checked_out = folder.is_none() && current.as_deref() == Some(branch);
+            reviews.push(BranchReview {
+                r#ref: if checked_out || folder.is_some() { base.to_string() } else { format!("{base}...{branch}") },
+                base: base.to_string(),
+                branch: branch.to_string(),
+                checked_out,
+                folder: folder.clone(),
+                has_guide: activity.has_guide,
+                open_threads: activity.open_threads,
+                viewed_files: activity.viewed_files,
+                updated_at: activity.updated_at,
+            });
+        }
+    }
+    reviews.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(reviews)
+}
+
 /// Every thread of a repo across its views, most recently updated first.
 pub fn list_repo_threads(store: &Store, repo_path: &str, context_lines: u32) -> Result<Vec<RepoThread>> {
     let repo = Path::new(repo_path);
@@ -317,13 +380,36 @@ pub fn list_repo_threads(store: &Store, repo_path: &str, context_lines: u32) -> 
     let mut views: HashMap<String, (String, View)> = HashMap::new();
     let mut head: Option<Option<HeadCommit>> = None;
     let scope = crate::core::store::current_scope(repo_path);
+    let mut branches: Option<HashSet<String>> = None;
     let mut out = Vec::with_capacity(rows.len());
     for (session, thread) in rows {
+        let elsewhere = !session.scope.is_empty() && session.scope != scope;
+        let named = elsewhere
+            .then(|| reviewed_branch(&session, branches.get_or_insert_with(|| local_branches(repo))))
+            .flatten()
+            .map(|(base, branch)| format!("{base}...{branch}"));
+        if let Some(view) = named {
+            let session = ReviewSession { r#ref: view.clone(), ..session };
+            let (label, index) = views.entry(view).or_insert_with(|| load_view(repo, &session, context_lines));
+            let anchor = match index {
+                View::Diff(index) => index.anchor(&thread),
+                _ => ThreadAnchor::Unknown,
+            };
+            let mut item = to_repo_thread(&session, label.clone(), thread, anchor, None);
+            item.not_checked_out = true;
+            out.push(item);
+            continue;
+        }
+        // Left while the branch was read from another one; it is checked out now, and the app opens it as `main`.
+        let thread = match (session.r#ref.strip_suffix("...HEAD"), thread.view_ref.as_deref()) {
+            (Some(base), Some(view)) if !elsewhere && view == format!("{base}...{scope}") => Thread { view_ref: Some(base.to_string()), ..thread },
+            _ => thread,
+        };
         let session = ReviewSession {
             r#ref: thread.view_ref.clone().unwrap_or(session.r#ref),
             ..session
         };
-        if !session.scope.is_empty() && session.scope != scope {
+        if elsewhere {
             let label = format!("{} · {}", ref_label(repo, &session.r#ref), session.scope);
             let mut item = to_repo_thread(&session, label, thread, ThreadAnchor::Unknown, None);
             item.other_branch = Some(session.scope.clone());
@@ -393,6 +479,7 @@ fn to_repo_thread(
         moved_to,
         addressed_by: thread.addressed_by,
         other_branch: None,
+        not_checked_out: false,
         unassigned: false,
     }
 }
@@ -459,6 +546,94 @@ deleted file mode 100644
         assert_eq!(ref_label(repo, "main..HEAD"), "main → my-feature");
         assert_eq!(ref_label(repo, "main.."), "main → my-feature");
         assert_eq!(ref_label(repo, "origin/main...refs/diffity/pr/12"), "Pull request #12");
+    }
+
+    fn commit(repo: &Path, file: &str, text: &str) {
+        std::fs::write(repo.join(file), text).unwrap();
+        git::run(repo, &["add", "."]).unwrap();
+        git::run(repo, &["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "-m", "c"]).unwrap();
+    }
+
+    fn comment(store: &Store, session: &ReviewSession) {
+        store
+            .create_thread(&crate::core::types::NewThread {
+                session_id: session.id.clone(),
+                file_path: "a.txt".into(),
+                side: Side::New,
+                start_line: 2,
+                end_line: 2,
+                body: "why?".into(),
+                severity: None,
+                anchor_content: Some("two".into()),
+                author_type: None,
+                author_name: None,
+                pending: None,
+                view_ref: Some("main".into()),
+                promoted_from: None,
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn lists_reviews_of_the_repositorys_other_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (repo, other) = (root.join("app"), root.join("app-feat"));
+        std::fs::create_dir(&repo).unwrap();
+        git::run(&repo, &["init", "-q", "-b", "main"]).unwrap();
+        commit(&repo, "a.txt", "one\n");
+        git::run(&repo, &["worktree", "add", "-q", "-b", "feat", other.to_str().unwrap()]).unwrap();
+        commit(&other, "a.txt", "one\ntwo\n");
+        let store = Store::open_in_memory().unwrap();
+        comment(&store, &store.get_or_create_session(other.to_str().unwrap(), "main").unwrap());
+
+        let reviews = list_branch_reviews(&store, repo.to_str().unwrap()).unwrap();
+        assert_eq!(reviews.len(), 1);
+        assert_eq!((reviews[0].r#ref.as_str(), reviews[0].branch.as_str()), ("main", "feat"));
+        assert_eq!(reviews[0].folder.as_deref(), other.to_str());
+        assert!(!reviews[0].checked_out);
+
+        git::run(&other, &["switch", "-q", "-c", "later"]).unwrap();
+        assert!(list_branch_reviews(&store, repo.to_str().unwrap()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn lists_reviews_of_branches_that_are_not_checked_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        let path = repo.to_str().unwrap();
+        git::run(repo, &["init", "-q", "-b", "main"]).unwrap();
+        commit(repo, "a.txt", "one\n");
+        git::run(repo, &["switch", "-q", "-c", "feat"]).unwrap();
+        commit(repo, "a.txt", "one\ntwo\n");
+        let store = Store::open_in_memory().unwrap();
+        let session = store.get_or_create_session(path, "main").unwrap();
+        comment(&store, &session);
+        store.set_viewed(&session.id, "a.txt", "v2:1", None, true).unwrap();
+        let own = list_branch_reviews(&store, path).unwrap();
+        assert_eq!((own[0].r#ref.as_str(), own[0].checked_out, own.len()), ("main", true, 1));
+
+        git::run(repo, &["switch", "-q", "main"]).unwrap();
+        let reviews = list_branch_reviews(&store, path).unwrap();
+        assert_eq!(reviews.len(), 1);
+        assert_eq!((reviews[0].r#ref.as_str(), reviews[0].open_threads, reviews[0].has_guide), ("main...feat", 1, false));
+        assert_eq!(reviews[0].viewed_files, 1);
+        let threads = list_repo_threads(&store, path, 3).unwrap();
+        assert_eq!(threads[0].r#ref, "main...feat");
+        assert_eq!(threads[0].anchor, ThreadAnchor::Current);
+        assert!(threads[0].other_branch.is_none() && threads[0].not_checked_out);
+        assert!(!reviews[0].checked_out && reviews[0].folder.is_none());
+
+        store.conn().unwrap().execute("UPDATE threads SET view_ref = 'main...feat'", []).unwrap();
+        git::run(repo, &["switch", "-q", "feat"]).unwrap();
+        assert!(list_branch_reviews(&store, path).unwrap()[0].checked_out);
+        let threads = list_repo_threads(&store, path, 3).unwrap();
+        assert!(threads[0].r#ref == "main" && !threads[0].not_checked_out);
+        git::run(repo, &["switch", "-q", "main"]).unwrap();
+
+        git::run(repo, &["branch", "-q", "-D", "feat"]).unwrap();
+        assert!(list_branch_reviews(&store, path).unwrap().is_empty());
+        assert_eq!(list_repo_threads(&store, path, 3).unwrap()[0].other_branch.as_deref(), Some("feat"));
     }
 
     #[test]

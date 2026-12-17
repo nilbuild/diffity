@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseDiff } from '../src/lib/diff-parser';
-import { diagramWithStyles, flowFocus, isGuideStale, isGuideWorthy, NOT_IN_GUIDE_TITLE, phaseGroups, readingChapters, type ReadingChapter } from '../src/features/guide/guide-model';
+import { diagramWithStyles, flowFocus, isGuideStale, isGuideWorthy, NOT_IN_GUIDE_TITLE, phaseGroups, readingChapters, readingProgress, type ReadingChapter } from '../src/features/guide/guide-model';
 import type { Guide } from '../src/lib/types';
 
 const file = (path: string, added: number) => `diff --git a/${path} b/${path}
@@ -46,15 +46,44 @@ describe('readingChapters', () => {
   });
 });
 
+describe('readingProgress', () => {
+  const chapters = readingChapters(guide([chapter('Core', ['src/a.ts', 'src/b.ts']), chapter('Lock', ['package-lock.json'])]), files);
+  const progress = (...viewed: string[]) => {
+    const { next, ...rest } = readingProgress(chapters, new Set(viewed));
+    return { next: next?.title, ...rest };
+  };
+
+  it('goes on at the first chapter with a file left', () => {
+    expect(progress()).toEqual({ next: 'Core', viewed: 0, done: false, label: 'Start reading' });
+    expect(progress('src/a.ts')).toEqual({ next: 'Core', viewed: 0, done: false, label: 'Continue' });
+    expect(progress('src/a.ts', 'src/b.ts')).toEqual({ next: 'Lock', viewed: 1, done: false, label: 'Continue' });
+  });
+
+  it('starts over once everything is viewed', () => {
+    expect(progress('src/a.ts', 'src/b.ts', 'package-lock.json')).toEqual({ next: 'Core', viewed: 2, done: true, label: 'Read again' });
+  });
+
+  it('is not done while a file the guide never saw is left', () => {
+    const later = readingChapters(guide([chapter('Core', ['src/a.ts', 'src/b.ts'])]), files);
+    const { next, done } = readingProgress(later, new Set(['src/a.ts', 'src/b.ts']));
+    expect([next?.title, done]).toEqual([NOT_IN_GUIDE_TITLE, false]);
+  });
+
+  it('has nothing to read without chapters', () => {
+    expect(readingProgress([], new Set())).toMatchObject({ next: undefined, done: false });
+  });
+});
+
 describe('isGuideStale', () => {
   it('is stale when the fingerprint moved or files are not covered', () => {
     const g = guide([chapter('All', ['src/a.ts', 'src/b.ts', 'package-lock.json'])]);
     const chapters = readingChapters(g, files);
-    expect(isGuideStale(g, 'fp1', chapters)).toBe(false);
+    expect(isGuideStale(g, { fingerprint: 'fp1' }, chapters)).toBe(false);
+    expect(isGuideStale(g, { fingerprint: 'fp2', contentId: 'fp1' }, chapters)).toBe(false);
     expect(isGuideStale(g, undefined, chapters)).toBe(false);
-    expect(isGuideStale(g, 'fp2', chapters)).toBe(true);
+    expect(isGuideStale(g, { fingerprint: 'fp2', contentId: 'id2' }, chapters)).toBe(true);
     const partial = guide([chapter('Some', ['src/a.ts'])]);
-    expect(isGuideStale(partial, 'fp1', readingChapters(partial, files))).toBe(true);
+    expect(isGuideStale(partial, { fingerprint: 'fp1' }, readingChapters(partial, files))).toBe(true);
   });
 });
 

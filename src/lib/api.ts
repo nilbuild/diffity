@@ -174,6 +174,7 @@ export async function fetchDiff(hideWhitespace: boolean, ref?: string, showIgnor
   const diff = parseDiff(result.patch);
   diff.hiddenFiles = result.hiddenFiles ?? [];
   diff.fingerprint = result.fingerprint;
+  diff.contentId = result.contentId;
   const summaries = new Map<string, DiffFileSummary>();
   for (const file of result.files) {
     summaries.set(file.path, file);

@@ -6,14 +6,10 @@ import { MarkdownContent } from '../../components/layout/markdown-content';
 import { splitPath } from '../../components/ui/path-label';
 import { buttonGhost, buttonOutline, buttonPrimary } from '../../components/ui/button-styles';
 import { AlertCircleIcon, ArrowLeftIcon, CheckIcon, ChevronRightIcon } from '../../components/ui/icon';
-import type { ReadingChapter } from './guide-model';
+import { chapterViewed, type ReadingChapter } from './guide-model';
 import { OVERVIEW_STEP, type GuideStep } from './use-guide';
 import { CareCallout, ImpactList } from './guide-views';
 import { linkRefs } from './guide-refs';
-
-export function chapterViewed(chapter: ReadingChapter, reviewedFiles: Set<string>): number {
-  return chapter.files.filter((file) => reviewedFiles.has(getFilePath(file))).length;
-}
 
 /** The open step and how to move from it: `go(1)` is the next chapter, `go(-1)` the previous one or the overview. */
 export function stepNav(chapters: ReadingChapter[], step: GuideStep, onStep: (step: GuideStep) => void) {
@@ -45,7 +41,7 @@ export function CriticalTag(props: { chapter: ReadingChapter }) {
     return null;
   }
   return (
-    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-modified/15 text-modified" title="Spots the guide marks for extra care">
+    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap bg-modified/15 text-modified" title="Spots the guide marks for extra care">
       <AlertCircleIcon size={10} />
       {count === 1 ? '1 spot needs care' : `${count} spots need care`}
     </span>

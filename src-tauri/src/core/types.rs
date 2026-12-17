@@ -134,6 +134,10 @@ pub struct DiffResult {
     pub files: Vec<DiffFileSummary>,
     pub patch: String,
     pub fingerprint: String,
+    /// Names the change itself: the same files with the same contents give the same id on any checkout, committed
+    /// or not. `fingerprint` also moves with HEAD and file times.
+    #[serde(default)]
+    pub content_id: String,
     /// Changed files left out because `.diffityignore` (or the repo's local list) hides them.
     #[serde(default)]
     pub hidden_files: Vec<String>,
@@ -578,6 +582,26 @@ pub struct CommitPointer {
     pub subject: String,
 }
 
+/// A local branch's review that has a guide or open comments, opened as `ref`: `main` where the branch is checked
+/// out, else `main...feat`.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchReview {
+    #[serde(rename = "ref")]
+    pub r#ref: String,
+    pub base: String,
+    pub branch: String,
+    /// Checked out in the folder that was asked about.
+    pub checked_out: bool,
+    /// The other folder (worktree) of the repository that the review lives in.
+    pub folder: Option<String>,
+    pub has_guide: bool,
+    pub open_threads: u32,
+    /// Files marked as viewed. A mark can be older than the file's current change.
+    pub viewed_files: u32,
+    pub updated_at: String,
+}
+
 /// One thread of a repo, with the view it lives in, for the repo-wide comments list.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -607,6 +631,9 @@ pub struct RepoThread {
     /// The branch a HEAD-relative view's thread was left on, when that isn't the checked-out branch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other_branch: Option<String>,
+    /// Left on a local branch that isn't checked out, whose view (`main...feat`) opens without a checkout.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_checked_out: bool,
     /// Left on uncommitted changes before those were kept per branch, so its branch is unknown (`is_legacy_session`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unassigned: bool,

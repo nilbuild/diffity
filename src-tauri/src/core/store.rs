@@ -192,6 +192,34 @@ pub fn session_scope(repo_path: &str, r#ref: &str) -> String {
     current_scope(repo_path)
 }
 
+/// What a review session holds that is worth coming back to.
+pub struct SessionActivity {
+    pub session: ReviewSession,
+    pub has_guide: bool,
+    pub open_threads: u32,
+    pub viewed_files: u32,
+    pub updated_at: String,
+}
+
+/// `main` and `feat` for `main...feat`, a branch read without checking it out. `None` when the head isn't a local
+/// branch, or when the base moves with the checkout.
+pub fn named_branch<'a>(repo_path: &str, r#ref: &'a str) -> Option<(&'a str, &'a str)> {
+    let (base, branch) = r#ref.split_once("...")?;
+    if base.is_empty() || is_branch_relative(base) && !is_all_changes_ref(base) {
+        return None;
+    }
+    git::is_local_branch(Path::new(repo_path), branch).ok()?.then_some((base, branch))
+}
+
+/// The ref and scope a view's review session is stored under. A branch has one review per base, whether it is
+/// checked out (`main`, `main...HEAD`) or read from another branch (`main...feat`).
+pub fn session_key(repo_path: &str, r#ref: &str) -> (String, String) {
+    match named_branch(repo_path, r#ref) {
+        Some((base, branch)) => (format!("{base}...HEAD"), branch.to_string()),
+        None => (shared_session_ref(r#ref), session_scope(repo_path, r#ref)),
+    }
+}
+
 /// A session of uncommitted changes from before those were kept per branch. Nothing records which branch its
 /// comments were left on, so no branch claims it (`get_or_create_scoped_session`) and it is never posted to a PR;
 /// each comment is kept on a branch by hand (`keep_thread_on_branch`).
@@ -971,16 +999,47 @@ impl Store {
 
     // ---- sessions ----
 
-    /// Get-or-create the review session of a view, keyed by (repo_path, shared ref, scope); see `shared_session_ref`
-    /// and `session_scope`. The returned session carries the view's own `ref`.
+    /// Get-or-create the review session of a view, keyed by (repo_path, shared ref, scope); see `session_key`.
+    /// The returned session carries the view's own `ref`.
     pub fn get_or_create_session(&self, repo_path: &str, r#ref: &str) -> Result<ReviewSession> {
-        let scope = session_scope(repo_path, r#ref);
+        let (shared, scope) = session_key(repo_path, r#ref);
+        self.adopt_named_session(repo_path, &shared, &scope)?;
         self.retire_sessions_before_branch(repo_path, &scope)?;
-        let session = self.get_or_create_scoped_session(repo_path, &shared_session_ref(r#ref), &scope)?;
+        let session = self.get_or_create_scoped_session(repo_path, &shared, &scope)?;
         Ok(ReviewSession {
             r#ref: r#ref.to_string(),
             ..session
         })
+    }
+
+    /// Reviews of `main...feat` used to be separate from the review of `feat` while checked out. The first time
+    /// either is opened, the separate one joins the branch's.
+    fn adopt_named_session(&self, repo_path: &str, shared: &str, scope: &str) -> Result<()> {
+        let Some(base) = shared.strip_suffix("...HEAD").filter(|_| !scope.is_empty()) else {
+            return Ok(());
+        };
+        let mut conn = self.conn()?;
+        let id_of = |conn: &Connection, r#ref: &str, scope: &str| {
+            conn.query_row(
+                "SELECT id FROM review_sessions WHERE repo_path = ?1 AND ref = ?2 AND scope = ?3",
+                params![repo_path, r#ref, scope],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+        };
+        let Some(from) = id_of(&conn, &format!("{base}...{scope}"), "")? else {
+            return Ok(());
+        };
+        let Some(into) = id_of(&conn, shared, scope)? else {
+            conn.execute("UPDATE review_sessions SET ref = ?2, scope = ?3 WHERE id = ?1", params![from, shared, scope])?;
+            return Ok(());
+        };
+        let tx = conn.transaction()?;
+        tx.execute("UPDATE OR IGNORE guides SET session_id = ?2 WHERE session_id = ?1", params![from, into])?;
+        tx.execute("DELETE FROM guides WHERE session_id = ?1", [&from])?;
+        merge_sessions(&tx, &from, &into)?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// A branch deleted and created again under the same name holds new work, so sessions from before it was
@@ -1143,6 +1202,38 @@ impl Store {
                 Ok((session, with_comments(&conn, thread)?))
             })
             .collect()
+    }
+
+    /// The sessions of a repo with a guide or open threads, most recently touched first.
+    pub fn sessions_with_activity(&self, repo_path: &str) -> Result<Vec<SessionActivity>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT s.id, s.ref, s.scope, g.session_id IS NOT NULL, count(t.id),
+                    max(coalesce(max(t.updated_at), ''), coalesce(g.created_at, '')) AS touched,
+                    (SELECT count(*) FROM viewed_files v WHERE v.session_id = s.id)
+               FROM review_sessions s
+               LEFT JOIN guides g ON g.session_id = s.id
+               LEFT JOIN threads t ON t.session_id = s.id AND t.status = 'open'
+              WHERE s.repo_path = ?1
+              GROUP BY s.id
+             HAVING g.session_id IS NOT NULL OR count(t.id) > 0
+              ORDER BY touched DESC",
+        )?;
+        let rows = stmt.query_map([repo_path], |r| {
+            Ok(SessionActivity {
+                session: ReviewSession {
+                    id: r.get(0)?,
+                    repo_path: repo_path.to_string(),
+                    r#ref: r.get(1)?,
+                    scope: r.get(2)?,
+                },
+                has_guide: r.get(3)?,
+                open_threads: r.get(4)?,
+                updated_at: r.get(5)?,
+                viewed_files: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     pub fn get_thread(&self, thread_id: &str) -> Result<Thread> {
@@ -2306,6 +2397,80 @@ mod tests {
         assert_ne!(second.id, first.id);
         assert_eq!(second.scope, "feat");
         assert!(store.get_session_by_id(&first.id).unwrap().scope.starts_with("feat (before "));
+    }
+
+    fn repo_with_feat() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        git_in(tmp.path(), &["init", "-q", "-b", "main"]);
+        git_in(tmp.path(), &["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "a"]);
+        git_in(tmp.path(), &["checkout", "-q", "-b", "feat"]);
+        tmp
+    }
+
+    #[test]
+    fn a_branch_keeps_its_review_when_it_is_not_checked_out() {
+        let tmp = repo_with_feat();
+        let path = tmp.path().to_str().unwrap();
+        let store = Store::init(Connection::open_in_memory().unwrap()).unwrap();
+        let checked_out = store.get_or_create_session(path, "main").unwrap();
+
+        git_in(tmp.path(), &["checkout", "-q", "main"]);
+        let named = store.get_or_create_session(path, "main...feat").unwrap();
+        assert_eq!(named.id, checked_out.id);
+        assert_eq!(named.r#ref, "main...feat");
+        assert_ne!(store.get_or_create_session(path, "main...HEAD").unwrap().id, checked_out.id);
+        assert_eq!(store.get_or_create_session(path, "main...v1").unwrap().scope, "");
+        assert_eq!(store.get_or_create_session(path, "HEAD...feat").unwrap().scope, "main");
+    }
+
+    #[test]
+    fn a_separate_review_of_a_named_branch_joins_the_branchs_own() {
+        let tmp = repo_with_feat();
+        let path = tmp.path().to_str().unwrap();
+        let insert = |store: &Store, id: &str, r#ref: &str, scope: &str| {
+            let conn = store.conn().unwrap();
+            conn.execute(
+                "INSERT INTO review_sessions (id, repo_path, ref, scope, created_at) VALUES (?1, ?2, ?3, ?4, '2999-01-01T00:00:00.000Z')",
+                params![id, path, r#ref, scope],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO threads (id, session_id, file_path, side, start_line, end_line, status, created_at, updated_at)
+                   VALUES ('t-' || ?1, ?1, 'a.rs', 'new', 1, 1, 'open', 'x', 'x')",
+                [id],
+            )
+            .unwrap();
+        };
+
+        let alone = Store::init(Connection::open_in_memory().unwrap()).unwrap();
+        insert(&alone, "named", "main...feat", "");
+        let session = alone.get_or_create_session(path, "main").unwrap();
+        assert_eq!(alone.list_threads(&session.id, None).unwrap().len(), 1);
+
+        let both = Store::init(Connection::open_in_memory().unwrap()).unwrap();
+        insert(&both, "named", "main...feat", "");
+        insert(&both, "own", "main...HEAD", "feat");
+        assert_eq!(both.get_or_create_session(path, "main...feat").unwrap().id, "own");
+        assert_eq!(both.list_threads("own", None).unwrap().len(), 2);
+        assert!(both.get_session_by_id("named").is_err());
+
+        let guides = Store::init(Connection::open_in_memory().unwrap()).unwrap();
+        for (id, r#ref, scope) in [("named", "main...feat", ""), ("own", "main...HEAD", "feat")] {
+            insert(&guides, id, r#ref, scope);
+            guides
+                .conn()
+                .unwrap()
+                .execute(
+                    "INSERT INTO guides (session_id, ref, fingerprint, agent_name, content_json, created_at)
+                       VALUES (?1, ?2, ?1, 'a', '{\"summary\":\"s\",\"chapters\":[]}', 'x')",
+                    [id, r#ref],
+                )
+                .unwrap();
+        }
+        guides.get_or_create_session(path, "main").unwrap();
+        assert_eq!(guides.get_guide("own").unwrap().unwrap().fingerprint, "own");
+        assert!(guides.get_guide("named").unwrap().is_none());
+        assert_eq!(guides.list_threads("own", None).unwrap().len(), 2);
     }
 
 }

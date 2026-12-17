@@ -401,6 +401,7 @@ pub fn run() {
             commands::comments::get_session,
             commands::comments::list_threads,
             commands::comments::list_repo_threads,
+            commands::comments::list_branch_reviews,
             commands::comments::create_thread,
             commands::comments::add_reply,
             commands::comments::edit_comment,

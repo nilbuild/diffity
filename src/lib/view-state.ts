@@ -9,8 +9,8 @@ import { getRepoPathOrNull } from './api';
 const MAX_ENTRIES = 5000;
 const memory = new Map<string, unknown>();
 
-function scoped(key: string) {
-  return `${getRepoPathOrNull() ?? ''}\u0000${key}`;
+function scoped(key: string, repoPath = getRepoPathOrNull()) {
+  return `${repoPath ?? ''}\u0000${key}`;
 }
 
 function readScoped<T>(full: string, fallback: T): T {
@@ -38,8 +38,9 @@ export function readViewState<T>(key: string, fallback: T): T {
   return readScoped(scoped(key), fallback);
 }
 
-export function writeViewState(key: string, value: unknown) {
-  writeScoped(scoped(key), value);
+/** `repoPath` is the repository the state belongs to, when it isn't the current one. */
+export function writeViewState(key: string, value: unknown, repoPath = getRepoPathOrNull()) {
+  writeScoped(scoped(key, repoPath), value);
 }
 
 /** One entry bound to the repository current at render, so an unmount cleanup after a project switch writes to the right one. */
