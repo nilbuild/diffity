@@ -10,7 +10,7 @@ import { useGitHubPr, useGitHubRemote, useGitHubSignIn } from '../../hooks/use-r
 import { Spinner } from '../../components/icons/spinner';
 import { Skeleton } from '../../components/ui/skeleton';
 import { ChecksStatus, PrStateIcon, ReviewDecision, headLabel, relative } from './pr-meta';
-import { openPullRequestIn, parsePrInput, prRefFor, useCheckoutState } from './pr-checkout';
+import { choosePrOpen, parsePrInput, prRefFor, useCheckoutState } from './pr-checkout';
 import { GitHubIcon, GitPullRequestIcon, RefreshIcon, SearchIcon, XIcon } from '../../components/ui/icon';
 
 export function usePullRequests(enabled: boolean) {
@@ -161,7 +161,7 @@ function PullRequestsBody() {
       nav.toDiff(prRefFor(pr));
       return;
     }
-    void openPullRequestIn(nav.repoPath, input, nav);
+    void choosePrOpen(nav.repoPath, input, nav, { title: pr?.title, state: pr?.state });
   };
 
   const handleKey = (event: ReactKeyboardEvent) => {

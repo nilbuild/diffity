@@ -10,7 +10,7 @@ import { diffOptions } from '../../queries/diff';
 import { ReviewPopover, requestAskClaude } from '../../features/claude/review-form';
 import { agentMeta } from '../../features/claude/agents';
 import { usePullRequests } from '../../features/pr/pull-requests-dialog';
-import { checkoutPullRequest, clearFailedOpen, openPrWorktree, openPullRequestIn, openViewedReview, reviewEnded, useCheckoutState, useMergeLeftoverReview, usePrWorkMode, folderName, uncommittedFileCount, useViewedPrs } from '../../features/pr/pr-checkout';
+import { askHowToOpen, checkoutPullRequest, clearFailedOpen, openPrWorktree, openViewedReview, reviewEnded, useCheckoutState, useMergeLeftoverReview, folderName, uncommittedFileCount, useViewedPrs } from '../../features/pr/pr-checkout';
 import { prViewRefFor, viewedPrNumber } from '../../lib/pr-ref';
 import { WorkingBadge } from '../ui/working-badge';
 import { BranchSwitcher } from '../../features/pr/branch-switcher';
@@ -384,18 +384,14 @@ export function Dashboard(props: DashboardProps) {
   const worktreeNumbers = new Set(worktrees.map((task) => task.prNumber));
   const worktreeStatuses = useTaskStatuses(worktrees);
   const unsavedWorktrees = useUnsavedWorktrees(worktrees, worktreeStatuses);
-  const { mode: workMode } = usePrWorkMode();
   const { data: gitTrees } = useWorktrees();
   const heldBy = (number: number) => heldPrs?.find((item) => item.number === number)?.path ?? null;
-  const heldActions = (path: string, number: number, stayOn?: string) => [
-    { label: `Open ${folderName(path)}`, title: shortPath(path), icon: <FolderSimpleIcon size="sm" />, separated: true, onSelect: () => void openRepoAt(path, nav.navigate) },
-    { label: 'Check out here…', title: 'Move the PR’s branch to this folder', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${number}`, nav, stayOn) },
+  const openHeld = (path: string) => ({ label: `Open ${folderName(path)}`, title: shortPath(path), icon: <FolderSimpleIcon size="sm" />, separated: true, onSelect: () => void openRepoAt(path, nav.navigate) });
+  const checkoutAction = (number: number, stayOn?: string) => ({ label: 'Check out here', title: 'Switch this folder to its branch', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${number}`, nav, stayOn) });
+  const editActions = (number: number, held: string | null, stayOn?: string) => [
+    held ? openHeld(held) : { label: 'Edit in a worktree', title: 'In a separate folder, so your branch stays as it is', icon: <FolderSimpleIcon size="sm" />, separated: true, onSelect: () => void openPrWorktree(nav.repoPath, number, nav) },
+    checkoutAction(number, stayOn),
   ];
-  const workActions = (number: number, stayOn?: string) => {
-    const worktree = { label: 'Open in worktree', title: 'Edit in a separate folder; your branch stays as it is', icon: <FolderSimpleIcon size="sm" />, onSelect: () => void openPrWorktree(nav.repoPath, number, nav) };
-    const checkout = { label: 'Check out', title: 'Switch this folder to the PR’s branch to edit it', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${number}`, nav, stayOn) };
-    return workMode === 'checkout' ? [{ ...checkout, separated: true }, worktree] : [{ ...worktree, separated: true }, checkout];
-  };
   const githubAction = (url: string) => ({ label: 'Open on GitHub', icon: <GitHubIcon size="sm" />, separated: true, onSelect: () => void openUrl(url) });
   const [removing, setRemoving] = useState<Task | null>(null);
   const runs = useRunningRuns(nav.repoPath);
@@ -777,10 +773,10 @@ export function Dashboard(props: DashboardProps) {
                                 </span>
                               ),
                             }, () => void openViewedReview(nav.repoPath, pr, nav, { inline: true }))}
-                            tooltip="Open read-only"
+                            tooltip="Open your review"
                             actions={[
                               ...(ref ? [{ label: 'Review changes', icon: <SparkleIcon size="sm" className="text-claude" />, onSelect: () => askClaudeFor(ref) }] : []),
-                              ...(held ? heldActions(held, pr.number, ref ?? undefined) : workActions(pr.number, ref ?? undefined)),
+                              ...editActions(pr.number, held, ref ?? undefined),
                               ...(pr.url ? [githubAction(pr.url)] : []),
                             ]}
                           />
@@ -816,10 +812,10 @@ export function Dashboard(props: DashboardProps) {
                                 </>
                               ),
                               stats: <StatCell additions={pr.additions} deletions={pr.deletions} bar={<DiffStatBar additions={pr.additions} deletions={pr.deletions} />} />,
-                            }, () => void openPullRequestIn(nav.repoPath, `#${pr.number}`, nav, { inline: true }))}
-                            tooltip="Open read-only"
+                            }, () => askHowToOpen({ repoPath: nav.repoPath, input: `#${pr.number}`, number: pr.number, title: pr.title, inline: true, held }))}
+                            tooltip="Review or edit it"
                             actions={[
-                              ...(held ? heldActions(held, pr.number) : workActions(pr.number)),
+                              ...(held ? [openHeld(held)] : []),
                               githubAction(pr.url),
                             ]}
                           />

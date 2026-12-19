@@ -18,7 +18,7 @@ import { useCopy } from '../../hooks/use-copy';
 import { repoBase, useRepoNav } from '../../hooks/use-repo';
 import { gitStatusOptions, useDiffPr, useGitHubPr, useGitStatus, useRepoMeta } from '../../hooks/use-repo-state';
 import { closeReview, pullPrComments } from '../../features/pr/pr-checkout';
-import { CheckoutMenu } from '../../features/pr/checkout-menu';
+import { PrEditMenu } from '../../features/pr/pr-edit-menu';
 import { AuthorAvatar } from './commit-list';
 import { isAllChangesRef, isPrShapedRef, prDiffRef, rangeParts, shortBase, uncommittedTwin } from './ref-menu';
 import { CheckIcon, ChevronDownIcon, CopyIcon, EyeIcon, GitCompareIcon, HistoryIcon, XIcon } from '../ui/icon';
@@ -302,12 +302,12 @@ function PrViewNotice(props: { pr: PullRequest; diffRef: string }) {
       {behind
         ? <span className="w-1.5 h-1.5 rounded-full bg-modified shrink-0" aria-hidden />
         : <EyeIcon size="xs" className="shrink-0 text-accent" />}
-      <span className="min-w-0 flex-1 truncate" title="Diffity fetched this pull request's commits without switching your branch. Your uncommitted changes and running agents are untouched.">
+      <span className="min-w-0 flex-1 truncate" title="Diffity fetched this pull request’s commits without switching your branch. Agents can review it and reply to comments, but can’t change it.">
         {behind
           ? <>#{pr.number} has new commits since you opened it. This diff shows <code className="font-mono text-xs text-text">{shown?.slice(0, 7)}</code>.</>
           : checkedOut
             ? <>Also checked out here, on {branchPr?.headRef ?? 'its branch'}.</>
-            : <>Read-only. Your branch stays as it is.</>}
+            : <>Read-only review. Your files don’t change.</>}
       </span>
       {behind && (
         <button onClick={() => void update()} disabled={busy} className={cn(buttonGhost, 'h-6 px-2 text-xs text-text')}>
@@ -316,7 +316,7 @@ function PrViewNotice(props: { pr: PullRequest; diffRef: string }) {
         </button>
       )}
       {!checkedOut && (
-        <CheckoutMenu repoPath={nav.repoPath} number={pr.number} stayOn={diffRef} title="Run the code, edit it or let an agent fix comments" />
+        <PrEditMenu repoPath={nav.repoPath} number={pr.number} stayOn={diffRef} />
       )}
       {!checkedOut && (
         <button
