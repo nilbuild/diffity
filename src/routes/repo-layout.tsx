@@ -57,8 +57,10 @@ function usePrCheckout() {
   const pr = params.get('pr');
   const handled = useRef<string | null>(null);
 
+  const files = location.pathname.endsWith('/tree');
+
   useEffect(() => {
-    if (!pr || handled.current === location.key) {
+    if (!pr || files || handled.current === location.key) {
       return;
     }
     handled.current = location.key;
@@ -66,7 +68,7 @@ function usePrCheckout() {
     next.delete('pr');
     setParams(next, { replace: true });
     void openPullRequestIn(nav.repoPath, pr, nav);
-  }, [pr, params, setParams, nav, location.key]);
+  }, [pr, files, params, setParams, nav, location.key]);
 }
 
 function isTyping(target: EventTarget | null): boolean {
