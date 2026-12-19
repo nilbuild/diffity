@@ -16,6 +16,7 @@ import { PathLabel } from '../../components/ui/path-label';
 import { StatusLetter } from '../../components/tree/file-tree-item';
 import { Skeleton } from '../../components/ui/skeleton';
 import { commitFiles, commitPathspecs } from './commit-files';
+import { prWords } from '../../lib/repo-forge';
 
 interface CommitRequest {
   prNumber: number | null;
@@ -170,7 +171,7 @@ function CommitDialogBody(props: { prNumber: number | null }) {
         }
       }
       const what = plural(picked.length, 'file');
-      toast.success(push ? `Committed and pushed ${what}${prNumber ? ` to PR #${prNumber}` : ''}` : `Committed ${what}`, { description: message.split('\n')[0] });
+      toast.success(push ? `Committed and pushed ${what}${prNumber ? ` to ${prWords().short} ${prWords().sigil}${prNumber}` : ''}` : `Committed ${what}`, { description: message.split('\n')[0] });
       closeCommitDialog();
     } catch (error) {
       toast.error('Commit failed', { description: tauri.errorMessage(error) });
@@ -204,10 +205,10 @@ function CommitDialogBody(props: { prNumber: number | null }) {
           }
         }}
       >
-        <h3 className="text-[15px] font-semibold text-text">{prNumber ? `Commit and push to PR #${prNumber}` : 'Commit changes'}</h3>
+        <h3 className="text-[15px] font-semibold text-text">{prNumber ? `Commit and push to ${prWords().short} ${prWords().sigil}${prNumber}` : 'Commit changes'}</h3>
         <p className="mt-1 text-[13px] text-text-secondary">
           Commits the ticked files on <code className="font-mono text-xs text-text break-all">{branch}</code>
-          {prNumber ? ', then pushes the branch so the pull request updates.' : '.'} Unticked files stay as they are.
+          {prNumber ? `, then pushes the branch so the ${prWords().pr} updates.` : '.'} Unticked files stay as they are.
         </p>
         <div className="mt-3 flex min-h-0 flex-col rounded-lg border border-border bg-bg">
           <label className="flex h-9 shrink-0 items-center gap-2.5 border-b border-border px-3 text-[13px] text-text-secondary cursor-pointer select-none">

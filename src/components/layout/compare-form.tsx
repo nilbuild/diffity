@@ -3,6 +3,7 @@ import { useBranches } from '../../hooks/use-repo-state';
 import { cn } from '../../lib/cn';
 import { buttonGhost, buttonPrimary, inputField } from '../ui/button-styles';
 import { SwapIcon } from '../ui/icon';
+import { prWords } from '../../lib/repo-forge';
 
 function RefInput(props: { value: string; onChange: (value: string) => void; placeholder: string; options: string[]; autoFocus?: boolean }) {
   const { value, onChange, placeholder, options, autoFocus } = props;
@@ -94,7 +95,7 @@ export function CompareForm(props: { defaultBase: string | null; defaultHead?: s
       }}
     >
       <div className="text-[13px] font-medium text-text">Compare changes</div>
-      <p className="mt-0.5 mb-3 text-xs text-text-secondary">The changes Compare has on top of Base, the way a pull request shows them.</p>
+      <p className="mt-0.5 mb-3 text-xs text-text-secondary">The changes Compare has on top of Base, the way a {prWords().pr} shows them.</p>
       <div className="grid grid-cols-[56px_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
         <span className="text-xs text-text-secondary">Base</span>
         <RefInput autoFocus value={base} onChange={setBase} placeholder={defaultBase ?? 'branch, tag or commit'} options={refOptions} />

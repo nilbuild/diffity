@@ -20,6 +20,7 @@ import { useTaskForPath } from '../../features/tasks/tasks';
 import { TaskStatusLine } from '../../features/tasks/task-status-line';
 import { fileManagerName } from '../../lib/platform';
 import { GroupPill } from '../../features/groups/group-pill';
+import { prWords } from '../../lib/repo-forge';
 
 interface StatusBarProps {
   diffRef?: string;
@@ -138,10 +139,10 @@ export function StatusBar(props: StatusBarProps) {
             <button
               onClick={() => nav.toDiff(prDiffRef(details))}
               className={`${itemClass} shrink-0 hover:bg-hover hover:text-text cursor-pointer ${prReveal}`}
-              title={`This branch’s pull request: ${details.prTitle}`}
+              title={`This branch’s ${prWords().pr}: ${details.prTitle}`}
             >
               <GitPullRequestIcon className="w-3 h-3 shrink-0" />
-              <span className="tabular-nums">PR #{details.prNumber}</span>
+              <span className="tabular-nums">{prWords().short} {prWords().sigil}{details.prNumber}</span>
             </button>
           )}
           <span className={itemClass}>

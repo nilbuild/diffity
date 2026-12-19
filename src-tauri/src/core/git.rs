@@ -221,7 +221,8 @@ pub fn current_branch(repo: &Path) -> Result<Option<String>> {
 pub fn choose_pr_remote(remotes: &[String], gh_resolved: &str) -> Option<String> {
     let gh_default = gh_resolved.lines().find_map(|line| {
         let (key, value) = line.split_once(char::is_whitespace)?;
-        let name = key.strip_prefix("remote.")?.strip_suffix(".gh-resolved")?;
+        let name = key.strip_prefix("remote.")?;
+        let name = name.strip_suffix(".gh-resolved").or_else(|| name.strip_suffix(".glab-resolved"))?;
         (value.trim() == "base").then_some(name)
     });
     let has = |name: &str| remotes.iter().any(|remote| remote == name);
@@ -234,7 +235,7 @@ pub fn choose_pr_remote(remotes: &[String], gh_resolved: &str) -> Option<String>
 pub fn pr_remote(repo: &Path) -> Result<Option<String>> {
     let remotes = run_opt(repo, &["remote"])?.unwrap_or_default();
     let remotes: Vec<String> = String::from_utf8_lossy(&remotes).lines().map(str::to_string).collect();
-    let gh = run_opt(repo, &["config", "--get-regexp", r"^remote\..*\.gh-resolved$"])?.unwrap_or_default();
+    let gh = run_opt(repo, &["config", "--get-regexp", r"^remote\..*\.(gh|glab)-resolved$"])?.unwrap_or_default();
     Ok(choose_pr_remote(&remotes, &String::from_utf8_lossy(&gh)))
 }
 

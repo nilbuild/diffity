@@ -18,6 +18,7 @@ import { useCurrentPr } from '../../features/pr/pr-session';
 import { prReviewRef, prViewRefFor } from '../../lib/pr-ref';
 import { useViewedPrs } from '../../features/pr/pr-checkout';
 import { useTaskForPath } from '../../features/tasks/tasks';
+import { prWords } from '../../lib/repo-forge';
 
 interface RefMenuProps {
   diffRef: string;
@@ -98,10 +99,10 @@ export function useTargetLabel(diffRef: string, branch: string | null): { label:
   }
   if (viewed.viewing) {
     const pr = viewed.details;
-    return { label: pr ? `PR #${pr.prNumber} · ${pr.prTitle}` : '', icon: <GitPullRequestIcon className="w-3.5 h-3.5" />, pending: !pr && viewed.loading };
+    return { label: pr ? `${prWords().short} ${prWords().sigil}${pr.prNumber} · ${pr.prTitle}` : '', icon: <GitPullRequestIcon className="w-3.5 h-3.5" />, pending: !pr && viewed.loading };
   }
   if (details && diffRef === prDiffRef(details)) {
-    return { label: `PR #${details.prNumber} · ${details.prTitle}`, icon: <GitPullRequestIcon className="w-3.5 h-3.5" />, pending: false };
+    return { label: `${prWords().short} ${prWords().sigil}${details.prNumber} · ${details.prTitle}`, icon: <GitPullRequestIcon className="w-3.5 h-3.5" />, pending: false };
   }
   const againstHead = diffRef.endsWith('...HEAD') || isAllChangesRef(diffRef);
   if (againstHead && ((prLoading && !githubBudgetSpent) || (branchesPending && !branchesFailed) || basePending)) {
@@ -455,7 +456,7 @@ function RefMenuPanel(props: { diffRef: string; branch: string | null; onPick: (
           <Item
             selected={diffRef === prDiffRef(details)}
             icon={<GitPullRequestIcon className="w-3.5 h-3.5" />}
-            title={`#${details.prNumber} ${details.prTitle}`}
+            title={`${prWords().sigil}${details.prNumber} ${details.prTitle}`}
             meta={`into ${details.baseRef}`}
             onClick={() => onPick(prDiffRef(details))}
           />
@@ -485,7 +486,7 @@ function RefMenuPanel(props: { diffRef: string; branch: string | null; onPick: (
             key={pr.number}
             selected={diffRef === prViewRefFor(pr)}
             icon={<GitPullRequestIcon className="w-3.5 h-3.5" />}
-            title={`#${pr.number} ${pr.title}`}
+            title={`${prWords().sigil}${pr.number} ${pr.title}`}
             meta={`into ${pr.baseRef}`}
             tooltip="Viewed, not checked out"
             onClick={() => onPick(prViewRefFor(pr))}
@@ -495,8 +496,8 @@ function RefMenuPanel(props: { diffRef: string; branch: string | null; onPick: (
           <Item
             selected={false}
             icon={<GitPullRequestIcon className="w-3.5 h-3.5" />}
-            title="Pull requests…"
-            tooltip="Check out an open pull request, or paste a URL or number"
+            title={`${prWords().Prs}…`}
+            tooltip={`Check out an open ${prWords().pr}, or paste a URL or number`}
             onClick={onPullRequests}
           />
         )}

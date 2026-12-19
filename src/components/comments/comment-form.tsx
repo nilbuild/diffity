@@ -11,6 +11,7 @@ import { buttonGhost, buttonIconSmall, buttonOutline, buttonPrimary } from '../u
 import { insertSuggestion } from '../../features/suggestions/suggestion';
 import { cn } from '../../lib/cn';
 import { PlusMinusIcon, TrashIcon } from '../ui/icon';
+import { prWords } from '../../lib/repo-forge';
 
 interface CommentFormProps {
   onSubmit: (body: string, options: SubmitOptions) => void;
@@ -70,7 +71,7 @@ export function hasDraft(sessionId: string | null, key: string): boolean {
 function destinationHint(input: { reviewMode: boolean; prNumber: number | null; mentioned: string | null }): string | null {
   const { reviewMode, prNumber, mentioned } = input;
   if (reviewMode && prNumber) {
-    return mentioned ? `${mentioned} will reply` : `Posted to #${prNumber} when you submit`;
+    return mentioned ? `${mentioned} will reply` : `Posted to ${prWords().sigil}${prNumber} when you submit`;
   }
   return mentioned ? `${mentioned} will reply` : null;
 }
@@ -191,9 +192,9 @@ export function CommentForm(props: CommentFormProps) {
               }}
               disabled={!body.trim()}
               className={secondaryClass}
-              title={`Also post this comment to your pull request #${ownPr} on GitHub`}
+              title={`Also post this comment to your ${prWords().pr} ${prWords().sigil}${ownPr} on ${prWords().name}`}
             >
-              Comment & post to GitHub
+              Comment & post to {prWords().name}
             </button>
           )}
           <button onClick={() => submit(false)} disabled={!body.trim()} className={primaryClass}>
@@ -228,16 +229,16 @@ export function CommentForm(props: CommentFormProps) {
             onClick={postNow}
             disabled={!body.trim()}
             className={secondaryClass}
-            title={`Post this comment to pull request #${prNumber} on GitHub right away, outside your review`}
+            title={`Post this comment to ${prWords().pr} ${prWords().sigil}${prNumber} on ${prWords().name} right away, outside your review`}
           >
-            Post to GitHub now
+            Post to {prWords().name} now
           </button>
         )}
         <button
           onClick={() => submit(true)}
           disabled={!body.trim()}
           className={primaryClass}
-          title="Save as a private draft; submit all drafts together when you are done (to an agent or a GitHub PR)"
+          title={`Save as a private draft; submit all drafts together when you are done (to an agent or a ${prWords().name} ${prWords().short})`}
         >
           {hasPendingReview ? 'Add to review' : 'Start a review'}
         </button>
@@ -282,7 +283,7 @@ export function CommentForm(props: CommentFormProps) {
             type="button"
             onClick={suggestChange}
             className={cn(buttonIconSmall, '-ml-1.5')}
-            title="Suggest a change: inserts these lines for you to edit. Applies in one click, and shows as a suggestion on GitHub."
+            title={`Suggest a change: inserts these lines for you to edit. Applies in one click, and shows as a suggestion on ${prWords().name}.`}
             aria-label="Suggest a change"
           >
             <PlusMinusIcon className="w-3.5 h-3.5" />

@@ -12,9 +12,11 @@ use crate::github::auth::{self, CLIENT_ID_KEY, TOKEN_SOURCE_KEY};
 use crate::github::db::{self, NewComment, NewRemoteThread};
 use crate::github::gitcli;
 use crate::github::graphql::*;
-use crate::github::remote::{self, RepoSlug};
+use crate::github::remote::{self, Forge, RepoSlug};
 use crate::github::review::{self, PushCandidate, PushComment};
 use crate::github::types::*;
+use crate::gitlab::api as gitlab;
+use crate::gitlab::glab::{self, GlabHost};
 
 struct FullThread {
     thread: RemoteThread,
@@ -28,7 +30,11 @@ pub struct GithubService {
     http: Http,
     token: Mutex<Option<String>>,
     login: Mutex<Option<String>>,
+    gitlab_hosts: Mutex<Option<(std::time::Instant, Vec<GlabHost>)>>,
 }
+
+/// How long the list of GitLab hosts from `glab auth status` is reused (it checks every host over the network).
+const GITLAB_HOSTS_TTL: std::time::Duration = std::time::Duration::from_secs(300);
 
 fn lock<T>(m: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>> {
     m.lock().map_err(|_| AppError::internal("github state poisoned"))
@@ -41,6 +47,7 @@ impl GithubService {
             http: Http::new(),
             token: Mutex::new(None),
             login: Mutex::new(None),
+            gitlab_hosts: Mutex::new(None),
         }
     }
 
@@ -167,6 +174,57 @@ impl GithubService {
         Ok(())
     }
 
+    /// The GitLab instances glab is set up for; `refresh` asks glab again instead of using the recent answer.
+    pub async fn gitlab_hosts(&self, refresh: bool) -> Result<Vec<GlabHost>> {
+        if !refresh {
+            if let Some((at, hosts)) = lock(&self.gitlab_hosts)?.clone() {
+                if at.elapsed() < GITLAB_HOSTS_TTL {
+                    return Ok(hosts);
+                }
+            }
+        }
+        let hosts = glab::hosts().await;
+        *lock(&self.gitlab_hosts)? = Some((std::time::Instant::now(), hosts.clone()));
+        Ok(hosts)
+    }
+
+    async fn gitlab_user(&self, host: &str) -> Option<String> {
+        let hosts = self.gitlab_hosts(false).await.ok()?;
+        hosts.into_iter().find(|h| h.host.eq_ignore_ascii_case(host) && h.authenticated).and_then(|h| h.user)
+    }
+
+    fn gitlab_status(user: Option<String>) -> GithubAuthStatus {
+        GithubAuthStatus { authenticated: user.is_some(), source: user.as_ref().map(|_| AuthSource::Glab), login: user, device_flow_available: false }
+    }
+
+    /// The sign-in that pull requests of `repo_path` use: glab's for a GitLab remote, else GitHub's. Without a
+    /// repository, GitHub's, or the first working GitLab sign-in when GitHub isn't connected.
+    pub async fn forge_auth_status(&self, repo_path: Option<&str>) -> Result<GithubAuthStatus> {
+        if let Some(repo_path) = repo_path {
+            if let Ok(PrRemote { forge: Forge::Gitlab { host }, .. }) = self.pr_remote(repo_path).await {
+                return Ok(Self::gitlab_status(self.gitlab_user(&host).await));
+            }
+            return self.auth_status().await;
+        }
+        let github = self.auth_status().await;
+        if github.as_ref().is_ok_and(|status| status.authenticated) {
+            return github;
+        }
+        let user = self.gitlab_hosts(false).await?.into_iter().find(|h| h.authenticated).and_then(|h| h.user);
+        if user.is_some() {
+            return Ok(Self::gitlab_status(user));
+        }
+        github
+    }
+
+    /// The GitHub token for API calls to `forge`; GitLab needs none, glab signs its own requests.
+    async fn access(&self, forge: &Forge) -> Result<String> {
+        match forge {
+            Forge::Github => self.require_token().await,
+            Forge::Gitlab { .. } => Ok(String::new()),
+        }
+    }
+
     pub async fn git_fetch(&self, repo_path: &str) -> Result<GitOpResult> {
         let out = gitcli::run(repo_path, &["fetch", "--prune"]).await?;
         Ok(GitOpResult {
@@ -202,15 +260,19 @@ impl GithubService {
     /// The remote pull requests live on and its GitHub repository.
     async fn pr_remote(&self, repo_path: &str) -> Result<PrRemote> {
         let (name, url) = gitcli::pr_remote(repo_path).await?;
-        let slug = remote::parse_remote_url(&url).ok_or_else(|| remote::not_github(&name))?;
-        Ok(PrRemote { name, slug })
+        if let Some((forge, slug)) = remote::parse_forge_remote(&url, &[]) {
+            return Ok(PrRemote { name, slug, forge });
+        }
+        // A self-hosted GitLab is only recognisable by glab knowing its host.
+        let hosts: Vec<String> = self.gitlab_hosts(false).await?.into_iter().map(|h| h.host).collect();
+        let (forge, slug) = remote::parse_forge_remote(&url, &hosts).ok_or_else(|| remote::not_github(&name))?;
+        Ok(PrRemote { name, slug, forge })
     }
 
-    async fn pr_slug(&self, repo_path: &str) -> Result<RepoSlug> {
-        Ok(self.pr_remote(repo_path).await?.slug)
-    }
-
-    async fn fetch_pr(&self, token: &str, slug: &RepoSlug, number: u64) -> Result<PrNode> {
+    async fn fetch_pr(&self, forge: &Forge, token: &str, slug: &RepoSlug, number: u64) -> Result<PrNode> {
+        if let Forge::Gitlab { host } = forge {
+            return gitlab::fetch_mr(host, slug, number).await;
+        }
         let data: RepositoryData<PullRequestField<PrNode>> = self
             .http
             .query(
@@ -224,7 +286,10 @@ impl GithubService {
             .ok_or_else(|| AppError::not_found(format!("PR #{number} not found in {}", slug.full_name())))
     }
 
-    async fn fetch_pr_files(&self, token: &str, slug: &RepoSlug, number: u64) -> Result<HashSet<String>> {
+    async fn fetch_pr_files(&self, forge: &Forge, token: &str, slug: &RepoSlug, number: u64) -> Result<HashSet<String>> {
+        if let Forge::Gitlab { host } = forge {
+            return Ok(gitlab::mr_files(host, slug, number).await?.into_iter().map(|file| file.new_path).collect());
+        }
         let mut files = HashSet::new();
         let mut after: Option<String> = None;
         loop {
@@ -250,7 +315,11 @@ impl GithubService {
         }
     }
 
-    async fn fetch_threads(&self, token: &str, slug: &RepoSlug, number: u64) -> Result<Vec<FullThread>> {
+    async fn fetch_threads(&self, forge: &Forge, token: &str, slug: &RepoSlug, number: u64) -> Result<Vec<FullThread>> {
+        if let Forge::Gitlab { host } = forge {
+            let threads = gitlab::discussions(host, slug, number).await?;
+            return Ok(threads.into_iter().map(|(thread, comments)| FullThread { thread, comments }).collect());
+        }
         let query = threads_query();
         let mut out = Vec::new();
         let mut after: Option<String> = None;
@@ -304,43 +373,47 @@ impl GithubService {
     }
 
     pub async fn find_pr(&self, repo_path: &str) -> Result<Option<PullRequest>> {
-        let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
-        let token = self.require_token().await?;
+        let PrRemote { name: remote_name, slug, forge } = self.pr_remote(repo_path).await?;
+        let token = self.access(&forge).await?;
         let Some(branch) = gitcli::current_branch(repo_path).await? else {
             return Ok(None);
         };
         // Fork PRs are checked out as a local `pr-<n>` branch (see `checkout_pr`), whose name doesn't
         // match the PR's head branch, so look the PR up by number.
         if let Some(number) = linked_pr_number(repo_path, &branch).await {
-            if let Ok(pr) = self.fetch_pr(&token, &slug, number).await {
+            if let Ok(pr) = self.fetch_pr(&forge, &token, &slug, number).await {
                 return Ok(Some(with_remote(pr.to_pull_request(), &remote_name)));
             }
         }
-        let data: RepositoryData<PullRequestsField> = self
-            .http
-            .query(
-                &token,
-                &find_pr_query(),
-                json!({ "owner": slug.owner, "name": slug.name, "branch": branch }),
-            )
-            .await?;
-        let full = slug.full_name();
-        let head_repo = branch_head_repo(repo_path, &branch).await.map(|s| s.full_name());
-        let candidates: Vec<_> = data
-            .repository
-            .map(|r| r.pull_requests.into_items())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|pr| {
-                pr.head_ref_name == branch
-                    && pr.head_repo_full_name().is_some_and(|name| {
-                        name.eq_ignore_ascii_case(&full)
-                            || head_repo.as_deref().is_some_and(|h| name.eq_ignore_ascii_case(h))
-                    })
-            })
-            .collect();
+        let candidates: Vec<PrNode> = if let Forge::Gitlab { host } = &forge {
+            // The list has no pipeline or approval state, so the match is read again in full below.
+            gitlab::by_branch(host, &slug, &branch).await?.into_iter().filter(|mr| mr.head_ref_name == branch).collect()
+        } else {
+            let data: RepositoryData<PullRequestsField> = self
+                .http
+                .query(
+                    &token,
+                    &find_pr_query(),
+                    json!({ "owner": slug.owner, "name": slug.name, "branch": branch }),
+                )
+                .await?;
+            let full = slug.full_name();
+            let head_repo = branch_head_repo(repo_path, &branch).await.map(|s| s.full_name());
+            data.repository
+                .map(|r| r.pull_requests.into_items())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|pr| {
+                    pr.head_ref_name == branch
+                        && pr.head_repo_full_name().is_some_and(|name| {
+                            name.eq_ignore_ascii_case(&full)
+                                || head_repo.as_deref().is_some_and(|h| name.eq_ignore_ascii_case(h))
+                        })
+                })
+                .collect()
+        };
         if let Some(open) = candidates.iter().find(|pr| pr.state == "OPEN") {
-            return Ok(Some(with_remote(open.to_pull_request(), &remote_name)));
+            return Ok(Some(with_remote(self.full_pr(&forge, &slug, open).await, &remote_name)));
         }
         // A merged or closed PR still belongs to the branch until it gets commits the PR never had; a branch name
         // reused for new work must not show the old PR.
@@ -349,22 +422,36 @@ impl GithubService {
             let unchanged = pr.head_ref_oid.eq_ignore_ascii_case(&head)
                 || gitcli::is_ancestor(repo_path, &head, &pr.head_ref_oid).await.unwrap_or(false);
             if unchanged {
-                return Ok(Some(with_remote(pr.to_pull_request(), &remote_name)));
+                return Ok(Some(with_remote(self.full_pr(&forge, &slug, &pr).await, &remote_name)));
             }
         }
         Ok(None)
     }
 
+    /// A pull request from a list, as shown in the app. GitLab's lists leave out the pipeline and approvals, so
+    /// the merge request is read again on its own; when that fails the list row is used as it is.
+    async fn full_pr(&self, forge: &Forge, slug: &RepoSlug, pr: &PrNode) -> PullRequest {
+        if let Forge::Gitlab { host } = forge {
+            if let Ok(full) = gitlab::fetch_mr(host, slug, pr.number).await {
+                return full.to_pull_request();
+            }
+        }
+        pr.to_pull_request()
+    }
+
     /// Pushes `branch` from `repo_path` and opens a pull request into `base` on the PR remote. In a fork setup the
     /// branch goes to `origin` (your fork) and the PR is opened upstream as `owner:branch`.
     pub async fn create_pr(&self, repo_path: &str, branch: &str, base: &str, title: &str, body: &str, draft: bool) -> Result<CreatedPr> {
-        let PrRemote { name: pr_remote_name, slug } = self.pr_remote(repo_path).await?;
-        let token = self.require_token().await?;
+        let PrRemote { name: pr_remote_name, slug, forge } = self.pr_remote(repo_path).await?;
+        let token = self.access(&forge).await?;
         let remotes = gitcli::run_ok(repo_path, &["remote"]).await.unwrap_or_default();
         let push_remote = if remotes.lines().any(|r| r == "origin") { "origin".to_string() } else { pr_remote_name };
         let push_url = gitcli::run_ok(repo_path, &["remote", "get-url", &push_remote]).await?;
-        let head_slug = remote::parse_remote_url(push_url.trim()).unwrap_or_else(|| slug.clone());
+        let head_slug = remote::any_slug(push_url.trim()).unwrap_or_else(|| slug.clone());
         push_branch(repo_path, &push_remote, branch).await?;
+        if let Forge::Gitlab { host } = &forge {
+            return gitlab::create_mr(host, &slug, &head_slug, branch, base, title, body, draft).await;
+        }
         let head = if head_slug.matches(&slug) { branch.to_string() } else { format!("{}:{branch}", head_slug.owner) };
         let repo: RepositoryData<RepositoryId> = self
             .http
@@ -411,8 +498,11 @@ impl GithubService {
 
     /// `OPEN`, `MERGED` or `CLOSED`.
     pub async fn pr_state(&self, repo_path: &str, number: i64) -> Result<String> {
-        let slug = self.pr_slug(repo_path).await?;
-        let token = self.require_token().await?;
+        let PrRemote { slug, forge, .. } = self.pr_remote(repo_path).await?;
+        let token = self.access(&forge).await?;
+        if let Forge::Gitlab { host } = &forge {
+            return gitlab::mr_state(host, &slug, number as u64).await;
+        }
         let data: RepositoryData<PrStateField> = self
             .http
             .query(&token, PR_STATE_QUERY, json!({ "owner": slug.owner, "name": slug.name, "number": number }))
@@ -424,8 +514,12 @@ impl GithubService {
     }
 
     pub async fn list_prs(&self, repo_path: &str) -> Result<Vec<PullRequest>> {
-        let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
-        let token = self.require_token().await?;
+        let PrRemote { name: remote_name, slug, forge } = self.pr_remote(repo_path).await?;
+        let token = self.access(&forge).await?;
+        if let Forge::Gitlab { host } = &forge {
+            let open = gitlab::list_open(host, &slug).await?;
+            return Ok(open.iter().map(|mr| with_remote(mr.to_pull_request(), &remote_name)).collect());
+        }
         let data: RepositoryData<PullRequestsField> = self
             .http
             .query(&token, &list_prs_query(), json!({ "owner": slug.owner, "name": slug.name }))
@@ -439,12 +533,48 @@ impl GithubService {
             .collect())
     }
 
+    /// Open pull requests that involve you on GitHub and on every GitLab instance glab is signed in to. A forge
+    /// that fails is left out as long as another one answered.
     pub async fn pr_inbox(&self) -> Result<PrInbox> {
-        let token = self.require_token().await?;
+        let mut inbox = PrInbox { review_direct: Vec::new(), review_requested: Vec::new(), assigned: Vec::new(), authored: Vec::new() };
+        let mut answered = false;
+        let mut first_error: Option<AppError> = None;
+        let mut add = |part: Result<PrInbox>| match part {
+            Ok(part) => {
+                answered = true;
+                inbox.review_direct.extend(part.review_direct);
+                inbox.review_requested.extend(part.review_requested);
+                inbox.assigned.extend(part.assigned);
+                inbox.authored.extend(part.authored);
+            }
+            Err(e) => {
+                tracing::warn!("pr inbox: {}", e.message);
+                first_error.get_or_insert(e);
+            }
+        };
+        match self.token().await? {
+            Some(token) => add(self.github_inbox(&token).await),
+            None => add(Err(AppError::new("unauthenticated", "Not signed in to GitHub"))),
+        }
+        for host in self.gitlab_hosts(false).await?.into_iter().filter(|h| h.authenticated) {
+            if let Some(user) = &host.user {
+                add(gitlab::inbox(&host.host, user).await);
+            }
+        }
+        if !answered {
+            return Err(first_error.unwrap_or_else(|| AppError::new("unauthenticated", "Not signed in to GitHub or GitLab")));
+        }
+        for list in [&mut inbox.review_direct, &mut inbox.review_requested, &mut inbox.assigned, &mut inbox.authored] {
+            list.sort_by(|a, b| b.pr.updated_at.cmp(&a.pr.updated_at));
+        }
+        Ok(inbox)
+    }
+
+    async fn github_inbox(&self, token: &str) -> Result<PrInbox> {
         let data: InboxData = self
             .http
             .query(
-                &token,
+                token,
                 &pr_inbox_query(),
                 json!({ "direct": INBOX_DIRECT, "requested": INBOX_REQUESTED, "assigned": INBOX_ASSIGNED, "authored": INBOX_AUTHORED }),
             )
@@ -459,12 +589,12 @@ impl GithubService {
     }
 
     pub async fn view_pr(&self, repo_path: &str, url_or_number: String) -> Result<PullRequest> {
-        let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
-        let number = pr_number_from_input(&url_or_number, &slug, &remote_name)?;
-        let token = self.require_token().await?;
-        let pr = self.fetch_pr(&token, &slug, number).await?;
+        let PrRemote { name: remote_name, slug, forge } = self.pr_remote(repo_path).await?;
+        let number = pr_number_from_input(&url_or_number, &forge, &slug, &remote_name)?;
+        let token = self.access(&forge).await?;
+        let pr = self.fetch_pr(&forge, &token, &slug, number).await?;
         fetch_base(repo_path, &remote_name, &pr.base_ref_name).await?;
-        fetch_view_ref(repo_path, &remote_name, number).await?;
+        fetch_view_ref(repo_path, &remote_name, &forge, number).await?;
         self.remember_fork(repo_path, number, &pr);
         let pull = with_remote(pr.to_pull_request(), &remote_name);
         let meta = ViewedPr {
@@ -550,9 +680,9 @@ impl GithubService {
     }
 
     pub async fn pr_worktree_source(&self, repo_path: &str, number: u64) -> Result<crate::core::task::PrSource> {
-        let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
-        let token = self.require_token().await?;
-        let pr = self.fetch_pr(&token, &slug, number).await?;
+        let PrRemote { name: remote_name, slug, forge } = self.pr_remote(repo_path).await?;
+        let token = self.access(&forge).await?;
+        let pr = self.fetch_pr(&forge, &token, &slug, number).await?;
         fetch_base(repo_path, &remote_name, &pr.base_ref_name).await?;
         let branch = pr_branch(repo_path, &remote_name, &slug, &pr, number).await?;
         let same_repo = pr.head_repo_full_name().is_some_and(|name| name.eq_ignore_ascii_case(&slug.full_name()));
@@ -569,7 +699,7 @@ impl GithubService {
             Some(found) => found,
             None => {
                 let pr_head = format!("refs/diffity/pr-head/{number}");
-                let refspec = format!("+refs/pull/{number}/head:{pr_head}");
+                let refspec = format!("+{}:{pr_head}", forge.head_ref(number));
                 gitcli::run_ok(repo_path, &["fetch", "--no-tags", &remote_name, &refspec]).await?;
                 (format!("pr-{number}"), gitcli::run_ok(repo_path, &["rev-parse", &pr_head]).await?, None)
             }
@@ -578,15 +708,19 @@ impl GithubService {
         let cross_repo = pr.is_cross_repository.unwrap_or(!same_repo);
         let base_url = gitcli::run_ok(repo_path, &["remote", "get-url", &remote_name]).await.unwrap_or_default();
         let head_url = head_repo.as_ref().filter(|_| cross_repo).map(|name| {
+            let host = forge.gitlab_host().unwrap_or("github.com");
             if !base_url.starts_with("http") {
-                return format!("git@github.com:{name}.git");
+                return format!("git@{host}:{name}.git");
             }
             match pr.head_repository.as_ref().and_then(|r| r.url.as_deref()) {
                 Some(url) => format!("{}.git", url.trim_end_matches('/')),
-                None => format!("https://github.com/{name}.git"),
+                None => format!("https://{host}/{name}.git"),
             }
         });
-        let login = self.auth_status().await.ok().and_then(|status| status.login);
+        let login = match &forge {
+            Forge::Github => self.auth_status().await.ok().and_then(|status| status.login),
+            Forge::Gitlab { host } => self.gitlab_user(host).await,
+        };
         let owns_head = head_repo
             .as_deref()
             .and_then(|name| name.split('/').next())
@@ -611,17 +745,17 @@ impl GithubService {
     }
 
     pub async fn get_pr(&self, repo_path: &str, number: u64) -> Result<PullRequest> {
-        let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
-        let token = self.require_token().await?;
-        let pr = self.fetch_pr(&token, &slug, number).await?;
+        let PrRemote { name: remote_name, slug, forge } = self.pr_remote(repo_path).await?;
+        let token = self.access(&forge).await?;
+        let pr = self.fetch_pr(&forge, &token, &slug, number).await?;
         Ok(with_remote(pr.to_pull_request(), &remote_name))
     }
 
     pub async fn checkout_pr(&self, repo_path: &str, url_or_number: String) -> Result<PullRequest> {
-        let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
-        let number = pr_number_from_input(&url_or_number, &slug, &remote_name)?;
-        let token = self.require_token().await?;
-        let pr = self.fetch_pr(&token, &slug, number).await?;
+        let PrRemote { name: remote_name, slug, forge } = self.pr_remote(repo_path).await?;
+        let number = pr_number_from_input(&url_or_number, &forge, &slug, &remote_name)?;
+        let token = self.access(&forge).await?;
+        let pr = self.fetch_pr(&forge, &token, &slug, number).await?;
         self.remember_fork(repo_path, number, &pr);
         // The PR diff is `<remote>/<base>...HEAD`, so the base must be current too.
         fetch_base(repo_path, &remote_name, &pr.base_ref_name).await?;
@@ -633,7 +767,7 @@ impl GithubService {
         // Already on the PR's branch (e.g. its own worktree): keep local work, only fast-forward when that applies
         // cleanly. A copy that can't fast-forward (a rebased PR) is flagged in the PR view, see `update_pr_branch`.
         if worktrees.iter().any(|tree| tree.is_current && tree.branch.as_deref() == Some(branch.local.as_str())) {
-            if let Some(sha) = fetch_pr_head(repo_path, &remote_name, number, &branch).await? {
+            if let Some(sha) = fetch_pr_head(repo_path, &remote_name, &forge, number, &branch).await? {
                 let _ = gitcli::run(repo_path, &["merge", "--ff-only", &sha]).await?;
             }
             return Ok(with_remote(pr.to_pull_request(), &remote_name));
@@ -656,7 +790,7 @@ impl GithubService {
                 gitcli::run_ok(repo_path, &["checkout", "-b", head, "--track", &remote_ref]).await?;
             }
         } else {
-            let pull_ref = format!("pull/{number}/head");
+            let pull_ref = forge.head_ref(number);
             let branch = format!("pr-{number}");
             gitcli::run_ok(repo_path, &["fetch", &remote_name, &pull_ref]).await?;
             gitcli::run_ok(repo_path, &["checkout", "-B", &branch, "FETCH_HEAD"]).await?;
@@ -669,15 +803,15 @@ impl GithubService {
     /// Brings the checked-out PR branch to the PR's latest head: a fast-forward, or with `reset` a hard reset when
     /// the PR was rebased (the old commits stay in the reflog). Fails with `ahead` when you have commits the PR lacks.
     pub async fn update_pr_branch(&self, repo_path: &str, number: u64, reset: bool) -> Result<()> {
-        let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
-        let token = self.require_token().await?;
-        let pr = self.fetch_pr(&token, &slug, number).await?;
+        let PrRemote { name: remote_name, slug, forge } = self.pr_remote(repo_path).await?;
+        let token = self.access(&forge).await?;
+        let pr = self.fetch_pr(&forge, &token, &slug, number).await?;
         let branch = pr_branch(repo_path, &remote_name, &slug, &pr, number).await?;
         if gitcli::current_branch(repo_path).await?.as_deref() != Some(branch.local.as_str()) {
             return Err(AppError::invalid(format!("PR #{number} is not the checked-out branch")));
         }
         gitcli::ensure_clean(repo_path, "updating the pull request").await?;
-        let Some(sha) = fetch_pr_head(repo_path, &remote_name, number, &branch).await? else {
+        let Some(sha) = fetch_pr_head(repo_path, &remote_name, &forge, number, &branch).await? else {
             return Err(AppError::new("git", format!("Could not fetch the latest commits of PR #{number}")));
         };
         if gitcli::is_ancestor(repo_path, "HEAD", &sha).await? {
@@ -714,7 +848,7 @@ impl GithubService {
 
     /// The PRs among `heads` whose local branch is checked out in another worktree, and where.
     pub async fn held_prs(&self, repo_path: &str, heads: Vec<PrHead>) -> Result<Vec<HeldPr>> {
-        let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
+        let PrRemote { name: remote_name, slug, .. } = self.pr_remote(repo_path).await?;
         let trees: Vec<_> = git::list_worktrees(Path::new(repo_path))?.into_iter().filter(|tree| !tree.is_current).collect();
         let mut held = Vec::new();
         if trees.is_empty() {
@@ -735,11 +869,11 @@ impl GithubService {
 
     /// Everything needed to decide which local comments can be posted to PR `pr_number`.
     async fn pr_context(&self, repo_path: &str, pr_number: u64) -> Result<PrContext> {
-        let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
-        let token = self.require_token().await?;
-        let pr = self.fetch_pr(&token, &slug, pr_number).await?;
-        let files = self.fetch_pr_files(&token, &slug, pr_number).await?;
-        let shown = pr_shown(repo_path, &remote_name, &pr, pr_number).await?;
+        let PrRemote { name: remote_name, slug, forge } = self.pr_remote(repo_path).await?;
+        let token = self.access(&forge).await?;
+        let pr = self.fetch_pr(&forge, &token, &slug, pr_number).await?;
+        let files = self.fetch_pr_files(&forge, &token, &slug, pr_number).await?;
+        let shown = pr_shown(repo_path, &remote_name, &forge, &pr, pr_number).await?;
         let viewing = !shown.checked_out;
         let (pr_ref, head, locally_changed) = (shown.pr_ref, shown.head, shown.locally_changed);
         let store = self.store.clone();
@@ -793,6 +927,7 @@ impl GithubService {
             )
         });
         Ok(PrContext {
+            forge,
             slug,
             token,
             pr,
@@ -804,7 +939,10 @@ impl GithubService {
         })
     }
 
-    async fn fetch_pending_review(&self, token: &str, slug: &RepoSlug, number: u64) -> Result<Option<GithubPendingReview>> {
+    async fn fetch_pending_review(&self, forge: &Forge, token: &str, slug: &RepoSlug, number: u64) -> Result<Option<GithubPendingReview>> {
+        if forge.gitlab_host().is_some() {
+            return Ok(None);
+        }
         let data: RepositoryData<PullRequestField<PendingReviewsField>> = self
             .http
             .query(
@@ -829,7 +967,7 @@ impl GithubService {
     /// postable or with the reason it can't be posted to the PR.
     pub async fn review_candidates(&self, repo_path: &str, pr_number: u64) -> Result<ReviewCandidates> {
         let ctx = self.pr_context(repo_path, pr_number).await?;
-        let github_pending = match self.fetch_pending_review(&ctx.token, &ctx.slug, pr_number).await {
+        let github_pending = match self.fetch_pending_review(&ctx.forge, &ctx.token, &ctx.slug, pr_number).await {
             Ok(pending) => pending,
             Err(e) => {
                 tracing::warn!("github: pending review lookup failed: {}", e.message);
@@ -942,7 +1080,11 @@ impl GithubService {
             return Ok(result);
         }
 
-        let pending = self.fetch_pending_review(token, &ctx.slug, pr_number).await?;
+        if let Forge::Gitlab { host } = &ctx.forge {
+            return self.push_gitlab_review(host, &ctx, pr_number, event, &review_body, &plan, &by_id, &review_replies, result).await;
+        }
+
+        let pending = self.fetch_pending_review(&ctx.forge, token, &ctx.slug, pr_number).await?;
         let draft_values: Vec<&review::DraftThread> = plan.drafts.iter().map(|(_, d)| d).collect();
         let mut mapped: Vec<(String, String, Option<i64>)> = Vec::new();
         let github_review_id: Option<String> = match (pending, pending_action) {
@@ -1039,7 +1181,7 @@ impl GithubService {
 
         if mapped.is_empty() && !plan.drafts.is_empty() {
             let review_id = github_review_id.unwrap_or_default();
-            let remote_threads = self.fetch_threads(token, &ctx.slug, pr_number).await?;
+            let remote_threads = self.fetch_threads(&ctx.forge, token, &ctx.slug, pr_number).await?;
             let mut remote: Vec<&FullThread> = remote_threads
                 .iter()
                 .filter(|ft| {
@@ -1084,7 +1226,138 @@ impl GithubService {
         Ok(result)
     }
 
+    /// Posts a review to a GitLab merge request: one diff discussion per line comment, replies in their
+    /// discussions, the summary as a general comment, then the approval. GitLab publishes each one as it is
+    /// created, so a comment that fails is reported and the rest still go out.
+    #[allow(clippy::too_many_arguments)]
+    async fn push_gitlab_review(
+        &self,
+        host: &str,
+        ctx: &PrContext,
+        iid: u64,
+        event: ReviewEvent,
+        review_body: &str,
+        plan: &review::ReviewPlan,
+        by_id: &HashMap<&str, &Thread>,
+        replies: &[(String, String, String)],
+        mut result: PushResult,
+    ) -> Result<PushResult> {
+        let dry = dry_run();
+        let record = |result: &mut PushResult, name: &str, variables: serde_json::Value| {
+            tracing::info!(target: "github_dry_run", "{name}: {}", serde_json::to_string_pretty(&variables).unwrap_or_default());
+            result.dry_run = true;
+            result.dry_run_mutations.push(json!({ "mutation": name, "variables": variables }));
+        };
+        let (refs, files) = if plan.drafts.is_empty() {
+            (None, Vec::new())
+        } else {
+            (Some(gitlab::diff_refs(host, &ctx.slug, iid).await?), gitlab::mr_files(host, &ctx.slug, iid).await?)
+        };
+        let by_path = gitlab::files_by_path(&files);
+        for (thread_id, draft) in &plan.drafts {
+            let Some(local) = by_id.get(thread_id.as_str()) else {
+                continue;
+            };
+            let position = refs.as_ref().zip(by_path.get(draft.path.as_str())).and_then(|(refs, file)| gitlab::position(refs, file, local.side, draft.line));
+            let Some(position) = position else {
+                result.skipped += 1;
+                result.errors.push(format!("{} — line isn't part of GitLab's diff of the merge request", location(local)));
+                continue;
+            };
+            // GitLab's multi-line anchor needs its own line codes; the comment goes on the last line and says its range.
+            let body = match draft.start_line {
+                Some(start) => format!("_Lines {start}–{}_\n\n{}", draft.line, draft.body),
+                None => draft.body.clone(),
+            };
+            if dry {
+                record(&mut result, "createDiscussion", json!({ "body": body, "position": position }));
+                result.pushed += 1;
+                continue;
+            }
+            match gitlab::create_discussion(host, &ctx.slug, iid, &body, &position).await {
+                Ok((remote_id, note_id)) => {
+                    db::set_thread_github_ids(&self.store, thread_id, &remote_id, note_id)?;
+                    if let (Some(first), Some(id)) = (local.comments.first(), note_id) {
+                        db::set_comment_github_id(&self.store, &first.id, id)?;
+                    }
+                    result.posted_thread_ids.push(thread_id.clone());
+                    result.pushed += 1;
+                    for extra in local.comments.iter().skip(1).filter(|c| !c.pending) {
+                        match self.post_reply("", &remote_id, &extra.body).await {
+                            Ok(Some(id)) => db::set_comment_github_id(&self.store, &extra.id, id)?,
+                            Ok(None) => {}
+                            Err(e) => result.errors.push(format!("{} — reply not synced: {}", location(local), e.message)),
+                        }
+                    }
+                }
+                Err(e) => {
+                    result.failed += 1;
+                    result.errors.push(format!("{} — {}", location(local), e.message));
+                }
+            }
+        }
+
+        for (remote_thread_id, comment_id, reply_body) in replies {
+            if dry {
+                record(&mut result, "replyToDiscussion", json!({ "thread": remote_thread_id, "body": reply_body }));
+                result.pushed += 1;
+                continue;
+            }
+            match self.post_reply("", remote_thread_id, reply_body).await {
+                Ok(id) => {
+                    if let Some(id) = id {
+                        db::set_comment_github_id(&self.store, comment_id, id)?;
+                    }
+                    result.pushed += 1;
+                }
+                Err(e) => {
+                    result.failed += 1;
+                    result.errors.push(format!("reply not synced: {}", e.message));
+                }
+            }
+        }
+
+        if !review_body.is_empty() {
+            if dry {
+                record(&mut result, "createNote", json!({ "body": review_body }));
+            } else {
+                result.review_url = gitlab::add_note(host, &ctx.slug, iid, review_body, &ctx.pr.url).await.map_err(|e| github_rejected(&e))?;
+                result.posted_thread_ids.extend(plan.in_body.iter().cloned());
+            }
+            result.pushed += plan.in_body.len() as u32;
+        }
+
+        match event {
+            ReviewEvent::Comment => {}
+            ReviewEvent::Approve if dry => record(&mut result, "approve", json!({ "sha": ctx.pr.head_ref_oid })),
+            ReviewEvent::Approve => {
+                if let Err(e) = gitlab::approve(host, &ctx.slug, iid, &ctx.pr.head_ref_oid).await {
+                    result.failed += 1;
+                    result.errors.push(format!("The comments were posted but the approval was not: {}", e.message));
+                }
+            }
+            ReviewEvent::RequestChanges => {
+                result.errors.push("GitLab has no request-changes call here, so the comments were posted without a verdict.".to_string());
+            }
+        }
+        if result.review_url.is_none() && !dry {
+            result.review_url = Some(ctx.pr.url.clone());
+        }
+        Ok(result)
+    }
+
+    /// The token for replying in a remote thread: none for a GitLab discussion.
+    async fn thread_access(&self, remote_thread_id: &str) -> Result<String> {
+        if gitlab::ThreadRef::parse(remote_thread_id).is_some() {
+            return Ok(String::new());
+        }
+        self.require_token().await
+    }
+
     async fn post_reply(&self, token: &str, github_thread_id: &str, body: &str) -> Result<Option<i64>> {
+        if let Some(thread) = gitlab::ThreadRef::parse(github_thread_id) {
+            return gitlab::reply(&thread, body).await;
+        }
         let data: ReplyData = self
             .http
             .query(
@@ -1099,11 +1372,11 @@ impl GithubService {
     /// Open, unsynced threads from all of the repo's review sessions that can be pushed to the PR:
     /// the file is in the PR and the commented side is anchored like GitHub's PR diff.
     pub async fn pushable_threads(&self, repo_path: &str, pr_number: u64) -> Result<Vec<Thread>> {
-        let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
-        let token = self.require_token().await?;
-        let pr = self.fetch_pr(&token, &slug, pr_number).await?;
-        let pr_files = self.fetch_pr_files(&token, &slug, pr_number).await?;
-        let shown = pr_shown(repo_path, &remote_name, &pr, pr_number).await?;
+        let PrRemote { name: remote_name, slug, forge } = self.pr_remote(repo_path).await?;
+        let token = self.access(&forge).await?;
+        let pr = self.fetch_pr(&forge, &token, &slug, pr_number).await?;
+        let pr_files = self.fetch_pr_files(&forge, &token, &slug, pr_number).await?;
+        let shown = pr_shown(repo_path, &remote_name, &forge, &pr, pr_number).await?;
         let (pr_ref, head) = (shown.pr_ref, shown.head);
         let store = self.store.clone();
         let repo = repo_path.to_string();
@@ -1131,9 +1404,9 @@ impl GithubService {
     }
 
     pub async fn pull_review(&self, repo_path: &str, session_id: &str, pr_number: u64) -> Result<PullResult> {
-        let slug = self.pr_slug(repo_path).await?;
-        let token = self.require_token().await?;
-        let remote_threads = self.fetch_threads(&token, &slug, pr_number).await?;
+        let PrRemote { slug, forge, .. } = self.pr_remote(repo_path).await?;
+        let token = self.access(&forge).await?;
+        let remote_threads = self.fetch_threads(&forge, &token, &slug, pr_number).await?;
         // Threads already linked to GitHub may live in any session of the repo (e.g. pushed from `work`);
         // update them in place and only create new remote threads in `session_id`.
         let local: HashMap<String, Thread> = db::list_repo_threads(&self.store, repo_path)?
@@ -1226,10 +1499,15 @@ impl GithubService {
 
     pub async fn reply(&self, thread_id: &str, body: String) -> Result<Thread> {
         let thread = db::get_thread(&self.store, thread_id)?;
-        let author = lock(&self.login)?.clone().unwrap_or_else(|| "you".to_string());
+        let gitlab_thread = thread.github_thread_id.as_deref().and_then(gitlab::ThreadRef::parse);
+        let author = match &gitlab_thread {
+            Some(remote) => self.gitlab_user(&remote.host).await,
+            None => lock(&self.login)?.clone(),
+        }
+        .unwrap_or_else(|| "you".to_string());
         let mut github_comment_id = None;
         if let Some(github_thread_id) = &thread.github_thread_id {
-            let token = self.require_token().await?;
+            let token = self.thread_access(github_thread_id).await?;
             github_comment_id = self.post_reply(&token, github_thread_id, &body).await?;
         }
         db::insert_comment(
@@ -1259,7 +1537,7 @@ impl GithubService {
         let Some(github_thread_id) = thread.github_thread_id.clone() else {
             return Err(AppError::invalid("this thread is not on GitHub"));
         };
-        let token = self.require_token().await?;
+        let token = self.thread_access(&github_thread_id).await?;
         let body = if comment.author_type == AuthorType::Agent {
             format!("{}\n\n<sub>Reply drafted by {} in Diffity.</sub>", comment.body.trim_end(), comment.author_name)
         } else {
@@ -1311,6 +1589,9 @@ impl GithubService {
 
     /// Resolves or reopens a review thread on GitHub only.
     pub async fn push_resolved(&self, github_thread_id: &str, resolved: bool) -> Result<()> {
+        if let Some(thread) = gitlab::ThreadRef::parse(github_thread_id) {
+            return gitlab::set_resolved(&thread, resolved).await;
+        }
         let token = self.require_token().await?;
         let mutation = if resolved { RESOLVE_MUTATION } else { UNRESOLVE_MUTATION };
         let _: serde_json::Value = self
@@ -1332,6 +1613,7 @@ impl GithubService {
 }
 
 struct PrContext {
+    forge: Forge,
     slug: RepoSlug,
     token: String,
     pr: PrNode,
@@ -1372,6 +1654,9 @@ fn pending_exists_error(pr_number: u64, comment_count: u32) -> AppError {
 }
 
 fn github_rejected(e: &AppError) -> AppError {
+    if e.code == "gitlab" {
+        return AppError::new("gitlab", format!("GitLab rejected the review: {}", e.message));
+    }
     if e.code == "github" {
         return AppError::new("github", format!("GitHub rejected the review: {}", e.message));
     }
@@ -1418,7 +1703,7 @@ async fn local_pr_branch(repo_path: &str, remote_name: &str, slug: &RepoSlug, he
     let remote = if same_repo {
         Some(remote_name.to_string())
     } else {
-        match head_repo.and_then(|name| remote::parse_remote_url(&format!("https://github.com/{name}"))) {
+        match head_repo.and_then(|name| remote::any_slug(&format!("https://forge/{name}"))) {
             Some(head_slug) => gitcli::remote_for(repo_path, &head_slug).await?,
             None => None,
         }
@@ -1436,7 +1721,7 @@ async fn local_pr_branch(repo_path: &str, remote_name: &str, slug: &RepoSlug, he
 }
 
 /// Fetches the PR's latest head (its branch, else `pull/<n>/head`) and returns the commit, `None` when neither fetches.
-async fn fetch_pr_head(repo_path: &str, remote_name: &str, number: u64, branch: &PrBranch) -> Result<Option<String>> {
+async fn fetch_pr_head(repo_path: &str, remote_name: &str, forge: &Forge, number: u64, branch: &PrBranch) -> Result<Option<String>> {
     if let Some(head_remote) = &branch.head_remote {
         let tracking = format!("refs/remotes/{head_remote}/{}", branch.head);
         let refspec = format!("+refs/heads/{}:{tracking}", branch.head);
@@ -1444,7 +1729,7 @@ async fn fetch_pr_head(repo_path: &str, remote_name: &str, number: u64, branch: 
             return Ok(Some(gitcli::run_ok(repo_path, &["rev-parse", &tracking]).await?));
         }
     }
-    let pull_ref = format!("pull/{number}/head");
+    let pull_ref = forge.head_ref(number);
     if !gitcli::run(repo_path, &["fetch", remote_name, &pull_ref]).await?.ok {
         return Ok(None);
     }
@@ -1454,6 +1739,7 @@ async fn fetch_pr_head(repo_path: &str, remote_name: &str, number: u64, branch: 
 struct PrRemote {
     name: String,
     slug: RepoSlug,
+    forge: Forge,
 }
 
 pub fn pr_view_ref(number: u64) -> String {
@@ -1488,9 +1774,13 @@ fn pr_view_key(repo_path: &str, number: u64) -> String {
     format!("pr.view:{repo_path}#{number}")
 }
 
-fn pr_number_from_input(input: &str, slug: &RepoSlug, remote_name: &str) -> Result<u64> {
+fn pr_number_from_input(input: &str, forge: &Forge, slug: &RepoSlug, remote_name: &str) -> Result<u64> {
     let input = input.trim();
-    if let Some(pr_ref) = remote::parse_pr_url(input) {
+    let linked = match forge {
+        Forge::Github => remote::parse_pr_url(input),
+        Forge::Gitlab { .. } => remote::parse_mr_url(input).map(|(_, mr)| mr),
+    };
+    if let Some(pr_ref) = linked {
         if !pr_ref.slug.matches(slug) {
             return Err(AppError::new(
                 "wrong_repo",
@@ -1503,10 +1793,13 @@ fn pr_number_from_input(input: &str, slug: &RepoSlug, remote_name: &str) -> Resu
         }
         return Ok(pr_ref.number);
     }
+    if remote::parse_pr_url(input).is_some() || remote::parse_mr_url(input).is_some() {
+        return Err(AppError::new("wrong_repo", format!("That link is not on {}, where this repository's `{remote_name}` remote lives", forge.label())));
+    }
     input
-        .trim_start_matches('#')
+        .trim_start_matches(['#', '!'])
         .parse::<u64>()
-        .map_err(|_| AppError::invalid("expected a PR number or GitHub PR URL"))
+        .map_err(|_| AppError::invalid("expected a PR number or a GitHub or GitLab link"))
 }
 
 async fn fetch_base(repo_path: &str, remote_name: &str, base: &str) -> Result<()> {
@@ -1515,8 +1808,8 @@ async fn fetch_base(repo_path: &str, remote_name: &str, base: &str) -> Result<()
     Ok(())
 }
 
-async fn fetch_view_ref(repo_path: &str, remote_name: &str, number: u64) -> Result<()> {
-    let refspec = format!("+refs/pull/{number}/head:{}", pr_view_ref(number));
+async fn fetch_view_ref(repo_path: &str, remote_name: &str, forge: &Forge, number: u64) -> Result<()> {
+    let refspec = format!("+{}:{}", forge.head_ref(number), pr_view_ref(number));
     gitcli::run_ok(repo_path, &["fetch", "--no-tags", remote_name, &refspec]).await?;
     Ok(())
 }
@@ -1538,7 +1831,7 @@ struct PrShown {
     locally_changed: HashSet<String>,
 }
 
-async fn pr_shown(repo_path: &str, remote_name: &str, pr: &PrNode, number: u64) -> Result<PrShown> {
+async fn pr_shown(repo_path: &str, remote_name: &str, forge: &Forge, pr: &PrNode, number: u64) -> Result<PrShown> {
     if is_checked_out(repo_path, pr, number).await {
         return Ok(PrShown {
             checked_out: true,
@@ -1553,7 +1846,7 @@ async fn pr_shown(repo_path: &str, remote_name: &str, pr: &PrNode, number: u64) 
     let head = if existing.ok && !existing.output.trim().is_empty() {
         existing.output.trim().to_string()
     } else {
-        fetch_view_ref(repo_path, remote_name, number).await?;
+        fetch_view_ref(repo_path, remote_name, forge, number).await?;
         gitcli::run_ok(repo_path, &["rev-parse", "--verify", &target]).await?.trim().to_string()
     };
     Ok(PrShown {
@@ -1585,7 +1878,7 @@ async fn linked_pr_number(repo_path: &str, branch: &str) -> Option<u64> {
         .map(|out| out.output.trim().to_string());
     if let Some(n) = merge
         .as_deref()
-        .and_then(|m| m.strip_prefix("refs/pull/"))
+        .and_then(|m| m.strip_prefix("refs/pull/").or_else(|| m.strip_prefix("refs/merge-requests/")))
         .and_then(|rest| rest.strip_suffix("/head"))
         .and_then(|n| n.parse::<u64>().ok())
     {

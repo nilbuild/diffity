@@ -1,4 +1,5 @@
 import type { PushResult, ReviewCandidate, ReviewEvent, ReviewVerdict } from '../../lib/types';
+import { prWords } from '../../lib/repo-forge';
 
 const GENERAL = '__general__';
 
@@ -119,7 +120,7 @@ export interface DisabledInput {
 export function disabledReason(input: DisabledInput): string | null {
   if (!input.postToGitHub) {
     if (!input.sendClaude && input.draftCount === 0) {
-      return 'Choose where the review goes: GitHub, an agent, or both.';
+      return `Choose where the review goes: ${prWords().name}, an agent, or both.`;
     }
     if (input.sendClaude && !input.claudeHasWork) {
       return input.draftCount === 0 && !input.hasBody
@@ -140,7 +141,7 @@ export function disabledReason(input: DisabledInput): string | null {
       return 'Select at least one comment, add a summary, or choose Approve or Request changes.';
     }
     if (input.blockedCount > 0) {
-      return 'None of your comments can be posted to the PR (see why above). Add a summary, or choose Approve or Request changes.';
+      return `None of your comments can be posted to the ${prWords().short} (see why above). Add a summary, or choose Approve or Request changes.`;
     }
     return 'No comments to post yet. Comment on the diff, add a summary, or choose Approve or Request changes.';
   }
@@ -173,12 +174,12 @@ export const VERDICT_EVENT: Record<ReviewVerdict, ReviewEvent> = {
 
 export function postLabel(prNumber: number, verdict: ReviewVerdict, selectedCount: number): string {
   if (verdict === 'approve') {
-    return `Approve #${prNumber}`;
+    return `Approve ${prWords().sigil}${prNumber}`;
   }
   if (verdict === 'requestChanges') {
-    return `Request changes on #${prNumber}`;
+    return `Request changes on ${prWords().sigil}${prNumber}`;
   }
-  return selectedCount > 0 ? `Post ${plural(selectedCount, 'comment')} to #${prNumber}` : `Post review to #${prNumber}`;
+  return selectedCount > 0 ? `Post ${plural(selectedCount, 'comment')} to ${prWords().sigil}${prNumber}` : `Post review to ${prWords().sigil}${prNumber}`;
 }
 
 interface SubmitButton {
@@ -213,16 +214,16 @@ export function postedToast(prNumber: number, verdict: ReviewVerdict, result: Pu
   const skipped = result.errors.length > 0 ? result.errors.join('\n') : undefined;
   if (result.dryRun) {
     return {
-      title: `Dry run: ${plural(count, 'comment')} for #${prNumber} not sent`,
+      title: `Dry run: ${plural(count, 'comment')} for ${prWords().sigil}${prNumber} not sent`,
       description: ['The GitHub payload is in the terminal log (DIFFITY_GITHUB_DRY_RUN=1).', skipped].filter(Boolean).join('\n'),
     };
   }
-  let title = count > 0 ? `Posted ${plural(count, 'comment')} to #${prNumber}` : `Posted review to #${prNumber}`;
+  let title = count > 0 ? `Posted ${plural(count, 'comment')} to ${prWords().sigil}${prNumber}` : `Posted review to ${prWords().sigil}${prNumber}`;
   if (verdict === 'approve') {
-    title = count > 0 ? `Approved #${prNumber} with ${plural(count, 'comment')}` : `Approved #${prNumber}`;
+    title = count > 0 ? `Approved ${prWords().sigil}${prNumber} with ${plural(count, 'comment')}` : `Approved ${prWords().sigil}${prNumber}`;
   }
   if (verdict === 'requestChanges') {
-    title = count > 0 ? `Requested changes on #${prNumber} with ${plural(count, 'comment')}` : `Requested changes on #${prNumber}`;
+    title = count > 0 ? `Requested changes on ${prWords().sigil}${prNumber} with ${plural(count, 'comment')}` : `Requested changes on ${prWords().sigil}${prNumber}`;
   }
   return { title, description: skipped };
 }

@@ -5,7 +5,7 @@ import { RefreshIcon } from '../../components/ui/icon';
 import { Spinner } from '../../components/icons/spinner';
 import { INBOX_GROUPS, shortAgo, type InboxGroup, type InboxItem } from './inbox';
 import { InboxRow } from './inbox-row';
-import type { usePrInbox } from './use-pr-inbox';
+import { useInboxWords, type usePrInbox } from './use-pr-inbox';
 import type { OpenIn } from '../../lib/window';
 
 interface OpenTabsProps {
@@ -54,6 +54,7 @@ function Tab(props: { selected: boolean; onClick: () => void; label: string; cou
 export function OpenTabs(props: OpenTabsProps) {
   const { mode, group, counts, signedIn, onProjects, onGroup, updatedAt, refreshing, onRefresh } = props;
   const prs = mode === 'prs';
+  const words = useInboxWords();
 
   return (
     <div role="tablist" className="flex items-center gap-4 px-4 border-b border-overlay-border overflow-x-auto">
@@ -64,10 +65,10 @@ export function OpenTabs(props: OpenTabsProps) {
           {INBOX_GROUPS.map((item) => (
             <Tab key={item.id} selected={prs && group === item.id} onClick={() => onGroup(item.id)} label={item.short} count={counts[item.id]} hot={item.id === 'review'} />
           ))}
-          <Tab selected={prs && group === 'all'} onClick={() => onGroup('all')} label="All pull requests" count={counts.all} />
+          <Tab selected={prs && group === 'all'} onClick={() => onGroup('all')} label={`All ${words.prs}`} count={counts.all} />
         </>
       ) : (
-        <Tab selected={prs} onClick={() => onGroup('all')} label="Pull requests" />
+        <Tab selected={prs} onClick={() => onGroup('all')} label={words.Prs} />
       )}
       <span className="flex-1" />
       {prs && signedIn && (
@@ -114,6 +115,7 @@ interface InboxListProps {
 
 export function InboxList(props: InboxListProps) {
   const { inbox, items, grouped, filtering, active, clones, onHover, onOpen } = props;
+  const words = useInboxWords();
 
   if (!inbox.authKnown) {
     return null;
@@ -121,9 +123,9 @@ export function InboxList(props: InboxListProps) {
   if (!inbox.signedIn) {
     return (
       <Message
-        title="Connect GitHub to see your pull requests"
-        detail="Diffity can use your GitHub CLI login, or you can sign in."
-        action={{ label: 'Connect GitHub', run: () => openSettingsAt('github') }}
+        title="Connect GitHub or GitLab to see your pull requests"
+        detail="Diffity can use your GitHub CLI login or your GitLab CLI (glab) login, or you can sign in to GitHub."
+        action={{ label: 'Connect', run: () => openSettingsAt('github') }}
       />
     );
   }
@@ -131,23 +133,23 @@ export function InboxList(props: InboxListProps) {
     return (
       <div className="flex items-center justify-center gap-2 py-8 text-xs text-text-secondary">
         <Spinner className="w-3.5 h-3.5" />
-        Loading pull requests
+        Loading {words.prs}
       </div>
     );
   }
   if (inbox.error && inbox.items.length === 0) {
-    return <Message title="Couldn’t load pull requests" detail={inbox.error} action={{ label: 'Try again', run: inbox.refresh }} />;
+    return <Message title={`Couldn’t load ${words.prs}`} detail={inbox.error} action={{ label: 'Try again', run: inbox.refresh }} />;
   }
   if (inbox.items.length === 0) {
-    return <Message title="Nothing waiting on you" detail="No open pull requests ask for your review, are assigned to you, or are yours." />;
+    return <Message title="Nothing waiting on you" detail={`No open ${words.prs} ask for your review, are assigned to you, or are yours.`} />;
   }
   if (items.length === 0) {
-    return <Message title={filtering ? 'No matches' : 'Nothing here'} detail={filtering ? 'Try another word, or paste a PR URL to open it.' : undefined} />;
+    return <Message title={filtering ? 'No matches' : 'Nothing here'} detail={filtering ? `Try another word, or paste a ${words.short} URL to open it.` : undefined} />;
   }
   return (
     <>
       {items.map((item, index) => {
-        const header = grouped && item.group !== items[index - 1]?.group ? INBOX_GROUPS.find((entry) => entry.id === item.group)?.label : null;
+        const header = grouped && item.group !== items[index - 1]?.group ? (item.group === 'mine' ? `Your ${words.prs}` : INBOX_GROUPS.find((entry) => entry.id === item.group)?.label) : null;
         return (
           <div key={item.pr.url}>
             {header && <div className="px-2.5 pt-2 pb-1 text-[11px] font-medium text-text-muted">{header}</div>}

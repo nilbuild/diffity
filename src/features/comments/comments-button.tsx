@@ -45,7 +45,7 @@ export function CommentsButton() {
     <button
       onClick={toggleComments}
       className={cn(buttonOutline, 'relative px-2.5', open && 'bg-selected hover:bg-selected')}
-      title={`Comments (C)${openSummary(count, total, viewRef !== null)}${fresh > 0 ? ` · ${fresh} new from GitHub` : ''}`}
+      title={`Comments (C)${openSummary(count, total, viewRef !== null)}${fresh > 0 ? ` · ${fresh} new from reviewers` : ''}`}
       aria-pressed={open}
     >
       <CommentIcon size="md" className="text-text-secondary" />
@@ -53,7 +53,7 @@ export function CommentsButton() {
       {count > 0 && <span className="text-[13px] tabular-nums text-text">{count}</span>}
       {fresh > 0 && (
         <span
-          aria-label={`${fresh} new from GitHub`}
+          aria-label={`${fresh} new from reviewers`}
           className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-primary text-white text-[10px] font-semibold leading-4 text-center tabular-nums ring-2 ring-frame"
         >
           +{fresh > 99 ? '99' : fresh}

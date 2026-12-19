@@ -6,6 +6,7 @@ import { DEFAULT_AUTHOR, SEVERITY_LABELS, type CommentThread } from '../../compo
 import { buttonGhost, buttonPrimary } from '../../components/ui/button-styles';
 import { Spinner } from '../../components/icons/spinner';
 import { modKey } from '../../lib/platform';
+import { prWords } from '../../lib/repo-forge';
 
 interface PromoteFormProps {
   thread: CommentThread;
@@ -66,7 +67,7 @@ export function PromoteForm(props: PromoteFormProps) {
         viewRef: thread.viewRef,
         promotedFrom: thread.id,
       });
-      toast.success(`Added to your review on PR #${prNumber}`, { description: `Posted when you submit the review. ${agentName}'s comment is resolved then.` });
+      toast.success(`Added to your review on ${prWords().short} ${prWords().sigil}${prNumber}`, { description: `Posted when you submit the review. ${agentName}'s comment is resolved then.` });
       onClose();
     } catch (error) {
       toast.error('Could not add it to your review', { description: api.errorMessage(error) });
@@ -108,7 +109,7 @@ export function PromoteForm(props: PromoteFormProps) {
                 Start with “{severity}:”
               </label>
             )}
-            <span className="truncate">Your words on PR #{prNumber}, posted when you submit</span>
+            <span className="truncate">Your words on {prWords().short} {prWords().sigil}{prNumber}, posted when you submit</span>
           </div>
           <button onClick={onClose} className={buttonGhost}>
             Cancel

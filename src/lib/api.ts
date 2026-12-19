@@ -1,4 +1,5 @@
 import { parseDiff, type DiffFile, type ParsedDiff } from '@/lib/diff-parser';
+import { parseForgeRemote, type ForgeKind } from './forge';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import type { CommentThread, CommentAuthor, CommentSide, Comment, SubmitOptions } from '../components/comments/types';
@@ -6,6 +7,7 @@ import * as tauri from './tauri';
 import type { BinarySide, CommitDetails, DiffFileSummary, GitRef, PullRequest, Thread, ThreadSnapshot, Comment as BackendComment, TreeEntry } from './types';
 import { TREE_REF } from './types';
 import { viewedPrNumber } from './pr-ref';
+import { prWords } from './repo-forge';
 
 dayjs.extend(relativeTime);
 
@@ -41,6 +43,8 @@ export function refForSession(sessionId: string | null | undefined): string | nu
 export interface GitHubRemote {
   owner: string;
   repo: string;
+  forge?: ForgeKind;
+  host?: string;
 }
 
 export interface GitHubDetails {
@@ -136,7 +140,7 @@ export function descriptionForRef(ref: string): string {
   }
   const pr = viewedPrNumber(ref);
   if (pr !== null) {
-    return `Pull request #${pr}`;
+    return `${prWords().Pr} ${prWords().sigil}${pr}`;
   }
   const range = parseCommitRange(ref);
   if (range) {
@@ -158,15 +162,9 @@ export function commitRef(hash: string): string {
   return `${hash}~1..${hash}`;
 }
 
+/** The repository a remote URL points at on GitHub or GitLab (the name predates GitLab support). */
 export function parseGitHubRemote(url: string | null): GitHubRemote | null {
-  if (!url) {
-    return null;
-  }
-  const match = /github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url.trim());
-  if (!match) {
-    return null;
-  }
-  return { owner: match[1], repo: match[2] };
+  return parseForgeRemote(url);
 }
 
 export async function fetchDiff(hideWhitespace: boolean, ref?: string, showIgnored = false, contextLines?: number): Promise<ParsedDiff> {
@@ -502,7 +500,7 @@ export function toGitHubDetails(pr: PullRequest): GitHubDetails {
 }
 
 export async function fetchGitHubDetails(): Promise<GitHubDetails | null> {
-  const auth = await tauri.githubAuthStatus();
+  const auth = await tauri.forgeAuthStatus(getRepoPath());
   if (!auth.authenticated) {
     return null;
   }

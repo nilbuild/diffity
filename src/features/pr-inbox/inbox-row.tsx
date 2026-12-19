@@ -4,7 +4,8 @@ import { cn } from '../../lib/cn';
 import { openInFor, type OpenIn } from '../../lib/window';
 import { OpenElsewhereItems } from '../../components/layout/open-elsewhere-items';
 import * as tauri from '../../lib/tauri';
-import { CommentIcon, CopyIcon, GitHubIcon, GitPullRequestIcon } from '../../components/ui/icon';
+import { forgeName, wordsForUrl } from '../../lib/forge';
+import { CommentIcon, CopyIcon, ForgeIcon, GitPullRequestIcon } from '../../components/ui/icon';
 import { ContextMenu, MenuItem, MenuSeparator } from '../../components/ui/popover';
 import { ChecksStatus, PrStateIcon } from '../pr/pr-meta';
 import { reviewLabel, shortAgo, type InboxItem } from './inbox';
@@ -48,7 +49,7 @@ export function InboxRow(props: InboxRowProps) {
           setMenu({ x: event.clientX, y: event.clientY });
         }}
         tabIndex={-1}
-        title={`${pr.title}\n${pr.repo}#${pr.number} · ${pr.headRef} → ${pr.baseRef}${localPath ? `\nOpens in ${localPath}` : ''}`}
+        title={`${pr.title}\n${pr.repo}${wordsForUrl(pr.url).sigil}${pr.number} · ${pr.headRef} → ${pr.baseRef}${localPath ? `\nOpens in ${localPath}` : ''}`}
         className={cn('flex items-start gap-2.5 w-full px-2.5 py-1.5 rounded-md text-left cursor-pointer outline-none', active || menu ? 'bg-selected' : 'hover:bg-hover')}
       >
         <span className="flex w-4 justify-center shrink-0 pt-[3px]">
@@ -57,7 +58,7 @@ export function InboxRow(props: InboxRowProps) {
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] leading-5 text-text">{pr.title}</span>
           <span className="flex items-center gap-2 min-w-0 text-[11px] leading-4 text-text-muted">
-            <span className="shrink-0 font-mono text-text-secondary">{pr.repo}#{pr.number}</span>
+            <span className="shrink-0 font-mono text-text-secondary">{pr.repo}{wordsForUrl(pr.url).sigil}{pr.number}</span>
             <span className="truncate">{pr.author}</span>
             {review && <span className={cn('shrink-0 px-1.5 rounded-full font-medium', TONES[review.tone])}>{review.label}</span>}
             {folder && <span className="shrink-0 px-1.5 rounded-full bg-fill font-mono text-[10.5px] text-text-secondary">{folder}</span>}
@@ -84,10 +85,10 @@ export function InboxRow(props: InboxRowProps) {
         <OpenElsewhereItems onOpen={(openIn) => run(() => onOpen(openIn))()} />
         <MenuSeparator />
         <MenuItem
-          icon={<GitHubIcon size="sm" />}
-          label="Open on GitHub"
+          icon={<ForgeIcon url={pr.url} size="sm" />}
+          label={`Open on ${forgeName(pr.url)}`}
           onSelect={run(() => {
-            tauri.openUrl(pr.url).catch((error) => toast.error('Could not open GitHub', { description: tauri.errorMessage(error) }));
+            tauri.openUrl(pr.url).catch((error) => toast.error(`Could not open ${forgeName(pr.url)}`, { description: tauri.errorMessage(error) }));
           })}
         />
         <MenuItem

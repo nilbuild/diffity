@@ -7,6 +7,7 @@ import { buttonGhost } from '../../components/ui/button-styles';
 import { XIcon } from '../../components/ui/icon';
 import { cn } from '../../lib/cn';
 import { CheckoutMenu } from './checkout-menu';
+import { prWords } from '../../lib/repo-forge';
 
 function lastDiffRef(repoPath: string): string | null {
   const location = lastViewLocationFor(repoPath, 'diff');
@@ -33,12 +34,12 @@ export function ViewedPrFilesNotice(props: { pr: number | null; onShowPr: (numbe
     return (
       <div className={barClass}>
         <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-accent" aria-hidden />
-        <span className="min-w-0 flex-1 truncate" title="Read from the pull request’s commits, not from disk. Comments go on its diff.">
-          Files of pull request #{pr}, read-only.
+        <span className="min-w-0 flex-1 truncate" title={`Read from the ${prWords().pr}’s commits, not from disk. Comments go on its diff.`}>
+          Files of pull request {prWords().sigil}{pr}, read-only.
         </span>
         {prRef && (
           <button onClick={() => nav.toDiff(prRef)} className={actionClass}>
-            Back to #{pr}
+            Back to {prWords().sigil}{pr}
           </button>
         )}
         <button onClick={() => onShowPr(null)} className={actionClass} title="Browse the files on disk">

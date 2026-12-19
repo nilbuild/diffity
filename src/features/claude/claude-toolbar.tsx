@@ -27,6 +27,7 @@ import { ActivityPeek, RunningList, formatElapsed, useNow } from './run-details'
 import { agentMeta } from './agents';
 import { useRunActivity } from './run-activity';
 import { showApprovals, useWaitingApprovals } from './claude-approval-modal';
+import { prWords } from '../../lib/repo-forge';
 
 interface ClaudeToolbarProps {
   diffRef: string | null;
@@ -86,7 +87,7 @@ export function ClaudeStatus() {
   const onComment = !!commentOf(run.action);
   const elsewhere = !several && !!run.ref && !sameView(run.ref, currentRef);
   const where = run.ref ? runViewLabel(run.context.repoPath, run.ref) : null;
-  const label = several ? `${name} · ${runs.length} running` : preparing ? `${name} is getting the PR’s code ready` : heldBack ? `${name} is waiting for another window` : runLabel(run.action, name, !!run.context.conversation);
+  const label = several ? `${name} · ${runs.length} running` : preparing ? `${name} is getting the ${prWords().short}’s code ready` : heldBack ? `${name} is waiting for another window` : runLabel(run.action, name, !!run.context.conversation);
 
   return (
     <div ref={pillRef} className="flex items-stretch h-7 rounded-md border border-control-border bg-raised overflow-hidden text-xs min-w-0">
@@ -152,7 +153,7 @@ function NotCheckedOut(props: { agent: string; pr: { repoPath: string; number: n
   return (
     <div className="px-4 py-3.5">
       <p className="text-xs leading-5 text-text-secondary">
-        {pr ? 'This PR is read-only. Open in worktree to let the agent edit.' : `${agent} can review these changes but not edit them: they aren’t checked out.`}
+        {pr ? `This ${prWords().short} is read-only. Open in worktree to let the agent edit.` : `${agent} can review these changes but not edit them: they aren’t checked out.`}
       </p>
       {(pr || onCopy || onReview) && (
         <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
@@ -284,7 +285,7 @@ export function ClaudeToolbar(props: ClaudeToolbarProps) {
   };
   const cardNode = panelOpen && card && slot ? createPortal(form(), slot) : null;
 
-  const about = diffRef === TREE_REF ? 'this code' : prMode ? 'this pull request' : 'these changes';
+  const about = diffRef === TREE_REF ? 'this code' : prMode ? `this ${prWords().pr}` : 'these changes';
   const title = count > 0
     ? `Chat with ${agent.short} about ${about}, or send it ${plural(count, 'open comment')} (${modKey}L)`
     : `Chat with ${agent.short} about ${about} (${modKey}L)`;

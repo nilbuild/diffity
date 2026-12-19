@@ -18,6 +18,7 @@ import { showApproval } from './claude-approval-modal';
 import { openClaudePanel } from './panel-store';
 import { ago, formatElapsed, useNow } from './run-details';
 import { actionTitle, clearFinished, dismissFinished, dropSeenFinished, finishedLabel, useFinishedRuns, type FinishedRun } from './agent-activity';
+import { prWords } from '../../lib/repo-forge';
 
 interface Props {
   tooltip: (title: string, detail: string) => ReactNode;
@@ -133,7 +134,7 @@ export function ActivityButton(props: Props) {
     const number = viewedPrNumber(ref);
     if (number !== null) {
       const pr = prQueries[prRepos.indexOf(repoPath)]?.data?.find((item) => item.number === number);
-      return pr ? `#${number} ${pr.title}` : `Pull request #${number}`;
+      return pr ? `${prWords().sigil}${number} ${pr.title}` : `${prWords().Pr} ${prWords().sigil}${number}`;
     }
     return runViewLabel(repoPath, ref);
   };

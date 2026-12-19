@@ -23,6 +23,7 @@ import { repoBase } from '../../hooks/use-repo';
 import { addressedThreadIds, reviewAddressed, reviewFixesLabel } from '../comments/addressed';
 import { linkedProjects } from '../groups/project-directory';
 import { linkedEditTracker, noteLinkedChanges } from '../groups/linked-changes';
+import { prWords } from '../../lib/repo-forge';
 
 export type ClaudeAction = Extract<
   AgentAction,
@@ -698,7 +699,7 @@ function checkedOutPrLabel(repoPath: string, ref: string): string | null {
     return null;
   }
   const number = queryClient.getQueryData<GitHubDetails | null>(['github-details', branch])?.prNumber;
-  return number ? `Pull request #${number}` : null;
+  return number ? `${prWords().Pr} ${prWords().sigil}${number}` : null;
 }
 
 export function runViewLabel(repoPath: string, ref: string): string {
@@ -782,7 +783,7 @@ async function postRepliesToGitHub(sessionId: string, threadIds: string[], name:
       await tauri.githubPostComment(last.id);
       posted += 1;
     } catch (error) {
-      toast.error(`Could not post ${name}’s reply to GitHub`, { description: tauri.errorMessage(error) });
+      toast.error(`Could not post ${name}’s reply to ${prWords().name}`, { description: tauri.errorMessage(error) });
     }
   }
   if (posted > 0) {
@@ -1001,7 +1002,7 @@ async function execute(run: ClaudeRun) {
     const hasTarget = !!ref && needsYou.length > 0;
     const batch = run.action.kind === 'resolve' ? batchOutcome(after, finished.threadIds, meta.short) : null;
     const posted = await postRepliesToGitHub(sessionId, run.context.postRepliesToGitHub ?? [], meta.short);
-    const postedNote = posted > 0 ? `Posted ${posted} repl${posted === 1 ? 'y' : 'ies'} to GitHub` : null;
+    const postedNote = posted > 0 ? `Posted ${posted} repl${posted === 1 ? 'y' : 'ies'} to ${prWords().name}` : null;
     const checkNote = addressed.length > 0 ? `Check ${addressed.length === 1 ? 'it' : 'each'}, then resolve. ] goes to the next.` : null;
     const description = (batch ? [batch.detail, postedNote, checkNote] : [postedNote, checkNote]).filter(Boolean).join(' · ') || undefined;
     // The panel shows this view: the run's card there has the outcome and its comments, so a toast would only cover it.

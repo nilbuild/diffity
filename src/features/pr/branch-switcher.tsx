@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useRepoNav } from '../../hooks/use-repo';
-import { useBranches, useGitHubPr, useGitHubSignIn, useHasGitHubRemote, useWorktrees } from '../../hooks/use-repo-state';
+import { useBranches, useForgeName, useGitHubPr, useGitHubSignIn, useHasGitHubRemote, useWorktrees } from '../../hooks/use-repo-state';
 import { openRepoAt, shortPath } from '../welcome/recent-repos';
 import { cn } from '../../lib/cn';
 import { openSettingsAt } from '../../lib/ui-store';
@@ -14,6 +14,7 @@ import { usePullRequests } from './pull-requests-dialog';
 import { CheckIcon, ChevronUpDownIcon, GitBranchIcon, GitPullRequestIcon } from '../../components/ui/icon';
 import { Popover } from '../../components/ui/popover';
 import { Skeleton } from '../../components/ui/skeleton';
+import { prWords, prLabel } from '../../lib/repo-forge';
 
 const sectionClass = 'px-2.5 pt-2.5 pb-1 text-[11px] font-medium text-text-secondary';
 
@@ -71,6 +72,7 @@ function BranchSwitcherPanel(props: { current: string | null; onDone: () => void
   const { data: branches, isLoading } = useBranches();
   const { data: worktrees } = useWorktrees();
   const hasGitHubRemote = useHasGitHubRemote();
+  const forge = useForgeName();
   const { signedIn, signedOut, pending: authPending } = useGitHubSignIn();
   const { details } = useGitHubPr();
   const prsEnabled = hasGitHubRemote && signedIn;
@@ -171,14 +173,14 @@ function BranchSwitcherPanel(props: { current: string | null; onDone: () => void
             pickPr(prInput);
           }
         }}
-        placeholder={prsEnabled ? 'Branch, #PR or PR URL' : 'Switch branch'}
+        placeholder={prsEnabled ? `Branch, #${prWords().short} or ${prWords().short} URL` : 'Switch branch'}
       />
-      <div ref={listRef} role="listbox" aria-label="Branches and pull requests" className="flex-1 min-h-0 overflow-y-auto p-1" onMouseLeave={() => setActive(-1)}>
+      <div ref={listRef} role="listbox" aria-label={`Branches and ${prWords().prs}`} className="flex-1 min-h-0 overflow-y-auto p-1" onMouseLeave={() => setActive(-1)}>
         {prInput && prsEnabled && (
           <Row
             {...rowProps()}
             icon={<GitPullRequestIcon className="w-3.5 h-3.5" />}
-            title={`Open pull request ${labelFor(prInput)}`}
+            title={`Open ${prWords().pr} ${prLabel(labelFor(prInput))}`}
             onClick={() => pickPr(prInput)}
           />
         )}
@@ -239,7 +241,7 @@ function BranchSwitcherPanel(props: { current: string | null; onDone: () => void
           />
         ))}
 
-        {hasGitHubRemote && <div className={sectionClass}>Pull requests</div>}
+        {hasGitHubRemote && <div className={sectionClass}>{prWords().Prs}</div>}
         {hasGitHubRemote && authPending && (
           <div aria-busy className="flex items-center h-8 px-2.5">
             <Skeleton className="w-48 h-2.5" />
@@ -253,7 +255,7 @@ function BranchSwitcherPanel(props: { current: string | null; onDone: () => void
             }}
             className="flex items-center h-8 px-2.5 w-full rounded-md text-xs text-text hover:bg-hover cursor-pointer"
           >
-            Sign in to GitHub to see open pull requests
+            Sign in to {forge} to see open {prWords().prs}
           </button>
         )}
         {prsEnabled && prs.isLoading && (
@@ -262,9 +264,9 @@ function BranchSwitcherPanel(props: { current: string | null; onDone: () => void
             Loading pull requests…
           </div>
         )}
-        {prsEnabled && prs.isError && <div className="h-8 px-2.5 flex items-center text-xs text-deleted">Could not load pull requests</div>}
+        {prsEnabled && prs.isError && <div className="h-8 px-2.5 flex items-center text-xs text-deleted">Could not load {prWords().prs}</div>}
         {prsEnabled && prs.data && pullRequests.length === 0 && (
-          <div className="h-8 px-2.5 flex items-center text-xs text-text-secondary">{needle ? 'No matching pull requests' : 'No open pull requests'}</div>
+          <div className="h-8 px-2.5 flex items-center text-xs text-text-secondary">{needle ? `No matching ${prWords().prs}` : `No open ${prWords().prs}`}</div>
         )}
         {pullRequests.map((pr) => (
           <Row
@@ -273,7 +275,7 @@ function BranchSwitcherPanel(props: { current: string | null; onDone: () => void
             icon={<PrStateIcon pr={pr} className="w-3.5 h-3.5" />}
             title={
               <>
-                <span className="text-text-secondary tabular-nums">#{pr.number}</span> {pr.title}
+                <span className="text-text-secondary tabular-nums">{prWords().sigil}{pr.number}</span> {pr.title}
               </>
             }
             tooltip={`${pr.title}\n${pr.author} · ${pr.headRef} → ${pr.baseRef}`}
@@ -299,7 +301,7 @@ export function BranchSwitcher(props: { branch: string | null; className?: strin
       <button
         onClick={() => setOpen(!open)}
         className={cn(className, 'hover:bg-hover hover:text-text cursor-pointer', open && 'bg-hover text-text')}
-        title={branch ? `On branch ${branch} — switch branch or check out a pull request` : 'Switch branch'}
+        title={branch ? `On branch ${branch} — switch branch or check out a ${prWords().pr}` : 'Switch branch'}
       >
         {busy ? <Spinner className="w-3 h-3 shrink-0" /> : <GitBranchIcon className="w-3 h-3 shrink-0" />}
         <span className="truncate max-w-[220px] font-mono">{branch ?? 'detached'}</span>

@@ -31,6 +31,7 @@ import { clearDraft, draftKey, useDraft } from './agent-drafts';
 import { MentionTextarea } from '../../components/comments/mention-textarea';
 import { ReadableProjects } from '../groups/readable-projects';
 import { KeyLabel } from '../../components/ui/key-label';
+import { prWords } from '../../lib/repo-forge';
 
 export { REVIEW_FOCUSES } from './review-focuses';
 
@@ -105,7 +106,7 @@ function ReviewTarget(props: { diffRef: string; onClose: () => void }) {
   const isPr = !!pr && (diffRef === prRef || diffRef === prBaseFor(pr));
   let label = viewLabel(diffRef);
   if (isPr && pr) {
-    label = `Pull request #${pr.number} · ${pr.title}`;
+    label = `${prWords().Pr} ${prWords().sigil}${pr.number} · ${pr.title}`;
   } else if (commitSha) {
     const subject = commit?.message.split('\n')[0];
     label = subject ? `Commit ${commitSha.slice(0, 7)} · ${subject}` : `Commit ${commitSha.slice(0, 7)}`;
@@ -124,9 +125,9 @@ function ReviewTarget(props: { diffRef: string; onClose: () => void }) {
       </div>
       {reviewPr && pr && (
         <div className="flex items-center gap-1.5 min-w-0 text-text-muted">
-          <span className="min-w-0 truncate">Only this view, not all of pull request #{pr.number}.</span>
+          <span className="min-w-0 truncate">Only this view, not all of {prWords().pr} {prWords().sigil}{pr.number}.</span>
           <button type="button" onClick={reviewPr} className="shrink-0 text-text-secondary hover:text-text underline underline-offset-2 cursor-pointer">
-            Review #{pr.number} instead
+            Review {prWords().sigil}{pr.number} instead
           </button>
         </div>
       )}

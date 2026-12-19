@@ -2,6 +2,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { toast } from 'sonner';
 import * as api from '@/lib/api';
 import * as tauri from '@/lib/tauri';
+import { parsePullRequestUrl, type PullRequestLink } from '@/lib/forge';
 
 export async function pickFolder(title = 'Open repository'): Promise<string | null> {
   try {
@@ -13,12 +14,9 @@ export async function pickFolder(title = 'Open repository'): Promise<string | nu
   }
 }
 
-export function parsePrUrl(input: string): { owner: string; repo: string; number: number } | null {
-  const match = /github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(input.trim());
-  if (!match) {
-    return null;
-  }
-  return { owner: match[1], repo: match[2].replace(/\.git$/, ''), number: Number(match[3]) };
+/** A GitHub pull request or GitLab merge request link. */
+export function parsePrUrl(input: string): PullRequestLink | null {
+  return parsePullRequestUrl(input);
 }
 
 export function remoteMatches(remoteUrl: string | null, owner: string, repo: string): boolean {

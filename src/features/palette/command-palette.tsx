@@ -1,3 +1,4 @@
+import { prWords } from '../../lib/repo-forge';
 import { KeyLabel } from '../../components/ui/key-label';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -216,7 +217,7 @@ function PaletteBody(props: { mode: PaletteMode }) {
         }, `${repo.name} ${repo.path}`);
       }
       if (details) {
-        add({ id: 'pr-current', title: `PR #${details.prNumber} · ${details.prTitle}`, group: 'Pull requests', icon: <GitPullRequestIcon size="sm" className="text-added" />, run: () => nav.toDiff(prDiffRef(details)) }, `pr ${details.prNumber} ${details.prTitle}`);
+        add({ id: 'pr-current', title: `${prWords().short} ${prWords().sigil}${details.prNumber} · ${details.prTitle}`, group: 'Pull requests', icon: <GitPullRequestIcon size="sm" className="text-added" />, run: () => nav.toDiff(prDiffRef(details)) }, `pr ${details.prNumber} ${details.prTitle}`);
       }
       for (const pr of prs.data ?? []) {
         if (pr.number === details?.prNumber) {
@@ -224,7 +225,7 @@ function PaletteBody(props: { mode: PaletteMode }) {
         }
         add({
           id: `pr:${pr.number}`,
-          title: `#${pr.number} · ${pr.title}`,
+          title: `${prWords().sigil}${pr.number} · ${pr.title}`,
           group: 'Pull requests',
           icon: <GitPullRequestIcon size="sm" className={pr.isDraft ? 'text-text-muted' : 'text-added'} />,
           detail: <span className="text-[11px] text-text-muted">{pr.author}</span>,
@@ -372,7 +373,7 @@ function PaletteBody(props: { mode: PaletteMode }) {
           {flatItems.length === 0 && !(mode === 'files' && tree === undefined) && <div className="px-3 py-6 text-center text-[13px] text-text-muted">No matches</div>}
           {grouped.map((group) => (
             <div key={group.group} className="pb-1">
-              <div className="px-2.5 pt-2 pb-1 text-[11px] font-medium text-text-muted">{group.group}</div>
+              <div className="px-2.5 pt-2 pb-1 text-[11px] font-medium text-text-muted">{group.group === 'Pull requests' ? prWords().Prs : group.group}</div>
               {group.items.map((item) => {
                 index += 1;
                 const current = index;

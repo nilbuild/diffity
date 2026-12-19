@@ -20,6 +20,7 @@ import {
 } from '../claude/claude-runner';
 import { getRunPick, type RunPick } from '../claude/model-setting';
 import { plural } from '../review/review-candidates';
+import { prWords } from '../../lib/repo-forge';
 
 export const TASKS_KEY = ['tasks'];
 export const LIMIT_SETTING = 'tasks.parallel';
@@ -48,9 +49,9 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
 
 export function statusLabel(task: Task, status: TaskStatus): string {
   if (status === 'shipped' && task.prNumber) {
-    return `PR #${task.prNumber}`;
+    return `${prWords().short} ${prWords().sigil}${task.prNumber}`;
   }
-  return STATUS_LABEL[status];
+  return status === 'shipped' ? `${prWords().short} open` : STATUS_LABEL[status];
 }
 
 export function isBusy(status: TaskStatus | null | undefined): boolean {
@@ -76,7 +77,7 @@ export function taskTitle(task: Task): string {
   if (!isPrTask(task)) {
     return task.title;
   }
-  return `#${task.prNumber} ${prTitleOf(task)}`;
+  return `${prWords().sigil}${task.prNumber} ${prTitleOf(task)}`;
 }
 
 export function removeWorktreeMessage(task: Task, archiveCommand: string | null = null): string {
@@ -84,11 +85,11 @@ export function removeWorktreeMessage(task: Task, archiveCommand: string | null 
     return "Stops tracking this worktree. Diffity didn't create it, so its folder stays as it is.";
   }
   const command = archiveCommand ? ` First runs \`${archiveCommand}\` in the folder, as this repository's .diffity/workspace.json asks.` : '';
-  return `Removes this worktree. Your comments are kept, and opening #${task.prNumber} in a worktree again brings it back.${command}`;
+  return `Removes this worktree. Your comments are kept, and opening ${prWords().sigil}${task.prNumber} in a worktree again brings it back.${command}`;
 }
 
 export function prSubtitle(task: Task, headLabel: string | null | undefined): string {
-  return headLabel ? `#${task.prNumber} · ${headLabel}` : `#${task.prNumber}`;
+  return headLabel ? `${prWords().sigil}${task.prNumber} · ${headLabel}` : `${prWords().sigil}${task.prNumber}`;
 }
 
 export function useAllTasks(): Task[] {
@@ -231,7 +232,7 @@ function conflictPrompt(task: Task, files: string[]): string {
 
 function pullConflictPrompt(task: Task, files: string[]): string {
   const list = files.map((file) => `- \`${file}\``).join('\n');
-  return `Pulling the latest commits from #${task.prNumber} into this worktree stopped on merge conflicts in these files:\n\n${list}\n\nResolve every conflict marker, keeping the intent of both sides, and make sure the code still builds. Don't run \`git merge --continue\` or commit; Diffity concludes the merge when you finish.`;
+  return `Pulling the latest commits from ${prWords().sigil}${task.prNumber} into this worktree stopped on merge conflicts in these files:\n\n${list}\n\nResolve every conflict marker, keeping the intent of both sides, and make sure the code still builds. Don't run \`git merge --continue\` or commit; Diffity concludes the merge when you finish.`;
 }
 
 /** Starts (or continues) the task's agent in its folder; the run shows in that folder's activity like any other. */
@@ -306,7 +307,7 @@ export function roundFooterCopy(task: Task, comments: number, agent: string): { 
   if (task.reviewedRound >= task.rounds) {
     return {
       title: `Round ${task.rounds} reviewed`,
-      detail: task.prNumber ? `Push it to pull request #${task.prNumber}, or add comments for round ${next}.` : `Ship it as a pull request or merge it into ${task.baseRef}.`,
+      detail: task.prNumber ? `Push it to ${prWords().pr} ${prWords().sigil}${task.prNumber}, or add comments for round ${next}.` : `Ship it as a ${prWords().pr} or merge it into ${task.baseRef}.`,
     };
   }
   if (comments > 0) {
@@ -364,10 +365,10 @@ export async function tryArchive(task: Task, options: { force?: boolean; quiet?:
     queryClient.setQueryData<Task[]>(TASKS_KEY, (tasks) => (tasks ?? []).filter((item) => item.id !== task.id));
     void queryClient.invalidateQueries({ queryKey: ['archived-tasks'] });
     if (worktree && !quiet) {
-      toast.success(`Removed the worktree for #${task.prNumber}`, {
+      toast.success(`Removed the worktree for ${prWords().sigil}${task.prNumber}`, {
         description: force
-          ? `Opening #${task.prNumber} in a worktree again brings back your comments and unpushed edits.`
-          : `Opening #${task.prNumber} in a worktree again brings back your comments.`,
+          ? `Opening ${prWords().sigil}${task.prNumber} in a worktree again brings back your comments and unpushed edits.`
+          : `Opening ${prWords().sigil}${task.prNumber} in a worktree again brings back your comments.`,
       });
     }
     return { status: 'done' };
@@ -388,7 +389,7 @@ export async function tryArchive(task: Task, options: { force?: boolean; quiet?:
 export async function archiveTask(task: Task): Promise<boolean> {
   const result = await tryArchive(task);
   if (result.status === 'unsaved') {
-    toast.error(`#${task.prNumber} has unsaved work`, { description: result.count });
+    toast.error(`${prWords().sigil}${task.prNumber} has unsaved work`, { description: result.count });
     return false;
   }
   return result.status === 'done';
@@ -403,7 +404,7 @@ export async function restoreTask(task: Task): Promise<boolean> {
     await tauri.restoreTask(task.id);
     invalidateTasks();
     void queryClient.invalidateQueries({ queryKey: ['archived-tasks'] });
-    toast.success(isPrTask(task) ? `Restored the worktree for #${task.prNumber}` : `Restored ${taskTitle(task)}`);
+    toast.success(isPrTask(task) ? `Restored the worktree for ${prWords().sigil}${task.prNumber}` : `Restored ${taskTitle(task)}`);
     return true;
   } catch (error) {
     toast.error(isPrTask(task) ? 'Could not restore the worktree' : `Could not restore ${taskTitle(task)}`, { description: tauri.errorMessage(error) });

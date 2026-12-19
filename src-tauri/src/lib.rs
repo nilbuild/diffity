@@ -11,6 +11,7 @@ mod commands;
 pub mod core;
 mod env_fix;
 pub mod github;
+pub mod gitlab;
 pub mod host_process;
 #[cfg(target_os = "linux")]
 mod linux_app;
@@ -438,6 +439,8 @@ pub fn run() {
             commands::agents::respond_permission,
             commands::agents::delete_chat,
             commands::github::github_auth_status,
+            commands::github::forge_auth_status,
+            commands::github::gitlab_hosts,
             commands::github::github_import_gh_token,
             commands::github::github_set_token,
             commands::github::github_device_start,

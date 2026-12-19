@@ -649,6 +649,7 @@ export function createAgentMockHandlers(deps: AgentMockDeps): Record<string, (ar
     },
 
     github_auth_status: () => auth,
+    forge_auth_status: () => auth,
     github_import_gh_token: async () => {
       await wait(500);
       auth = { ...auth, authenticated: true, login: 'demo-user', source: 'gh' };

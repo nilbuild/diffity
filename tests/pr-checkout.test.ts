@@ -9,6 +9,8 @@ describe('parsePrInput', () => {
   it('accepts numbers and PR urls', () => {
     expect(parsePrInput('12')).toBe('12');
     expect(parsePrInput(' #12 ')).toBe('12');
+    expect(parsePrInput('!12')).toBe('12');
+    expect(parsePrInput('https://gitlab.com/g/sub/p/-/merge_requests/7/diffs')).toBe('https://gitlab.com/g/sub/p/-/merge_requests/7/diffs');
     expect(parsePrInput('https://github.com/o/r/pull/7/files')).toBe('https://github.com/o/r/pull/7/files');
   });
 

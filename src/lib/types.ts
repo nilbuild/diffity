@@ -614,8 +614,15 @@ export interface ChatMessage {
 export interface GithubAuthStatus {
   authenticated: boolean;
   login: string | null;
-  source: 'keychain' | 'gh' | null;
+  source: 'keychain' | 'gh' | 'glab' | null;
   deviceFlowAvailable: boolean;
+}
+
+/** A GitLab instance the `glab` CLI is set up for. */
+export interface GlabHost {
+  host: string;
+  user: string | null;
+  authenticated: boolean;
 }
 
 export interface DeviceCode {

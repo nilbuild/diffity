@@ -25,6 +25,7 @@ import { CheckIcon, ChevronDownIcon, CopyIcon, EyeIcon, GitCompareIcon, HistoryI
 import { Popover } from '../ui/popover';
 import { CompareForm } from './compare-form';
 import { TaskRoundBar, useShowsRoundBar } from '../../features/tasks/round-bar';
+import { prWords } from '../../lib/repo-forge';
 
 export function useCommitDetails(sha: string | null) {
   return useQuery({
@@ -233,13 +234,13 @@ function PrBehindNotice(props: { pr: PullRequest }) {
     try {
       await tauri.updatePrBranch(nav.repoPath, pr.number, reset);
       queryClient.invalidateQueries();
-      toast.success(`Updated to the latest commit of #${pr.number}`);
+      toast.success(`Updated to the latest commit of ${prWords().sigil}${pr.number}`);
     } catch (error) {
       if (tauri.isAppError(error) && error.code === 'diverged') {
         setConfirmReset(true);
         return;
       }
-      toast.error(`Could not update #${pr.number}`, { description: tauri.errorMessage(error) });
+      toast.error(`Could not update ${prWords().sigil}${pr.number}`, { description: tauri.errorMessage(error) });
     } finally {
       setBusy(false);
     }
@@ -248,8 +249,8 @@ function PrBehindNotice(props: { pr: PullRequest }) {
   return (
     <div className="flex items-center gap-2 shrink-0 h-9 px-5 border-b border-border bg-modified/8 text-[13px] text-text-secondary">
       <span className="w-1.5 h-1.5 rounded-full bg-modified shrink-0" aria-hidden />
-      <span className="min-w-0 flex-1 truncate" title="Reviews and comments use your local copy, and GitHub only takes comments on the PR's latest commit">
-        Your copy is at <code className="font-mono text-xs text-text">{local.slice(0, 7)}</code>, but #{pr.number} is at <code className="font-mono text-xs text-text">{pr.headSha.slice(0, 7)}</code>. This diff may be out of date.
+      <span className="min-w-0 flex-1 truncate" title={`Reviews and comments use your local copy, and ${prWords().name} only takes comments on the ${prWords().short}'s latest commit`}>
+        Your copy is at <code className="font-mono text-xs text-text">{local.slice(0, 7)}</code>, but {prWords().sigil}{pr.number} is at <code className="font-mono text-xs text-text">{pr.headSha.slice(0, 7)}</code>. This diff may be out of date.
       </span>
       <button onClick={() => void update(false)} disabled={busy} className={cn(buttonGhost, 'h-6 px-2 text-xs text-text')}>
         {busy && <Spinner />}
@@ -257,8 +258,8 @@ function PrBehindNotice(props: { pr: PullRequest }) {
       </button>
       {confirmReset && (
         <ConfirmDialog
-          title={`Reset to the latest #${pr.number}?`}
-          message={`PR #${pr.number} was rebased or force-pushed, so your copy can't simply move forward. Reset this branch to the PR's latest commit? Your old commits stay in git's reflog.`}
+          title={`Reset to the latest ${prWords().sigil}${pr.number}?`}
+          message={`${prWords().short} ${prWords().sigil}${pr.number} was rebased or force-pushed, so your copy can't simply move forward. Reset this branch to the ${prWords().short}'s latest commit? Your old commits stay in git's reflog.`}
           confirmLabel="Reset"
           onConfirm={() => void update(true)}
           onCancel={() => setConfirmReset(false)}
@@ -289,9 +290,9 @@ function PrViewNotice(props: { pr: PullRequest; diffRef: string }) {
       queryClient.setQueryData(['viewed-pr', pr.number], fresh);
       await pullPrComments(nav.repoPath, fresh, diffRef).catch(() => null);
       queryClient.invalidateQueries();
-      toast.success(`Showing the latest commit of #${pr.number}`);
+      toast.success(`Showing the latest commit of ${prWords().sigil}${pr.number}`);
     } catch (error) {
-      toast.error(`Could not update #${pr.number}`, { description: tauri.errorMessage(error) });
+      toast.error(`Could not update ${prWords().sigil}${pr.number}`, { description: tauri.errorMessage(error) });
     } finally {
       setBusy(false);
     }
@@ -302,9 +303,9 @@ function PrViewNotice(props: { pr: PullRequest; diffRef: string }) {
       {behind
         ? <span className="w-1.5 h-1.5 rounded-full bg-modified shrink-0" aria-hidden />
         : <EyeIcon size="xs" className="shrink-0 text-accent" />}
-      <span className="min-w-0 flex-1 truncate" title="Diffity fetched this pull request's commits without switching your branch. Your uncommitted changes and running agents are untouched.">
+      <span className="min-w-0 flex-1 truncate" title={`Diffity fetched this ${prWords().pr}'s commits without switching your branch. Your uncommitted changes and running agents are untouched.`}>
         {behind
-          ? <>#{pr.number} has new commits since you opened it. This diff shows <code className="font-mono text-xs text-text">{shown?.slice(0, 7)}</code>.</>
+          ? <>{prWords().sigil}{pr.number} has new commits since you opened it. This diff shows <code className="font-mono text-xs text-text">{shown?.slice(0, 7)}</code>.</>
           : checkedOut
             ? <>Also checked out here, on {branchPr?.headRef ?? 'its branch'}.</>
             : <>Read-only. Your branch stays as it is.</>}
@@ -323,7 +324,7 @@ function PrViewNotice(props: { pr: PullRequest; diffRef: string }) {
           onClick={() => void closeReview(nav.repoPath, pr.number, () => nav.navigate(`${repoBase(nav.repoPath)}/overview`))}
           className={cn(buttonGhost, 'h-6 w-6 p-0 justify-center')}
           title="Close this review. Your comments are kept; open it again any time."
-          aria-label={`Close review of #${pr.number}`}
+          aria-label={`Close review of ${prWords().sigil}${pr.number}`}
         >
           <XIcon size="xs" />
         </button>
@@ -369,8 +370,8 @@ export function ChangesModeSwitch(props: { diffRef: string }) {
           value: 'committed',
           label: 'Committed only',
           title: forPr
-            ? `What the pull request has: ${count} ${files === 1 ? 'isn’t' : 'aren’t'} in it yet. Comments and Viewed marks are shared with All changes`
-            : 'Only what is committed, like the pull request will see it. Comments and Viewed marks are shared with All changes',
+            ? `What the ${prWords().pr} has: ${count} ${files === 1 ? 'isn’t' : 'aren’t'} in it yet. Comments and Viewed marks are shared with All changes`
+            : `Only what is committed, like the ${prWords().pr} will see it. Comments and Viewed marks are shared with All changes`,
         },
       ]}
     />

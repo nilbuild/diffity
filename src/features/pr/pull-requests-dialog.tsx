@@ -6,12 +6,13 @@ import { buttonPrimary } from '../../components/ui/button-styles';
 import type { PullRequest } from '../../lib/types';
 import { closePullRequests, openSettingsAt, useUi } from '../../lib/ui-store';
 import { useRepoNav } from '../../hooks/use-repo';
-import { useGitHubPr, useGitHubRemote, useGitHubSignIn } from '../../hooks/use-repo-state';
+import { useForgeName, useGitHubPr, useGitHubRemote, useGitHubSignIn } from '../../hooks/use-repo-state';
 import { Spinner } from '../../components/icons/spinner';
 import { Skeleton } from '../../components/ui/skeleton';
 import { ChecksStatus, PrStateIcon, ReviewDecision, headLabel, relative } from './pr-meta';
 import { openPullRequestIn, parsePrInput, prRefFor, useCheckoutState } from './pr-checkout';
-import { GitHubIcon, GitPullRequestIcon, RefreshIcon, SearchIcon, XIcon } from '../../components/ui/icon';
+import { RepoForgeIcon, GitPullRequestIcon, RefreshIcon, SearchIcon, XIcon } from '../../components/ui/icon';
+import { prWords } from '../../lib/repo-forge';
 
 export function usePullRequests(enabled: boolean) {
   const repoPath = useRepoNav().repoPath;
@@ -54,7 +55,7 @@ function PrRow(props: { pr: PullRequest; active: boolean; current: boolean; busy
           {current && <span className="shrink-0 rounded-full bg-fill px-1.5 text-[10px] font-medium text-text-secondary">Checked out</span>}
         </span>
         <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-text-muted">
-          <span className="shrink-0">#{pr.number}</span>
+          <span className="shrink-0">{prWords().sigil}{pr.number}</span>
           <span>·</span>
           <span className="shrink-0">{pr.author}</span>
           {pr.updatedAt && (
@@ -96,7 +97,7 @@ function EmptyState(props: { title: string; detail: string; action?: { label: st
           onClick={action.onClick}
           className={cn(buttonPrimary, 'mt-3')}
         >
-          <GitHubIcon className="h-3 w-3" />
+          <RepoForgeIcon className="h-3 w-3" />
           {action.label}
         </button>
       )}
@@ -121,6 +122,7 @@ function PullRequestsBody() {
   const nav = useRepoNav();
   const { hasRemote, pending: remotePending } = useGitHubRemote();
   const { signedIn, signedOut } = useGitHubSignIn();
+  const forge = useForgeName();
   const { data: prs, isLoading, isFetching, error, refetch } = usePullRequests(hasRemote && signedIn);
   const { details } = useGitHubPr();
   const busy = useCheckoutState((state) => state.busy);
@@ -195,7 +197,7 @@ function PullRequestsBody() {
       return <ListSkeleton />;
     }
     if (!hasRemote) {
-      return <EmptyState title="No GitHub remote" detail="Add a github.com origin to list pull requests." />;
+      return <EmptyState title="No GitHub or GitLab remote" detail="Add a GitHub or GitLab origin to list pull requests." />;
     }
     if (!signedIn && !signedOut) {
       return <ListSkeleton />;
@@ -203,8 +205,8 @@ function PullRequestsBody() {
     if (signedOut) {
       return (
         <EmptyState
-          title="Sign in to GitHub"
-          detail="Diffity needs your GitHub account to list and open pull requests. It only reads unless you post a review."
+          title={`Sign in to ${forge}`}
+          detail={forge === 'GitLab' ? 'Diffity uses the GitLab CLI for this repository. Run `glab auth login` in a terminal, then reopen this list.' : 'Diffity needs your GitHub account to list and open pull requests. It only reads unless you post a review.'}
           action={{
             label: 'Sign in',
             onClick: () => {
@@ -221,7 +223,7 @@ function PullRequestsBody() {
     if (error) {
       return (
         <div className="px-4 py-6 text-xs">
-          <div className="text-deleted">Could not load pull requests</div>
+          <div className="text-deleted">Could not load {prWords().prs}</div>
           <div className="mt-1 text-text-muted">{tauri.errorMessage(error)}</div>
           <button onClick={() => void refetch()} className="mt-2 cursor-pointer text-text underline decoration-text-muted/50 underline-offset-2">
             Try again
@@ -231,9 +233,9 @@ function PullRequestsBody() {
     }
     if (rows.length === 0) {
       if (query.trim()) {
-        return <EmptyState title="No matching pull requests" detail="Paste a PR URL or number to open it." />;
+        return <EmptyState title={`No matching ${prWords().prs}`} detail={`Paste a ${prWords().short} URL or number to open it.`} />;
       }
-      return <EmptyState title="No open pull requests" detail="Paste a PR URL or number to open it." />;
+      return <EmptyState title={`No open ${prWords().prs}`} detail={`Paste a ${prWords().short} URL or number to open it.`} />;
     }
     return (
       <div ref={listRef} className="py-1">
@@ -277,7 +279,7 @@ function PullRequestsBody() {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Pull requests"
+        aria-label={prWords().Prs}
         onKeyDown={handleKey}
         onMouseDown={(event) => event.stopPropagation()}
         className="mx-4 flex max-h-[70vh] w-[640px] max-w-full flex-col overflow-hidden rounded-xl bg-overlay ring-1 ring-overlay-border"
@@ -290,7 +292,7 @@ function PullRequestsBody() {
             ref={inputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search pull requests, or paste a URL / #number"
+            placeholder={`Search ${prWords().prs}, or paste a URL / #number`}
             spellCheck={false}
             className="min-w-0 flex-1 bg-transparent text-[13px] text-text outline-none placeholder:text-text-muted"
           />
@@ -314,7 +316,7 @@ function PullRequestsBody() {
         <div className="min-h-0 flex-1 overflow-y-auto">{renderBody()}</div>
         <div className="flex items-center justify-between border-t border-overlay-border px-4 py-2 text-xs text-text-muted">
           <span>
-            {prs ? `${prs.length} open pull request${prs.length === 1 ? '' : 's'}` : 'Pull requests'}
+            {prs ? `${prs.length} open ${prWords().pr}${prs.length === 1 ? '' : 's'}` : prWords().Prs}
           </span>
           <span>↑↓ to move · Enter to open · Esc to close</span>
         </div>

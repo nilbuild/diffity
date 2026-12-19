@@ -19,12 +19,13 @@ describe('descriptionForRef', () => {
 
 describe('parseGitHubRemote', () => {
   it('parses https and ssh remotes', () => {
-    expect(parseGitHubRemote('https://github.com/kamranahmedse/diffity.git')).toEqual({ owner: 'kamranahmedse', repo: 'diffity' });
-    expect(parseGitHubRemote('git@github.com:owner/name.git')).toEqual({ owner: 'owner', repo: 'name' });
+    expect(parseGitHubRemote('https://github.com/kamranahmedse/diffity.git')).toMatchObject({ forge: 'github', owner: 'kamranahmedse', repo: 'diffity' });
+    expect(parseGitHubRemote('git@github.com:owner/name.git')).toMatchObject({ owner: 'owner', repo: 'name' });
   });
 
-  it('ignores other hosts', () => {
-    expect(parseGitHubRemote('git@gitlab.com:owner/name.git')).toBeNull();
+  it('reads GitLab remotes and ignores other hosts', () => {
+    expect(parseGitHubRemote('git@gitlab.com:group/sub/name.git')).toMatchObject({ forge: 'gitlab', owner: 'group/sub', repo: 'name' });
+    expect(parseGitHubRemote('git@bitbucket.org:owner/name.git')).toBeNull();
     expect(parseGitHubRemote(null)).toBeNull();
   });
 });

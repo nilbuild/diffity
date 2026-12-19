@@ -1,3 +1,4 @@
+import { prWords } from '../../lib/repo-forge';
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import * as tauri from '../../lib/tauri';
@@ -18,7 +19,7 @@ import { refreshPrWorktree, resolvePullConflicts, usePrWorktreeStatus } from './
 const DEFAULT_MESSAGE = 'Address review comments';
 
 async function pullLatest(task: Task): Promise<boolean> {
-  const label = `#${task.prNumber}`;
+  const label = `${prWords().sigil}${task.prNumber}`;
   try {
     await tauri.pullPrWorktree(task.id);
     void queryClient.invalidateQueries();
@@ -36,7 +37,7 @@ async function pullLatest(task: Task): Promise<boolean> {
 }
 
 async function pushChanges(task: Task, message: string): Promise<boolean> {
-  const label = `#${task.prNumber}`;
+  const label = `${prWords().sigil}${task.prNumber}`;
   try {
     await tauri.pushPrWorktree(task.id, message);
     refreshPrWorktree(task);
@@ -62,7 +63,7 @@ async function pushChanges(task: Task, message: string): Promise<boolean> {
 }
 
 async function finishPull(task: Task): Promise<void> {
-  const label = `#${task.prNumber}`;
+  const label = `${prWords().sigil}${task.prNumber}`;
   try {
     await tauri.pullPrWorktree(task.id);
     void queryClient.invalidateQueries();
@@ -103,7 +104,7 @@ function PushButton(props: { task: Task; localBranch: string; pushTarget: string
   const menu = useMenu();
   const [message, setMessage] = useState(DEFAULT_MESSAGE);
   const [busy, setBusy] = useState(false);
-  const label = `Push to #${task.prNumber}`;
+  const label = `Push to ${prWords().sigil}${task.prNumber}`;
 
   const push = async () => {
     if (busy) {
@@ -194,7 +195,7 @@ export function PrPushBar(props: { task: Task }) {
   const [aborting, setAborting] = useState(false);
   const [finishing, setFinishing] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const label = `#${task.prNumber}`;
+  const label = `${prWords().sigil}${task.prNumber}`;
   const regionLabel = `Sync with ${label}`;
 
   if (!status && !isError) {
@@ -209,7 +210,7 @@ export function PrPushBar(props: { task: Task }) {
   );
   const offline = (
     <span className="text-text-muted">
-      Couldn’t reach GitHub · {retry}
+      Couldn’t reach the remote · {retry}
     </span>
   );
 
