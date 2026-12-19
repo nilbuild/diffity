@@ -18,6 +18,18 @@ pub async fn github_auth_status(state: State<'_, AppState>) -> Result<GithubAuth
     state.github.auth_status().await
 }
 
+/// The sign-in pull requests of `repo_path` use (glab's for a GitLab remote); without a repository, any that works.
+#[tauri::command]
+pub async fn forge_auth_status(state: State<'_, AppState>, repo_path: Option<String>) -> Result<GithubAuthStatus, AppError> {
+    state.github.forge_auth_status(repo_path.as_deref()).await
+}
+
+/// The GitLab instances the `glab` CLI is set up for.
+#[tauri::command]
+pub async fn gitlab_hosts(state: State<'_, AppState>, refresh: Option<bool>) -> Result<Vec<crate::gitlab::glab::GlabHost>, AppError> {
+    state.github.gitlab_hosts(refresh.unwrap_or(false)).await
+}
+
 #[tauri::command]
 pub async fn github_import_gh_token(state: State<'_, AppState>) -> Result<GithubAuthStatus, AppError> {
     state.github.import_gh_token().await

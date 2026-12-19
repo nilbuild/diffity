@@ -8,6 +8,7 @@ import { Popover, useMenu } from '../../components/ui/popover';
 import { openTask } from '../tasks/task-menu';
 import { isPrTask, useRepoTasks } from '../tasks/tasks';
 import { checkoutPullRequest, openPrWorktree, usePrWorkMode } from './pr-checkout';
+import { prWords } from '../../lib/repo-forge';
 
 function Choice(props: { icon: ReactNode; label: string; detail: string; onSelect: () => void }) {
   const { icon, label, detail, onSelect } = props;
@@ -45,7 +46,7 @@ export function CheckoutMenu(props: { repoPath: string; number: number; stayOn?:
 
   if (worktree) {
     return (
-      <button type="button" onClick={() => void openTask(worktree, navigate)} title={`#${number} is open in a worktree`} className={buttonOutline}>
+      <button type="button" onClick={() => void openTask(worktree, navigate)} title={`${prWords().sigil}${number} is open in a worktree`} className={buttonOutline}>
         Open worktree
       </button>
     );
@@ -81,7 +82,7 @@ export function CheckoutMenu(props: { repoPath: string; number: number; stayOn?:
           onClick={menu.toggle}
           aria-haspopup="menu"
           aria-expanded={menu.open}
-          aria-label="More ways to work on this pull request"
+          aria-label={`More ways to work on this ${prWords().pr}`}
           className={cn(buttonGroupItem, buttonGroupDivider, 'px-1.5')}
         >
           <ChevronDownIcon size="xs" className="shrink-0" />

@@ -8,7 +8,7 @@ import * as tauri from '../../lib/tauri';
 import { getRepoPath } from '../../lib/api';
 import { openSettingsAt } from '../../lib/ui-store';
 import { buttonClaudeSolid, buttonGhost } from '../../components/ui/button-styles';
-import { GitHubIcon, SendIcon, SparkleIcon } from '../../components/ui/icon';
+import { RepoForgeIcon, SendIcon, SparkleIcon } from '../../components/ui/icon';
 import { InlineMarkdown } from '../../components/comments/inline-markdown';
 import { MentionTextarea } from '../../components/comments/mention-textarea';
 import { GENERAL_THREAD_FILE_PATH, type CommentThread } from '../../components/comments/types';
@@ -21,6 +21,7 @@ import { agentMeta, type AgentMeta } from './agents';
 import { clearDraft, draftKey, useDraft } from './agent-drafts';
 import { chord } from '../../lib/shortcuts';
 import { ReadableProjects } from '../groups/readable-projects';
+import { prWords } from '../../lib/repo-forge';
 
 export function useAgentProblem(meta: AgentMeta, enabled: boolean): string | null {
   const { data: agents } = useQuery({ queryKey: ['agents'], queryFn: () => tauri.listAgents(), enabled, staleTime: 30_000 });
@@ -296,7 +297,7 @@ export function SendCommentsPanel(props: SendCommentsPanelProps) {
         )}
         {remote.length > 0 && (
           <section className={cn((local.length > 0 || fromClaude.length > 0) && 'mt-2')}>
-            <SectionHeader icon={<GitHubIcon size={11} />} label="Reviewer comments from GitHub" />
+            <SectionHeader icon={<RepoForgeIcon size={11} />} label={`Reviewer comments from ${prWords().name}`} />
             {remote.map((thread) => (
               <ThreadRow key={thread.id} thread={thread} diffRef={diffRef} checked={!excluded.has(thread.id)} onToggle={() => toggle(thread.id)} showAuthor />
             ))}

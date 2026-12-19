@@ -5,6 +5,7 @@ import type { NavigateFunction } from 'react-router';
 import { create } from 'zustand';
 import * as tauri from '../../lib/tauri';
 import { toGitHubDetails } from '../../lib/api';
+import { forgeName } from '../../lib/forge';
 import { queryClient } from '../../lib/query-client';
 import { repoBase } from '../../hooks/use-repo';
 import { repoInfoOptions } from '../../queries/info';
@@ -19,6 +20,7 @@ import { openClaudeCard, openClaudePanel, type ClaudeCard } from '../claude/pane
 import { laneOf } from '../claude/run-queue';
 import { TASKS_KEY, isPrTask, parentPathOf, taskForPath } from '../tasks/tasks';
 import { openTask } from '../tasks/task-menu';
+import { prWords, prLabel } from '../../lib/repo-forge';
 
 export interface ReturnPoint {
   branch: string | null;
@@ -163,17 +165,17 @@ async function landAfterSwitch(repoPath: string, nav: SwitchNav) {
 export { prBaseFor, prRefFor };
 
 export function labelFor(input: string): string {
-  const match = /\/pull\/(\d+)/.exec(input) ?? /^#?(\d+)$/.exec(input.trim());
+  const match = /\/(?:pull|-\/merge_requests)\/(\d+)/.exec(input) ?? /^[#!]?(\d+)$/.exec(input.trim());
   return match ? `#${match[1]}` : input.trim();
 }
 
 /** A GitHub PR URL or a plain number (`12`, `#12`). */
 export function parsePrInput(input: string): string | null {
   const value = input.trim();
-  if (/^#?\d+$/.test(value)) {
-    return value.replace('#', '');
+  if (/^[#!]?\d+$/.test(value)) {
+    return value.replace(/[#!]/, '');
   }
-  if (/github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(value)) {
+  if (/github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(value) || /^https?:\/\/[^/\s]+\/\S+\/-\/merge_requests\/\d+/.test(value)) {
     return value;
   }
   return null;
@@ -284,7 +286,7 @@ export async function syncPrCommentsNow(repoPath: string, pr: PrTarget, ref?: st
   }
   try {
     const summary = await pullPrComments(repoPath, pr, ref);
-    toast.success(summary ?? 'No review comments on this pull request yet');
+    toast.success(summary ?? `No review comments on this ${prWords().pr} yet`);
   } catch (error) {
     toast.error('Could not pull review comments', { description: tauri.errorMessage(error) });
   }
@@ -383,8 +385,8 @@ async function landPr(
   await saveReturnPoint(repoPath, point);
   queryClient.setQueryData(['github-details', landed?.branch ?? null], toGitHubDetails(pr));
   queryClient.invalidateQueries();
-  toast.loading(`Pulling review comments for #${pr.number}…`, { id });
-  useCheckoutState.setState({ progress: { repoPath, title: `Opening pull request #${pr.number}`, step: 'Pulling review comments…' } });
+  toast.loading(`Pulling review comments for ${prWords().sigil}${pr.number}…`, { id });
+  useCheckoutState.setState({ progress: { repoPath, title: `Opening ${prWords().pr} ${prWords().sigil}${pr.number}`, step: 'Pulling review comments…' } });
   const target = stayOn && !(adopted && viewedPrNumber(stayOn) === pr.number) ? stayOn : prRefFor(pr);
   const pulled = await pullPrComments(repoPath, pr, target).catch((error) => `Could not pull review comments: ${tauri.errorMessage(error)}`);
   await queryClient.fetchQuery({ ...repoInfoOptions(target), staleTime: 0 }).catch(() => null);
@@ -394,7 +396,7 @@ async function landPr(
 }
 
 async function goToWorktree(task: Task, nav: PrNav): Promise<void> {
-  toast.info(`#${task.prNumber} is open in its worktree`);
+  toast.info(`${prWords().sigil}${task.prNumber} is open in its worktree`);
   await openTask(task, nav.navigate);
 }
 
@@ -415,10 +417,19 @@ export async function openPullRequestIn(repoPath: string, input: string, nav: Pr
   await viewPullRequest(repoPath, input, nav, options);
 }
 
-async function signedIn(action: string): Promise<boolean> {
-  const auth = await tauri.githubAuthStatus().catch(() => null);
+/** Whether pull requests of `repoPath` can be reached: GitHub's sign-in, or glab's for a GitLab remote. */
+async function signedIn(action: string, repoPath: string): Promise<boolean> {
+  const auth = await tauri.forgeAuthStatus(repoPath).catch(() => null);
   if (auth?.authenticated) {
     return true;
+  }
+  const remote = await tauri.openRepo(repoPath).then((repo) => repo.remoteUrl).catch(() => null);
+  if (forgeName(remote) === 'GitLab') {
+    toast.info(`Sign in to GitLab to ${action} merge requests`, {
+      description: 'Run glab auth login in a terminal, then check again in Settings.',
+      action: { label: 'Open Settings', onClick: () => openSettingsAt('github') },
+    });
+    return false;
   }
   toast.info(`Sign in to GitHub to ${action} pull requests`, {
     action: { label: 'Sign in to GitHub', onClick: () => openSettingsAt('github') },
@@ -428,7 +439,7 @@ async function signedIn(action: string): Promise<boolean> {
 
 export async function viewPullRequest(repoPath: string, input: string, nav: PrNav, options: OpenOptions = {}) {
   const label = labelFor(input);
-  const title = `Opening pull request ${label}`;
+  const title = `Opening ${prWords().pr} ${prLabel(label)}`;
   const opening = { busy: label, failed: null, progress: { repoPath, title, step: 'Fetching its commits…' } };
   if (options.inline) {
     useCheckoutState.setState(opening);
@@ -438,19 +449,19 @@ export async function viewPullRequest(repoPath: string, input: string, nav: PrNa
     if (await openLiveWorktree(repoPath, input, nav)) {
       return;
     }
-    if (!(await signedIn('open'))) {
+    if (!(await signedIn('open', repoPath))) {
       return;
     }
     if (!options.inline) {
       useCheckoutState.setState(opening);
-      id = toast.loading(`Opening pull request ${label}…`);
+      id = toast.loading(`Opening ${prWords().pr} ${prLabel(label)}…`);
     }
     const pr = await tauri.viewPr(repoPath, input);
     const checkedOut = await tauri.findPr(repoPath).catch(() => null);
     const ref = checkedOut?.number === pr.number ? prRefFor(checkedOut) : prViewRefFor(pr);
     queryClient.setQueryData(['viewed-pr', pr.number], pr);
     void queryClient.invalidateQueries();
-    useCheckoutState.setState({ progress: { repoPath, title: `Opening pull request #${pr.number}`, step: 'Pulling review comments…' } });
+    useCheckoutState.setState({ progress: { repoPath, title: `Opening ${prWords().pr} ${prWords().sigil}${pr.number}`, step: 'Pulling review comments…' } });
     const pulled = await pullPrComments(repoPath, pr, ref).then(
       (summary) => ({ summary, error: null as string | null }),
       (error) => ({ summary: null, error: tauri.errorMessage(error) }),
@@ -464,13 +475,13 @@ export async function viewPullRequest(repoPath: string, input: string, nav: PrNa
       return;
     }
     const description = pulled.error ? `Could not pull review comments: ${pulled.error}.` : pulled.summary ? `${pulled.summary}.` : undefined;
-    toast.success(`Opened #${pr.number}`, { id, description });
+    toast.success(`Opened ${prWords().sigil}${pr.number}`, { id, description });
   } catch (error) {
     if (options.inline) {
       useCheckoutState.setState({ failed: { repoPath, label, message: tauri.errorMessage(error) } });
       return;
     }
-    toast.error(`Could not open ${label}`, { id, description: tauri.errorMessage(error) });
+    toast.error(`Could not open ${prLabel(label)}`, { id, description: tauri.errorMessage(error) });
   } finally {
     stopOpening();
   }
@@ -553,16 +564,16 @@ export function reviewRunning(repoPath: string, number: number): boolean {
 
 export async function closeReview(repoPath: string, number: number, onClosed?: () => void) {
   if (reviewRunning(repoPath, number)) {
-    toast.error(`An agent is still working on #${number}`, { description: 'Stop it first, then close the review.' });
+    toast.error(`An agent is still working on ${prWords().sigil}${number}`, { description: 'Stop it first, then close the review.' });
     return;
   }
   try {
     await tauri.closeViewedPr(repoPath, number);
     onClosed?.();
     await queryClient.invalidateQueries();
-    toast.success(`Closed #${number}`, { description: 'Your comments are kept. Open it again any time.' });
+    toast.success(`Closed ${prWords().sigil}${number}`, { description: 'Your comments are kept. Open it again any time.' });
   } catch (error) {
-    toast.error(`Could not close #${number}`, { description: tauri.errorMessage(error) });
+    toast.error(`Could not close ${prWords().sigil}${number}`, { description: tauri.errorMessage(error) });
   }
 }
 
@@ -577,21 +588,21 @@ export async function checkoutPullRequest(repoPath: string, input: string, nav: 
     useCheckoutState.setState({ guard: { kind: 'checkout', repoPath, input, label, status: before, viewing: !!stayOn } });
     return false;
   }
-  if (agentsInTheWay(repoPath, `pull request ${label}`, () => void checkoutPullRequest(repoPath, input, nav, stayOn))) {
+  if (agentsInTheWay(repoPath, `${prWords().pr} ${prLabel(label)}`, () => void checkoutPullRequest(repoPath, input, nav, stayOn))) {
     return false;
   }
-  if (!(await signedIn('check out'))) {
+  if (!(await signedIn('check out', repoPath))) {
     return false;
   }
-  const title = `Opening pull request ${label}`;
+  const title = `Opening ${prWords().pr} ${prLabel(label)}`;
   useCheckoutState.setState({ guard: null, busy: label, progress: { repoPath, title, step: 'Checking out its branch…' } });
-  const id = toast.loading(`Checking out pull request ${label}…`);
+  const id = toast.loading(`Checking out ${prWords().pr} ${prLabel(label)}…`);
   try {
     const existing = await loadReturnPoint(repoPath);
     const repo = await tauri.openRepo(repoPath);
     const pr = await tauri.checkoutPr(repoPath, input);
     const pulled = await landPr(repoPath, pr, repo, existing, nav, stayOn, id);
-    toast.success(`Checked out #${pr.number}`, { id, description: pulled ? `${pulled}.` : undefined });
+    toast.success(`Checked out ${prWords().sigil}${pr.number}`, { id, description: pulled ? `${pulled}.` : undefined });
     return true;
   } catch (error) {
     if (tauri.isAppError(error) && error.code === 'dirty') {
@@ -603,7 +614,7 @@ export async function checkoutPullRequest(repoPath: string, input: string, nav: 
     if (tauri.isAppError(error) && error.code === 'in_worktree') {
       const owner = await worktreeOwner(error.message);
       if (!owner) {
-        toast.error(`Could not check out ${label}`, { id, description: `Its branch is checked out in ${error.message}.` });
+        toast.error(`Could not check out ${prLabel(label)}`, { id, description: `Its branch is checked out in ${error.message}.` });
         return false;
       }
       const task = owner.task;
@@ -613,7 +624,7 @@ export async function checkoutPullRequest(repoPath: string, input: string, nav: 
         return false;
       }
       if (task) {
-        toast.info(`${label} is open in the task “${task.title}”`, { id, description: 'Its branch belongs to that task, so it stays there.' });
+        toast.info(`${prLabel(label)} is open in the task “${task.title}”`, { id, description: 'Its branch belongs to that task, so it stays there.' });
         await openTask(task, nav.navigate);
         return false;
       }
@@ -621,7 +632,7 @@ export async function checkoutPullRequest(repoPath: string, input: string, nav: 
       stopOpening();
       return takeFromWorktree(repoPath, input, error.message, error.detail ?? null, nav, stayOn);
     }
-    toast.error(`Could not check out ${label}`, { id, description: tauri.errorMessage(error) });
+    toast.error(`Could not check out ${prLabel(label)}`, { id, description: tauri.errorMessage(error) });
     return false;
   } finally {
     stopOpening();
@@ -646,11 +657,11 @@ async function takeFromWorktree(repoPath: string, input: string, path: string, b
   const label = labelFor(input);
   const other = await tauri.gitStatus(path).catch(() => null);
   if (!other?.branch) {
-    toast.error(`Could not check out ${label}`, { description: `Its branch is checked out in ${path}.` });
+    toast.error(`Could not check out ${prLabel(label)}`, { description: `Its branch is checked out in ${path}.` });
     return false;
   }
   if (branch && other.branch !== branch) {
-    toast.error(`Could not check out ${label}`, { description: `${folderName(path)} just switched branches. Try again.` });
+    toast.error(`Could not check out ${prLabel(label)}`, { description: `${folderName(path)} just switched branches. Try again.` });
     return false;
   }
   const changes = await uncommittedFileCount(path).catch(() => (other.dirty ? 1 : 0));
@@ -691,20 +702,20 @@ export async function moveBranchHere(repoPath: string, input: string, path: stri
   const name = folderName(path);
   const here = await tauri.gitStatus(repoPath).catch(() => null);
   if (!here) {
-    toast.error(`Could not check out ${label}`, { description: 'Could not read this folder’s status. Nothing was moved.' });
+    toast.error(`Could not check out ${prLabel(label)}`, { description: 'Could not read this folder’s status. Nothing was moved.' });
     return false;
   }
   if (hasTrackedChanges(here)) {
     useCheckoutState.setState({ guard: { kind: 'checkout', repoPath, input, label, status: here, viewing: !!stayOn } });
     return false;
   }
-  if (agentsInTheWay(repoPath, `pull request ${label}`, () => void moveBranchHere(repoPath, input, path, branch, carry, nav, stayOn))) {
+  if (agentsInTheWay(repoPath, `${prWords().pr} ${prLabel(label)}`, () => void moveBranchHere(repoPath, input, path, branch, carry, nav, stayOn))) {
     return false;
   }
   const existing = await loadReturnPoint(repoPath).catch(() => null);
   const repo = await tauri.openRepo(repoPath).catch(() => null);
   if (!repo) {
-    toast.error(`Could not check out ${label}`, { description: 'Could not read this folder. Nothing was moved.' });
+    toast.error(`Could not check out ${prLabel(label)}`, { description: 'Could not read this folder. Nothing was moved.' });
     return false;
   }
   const stashLabel = `diffity: moved from ${name} at ${new Date().toLocaleString()}`;
@@ -725,7 +736,7 @@ export async function moveBranchHere(repoPath: string, input: string, path: stri
       duration: Infinity,
     });
   }
-  const id = toast.loading(`Opening ${label}…`);
+  const id = toast.loading(`Opening ${prLabel(label)}…`);
   const pr = await tauri.viewPr(repoPath, input).catch(() => null);
   const pulled = pr ? await landPr(repoPath, pr, repo, existing, nav, stayOn, id).catch((error) => `Could not open the review: ${tauri.errorMessage(error)}`) : null;
   stopOpening();
@@ -743,7 +754,7 @@ export async function moveBranchHere(repoPath: string, input: string, path: stri
   const notes = [
     moved.carried ? `${after} Its changes moved here.` : `${after} Its files are unchanged.`,
     pulled ? `${pulled}.` : '',
-    pr ? '' : `Could not load ${label} from GitHub; open it again once you're online.`,
+    pr ? '' : `Could not load ${prLabel(label)} from ${prWords().name}; open it again once you're online.`,
   ];
   const previous = repo.branch;
   toast.success(moved.carried ? `Moved ${branch} and its changes here` : `Moved ${branch} here`, {
@@ -803,15 +814,15 @@ export async function openPrWorktree(repoPath: string, number: number, nav: PrNa
     useCheckoutState.setState({ guard: { kind: 'review', repoPath, number, proceed } });
     return false;
   }
-  if (!(await signedIn('open'))) {
+  if (!(await signedIn('open', repoPath))) {
     return false;
   }
   useCheckoutState.setState({
     guard: null,
     busy: label,
-    progress: { repoPath, title: `Opening ${label} in a worktree`, step: 'Setting up the worktree…' },
+    progress: { repoPath, title: `Opening ${prLabel(label)} in a worktree`, step: 'Setting up the worktree…' },
   });
-  const id = toast.loading(`Opening ${label} in a worktree…`);
+  const id = toast.loading(`Opening ${prLabel(label)} in a worktree…`);
   try {
     const viewed = await tauri.listViewedPrs(repoPath).then((list) => list.find((item) => item.number === number) ?? null).catch(() => null);
     const opened = await tauri.openPrWorktree(repoPath, number);
@@ -820,9 +831,9 @@ export async function openPrWorktree(repoPath: string, number: number, nav: PrNa
     void queryClient.invalidateQueries();
     const stayed = viewed?.baseRef && !opened.reviewMoved ? viewed : null;
     if (auto) {
-      toast.success(`Opened ${label} in a worktree so the agent can edit`, { id });
+      toast.success(`Opened ${prLabel(label)} in a worktree so the agent can edit`, { id });
     } else {
-      toast.success(opened.created ? `Opened ${label} in a worktree` : `Opened the worktree for ${label}`, {
+      toast.success(opened.created ? `Opened ${prLabel(label)} in a worktree` : `Opened the worktree for ${prLabel(label)}`, {
         id,
         description: opened.created ? 'Your branch and changes are untouched.' : undefined,
       });
@@ -848,13 +859,13 @@ export async function openPrWorktree(repoPath: string, number: number, nav: PrNa
     return true;
   } catch (error) {
     if (tauri.isAppError(error) && error.code === 'in_worktree') {
-      toast.info(`${label} is already in a worktree`, { id });
+      toast.info(`${prLabel(label)} is already in a worktree`, { id });
       const existing = taskForPath(queryClient.getQueryData<Task[]>(TASKS_KEY) ?? [], error.message);
       await openRepoAt(error.message, nav.navigate, existing ? { extra: { ref: existing.baseRef } } : undefined);
       return false;
     }
     if (tauri.isAppError(error) && error.code === 'checked_out_here') {
-      toast.info(`${label} is already checked out here`, { id });
+      toast.info(`${prLabel(label)} is already checked out here`, { id });
       const pr = await tauri.findPr(repoPath).catch(() => null);
       if (pr) {
         const ref = prRefFor(pr);
@@ -863,7 +874,7 @@ export async function openPrWorktree(repoPath: string, number: number, nav: PrNa
       }
       return false;
     }
-    toast.error(`Could not open ${label} in a worktree`, { id, description: tauri.errorMessage(error) });
+    toast.error(`Could not open ${prLabel(label)} in a worktree`, { id, description: tauri.errorMessage(error) });
     return false;
   } finally {
     stopOpening();
@@ -900,7 +911,7 @@ export async function returnFromPullRequest(repoPath: string, nav: SwitchNav) {
   if (point.branch && !(await branchExists(repoPath, point.branch))) {
     await saveReturnPoint(repoPath, null);
     const stashNote = describeStash(point.stash);
-    toast.error(`${label} no longer exists`, { description: stashNote ?? undefined });
+    toast.error(`${prLabel(label)} no longer exists`, { description: stashNote ?? undefined });
     return;
   }
   const status = await tauri.gitStatus(repoPath);
@@ -912,7 +923,7 @@ export async function returnFromPullRequest(repoPath: string, nav: SwitchNav) {
     return;
   }
   useCheckoutState.setState({ guard: null, busy: label });
-  const id = toast.loading(`Switching back to ${label}…`);
+  const id = toast.loading(`Switching back to ${prLabel(label)}…`);
   try {
     await tauri.gitCheckout(repoPath, target);
     forgetBranchViews();
@@ -926,9 +937,9 @@ export async function returnFromPullRequest(repoPath: string, nav: SwitchNav) {
       : undefined;
     queryClient.invalidateQueries();
     await landAfterSwitch(repoPath, nav);
-    toast.success(`Back on ${label}`, { id, description: restored });
+    toast.success(`Back on ${prLabel(label)}`, { id, description: restored });
   } catch (error) {
-    toast.error(`Could not switch back to ${label}`, { id, description: tauri.errorMessage(error) });
+    toast.error(`Could not switch back to ${prLabel(label)}`, { id, description: tauri.errorMessage(error) });
   } finally {
     useCheckoutState.setState({ busy: null, progress: null });
   }

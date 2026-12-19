@@ -8,6 +8,7 @@ import { queryClient } from '../lib/query-client';
 import type { ThreadSnapshot } from '../lib/types';
 import { enqueueClaude } from '../features/claude/claude-runner';
 import { mentionsAgent } from '../lib/mentions';
+import { prWords } from '../lib/repo-forge';
 
 function reportError(error: unknown) {
   toast.error(api.errorMessage(error));
@@ -41,7 +42,7 @@ export function changeThreadStatus(threadId: string, status: 'open' | 'resolved'
     (error) => {
       refreshThreads();
       if (isAppError(error) && error.code === 'github_sync') {
-        toast.error(status === 'resolved' ? 'Could not resolve it on GitHub' : 'Could not reopen it on GitHub', {
+        toast.error(status === 'resolved' ? `Could not resolve it on ${prWords().name}` : `Could not reopen it on ${prWords().name}`, {
           description: `${error.message} The comment is unchanged.`,
           action: { label: 'Retry', onClick: () => void changeThreadStatus(threadId, status, undoable) },
         });
@@ -73,7 +74,7 @@ export function deletedToast(snapshots: ThreadSnapshot[]) {
   const title = snapshots.length === 1 ? 'Comment deleted' : `Deleted ${snapshots.length} comments`;
   toast(title, {
     id: snapshots.length === 1 ? `deleted-${snapshots[0].thread.id}` : undefined,
-    description: onGitHub ? 'Removed from Diffity only. It stays on GitHub and won’t sync back.' : undefined,
+    description: onGitHub ? `Removed from Diffity only. It stays on ${prWords().name} and won’t sync back.` : undefined,
     duration: UNDO_DURATION,
     action: { label: 'Undo', onClick: () => void restoreThreads(snapshots) },
   });
@@ -117,16 +118,16 @@ export function useCommentActions(sessionId: string | null, enabled: boolean, vi
       if (!prNumber) {
         return;
       }
-      const id = toast.loading(`Posting to GitHub PR #${prNumber}…`);
+      const id = toast.loading(`Posting to ${prWords().name} ${prWords().short} ${prWords().sigil}${prNumber}…`);
       api.pushCommentsToGitHub(sessionId, prNumber, [thread.id]).then((result) => {
         invalidateThreads();
         if (result.failed > 0) {
-          toast.error('Saved here, but GitHub did not accept it', { id, description: result.errors[0] });
+          toast.error(`Saved here, but ${prWords().name} did not accept it`, { id, description: result.errors[0] });
           return;
         }
-        toast.success(`Posted to GitHub PR #${prNumber}`, { id });
+        toast.success(`Posted to ${prWords().name} ${prWords().short} ${prWords().sigil}${prNumber}`, { id });
       }, (error) => {
-        toast.error('Saved here, but could not post to GitHub', { id, description: api.errorMessage(error) });
+        toast.error(`Saved here, but could not post to ${prWords().name}`, { id, description: api.errorMessage(error) });
       });
     }, reportError);
   }, [enabled, sessionId, invalidateThreads]);

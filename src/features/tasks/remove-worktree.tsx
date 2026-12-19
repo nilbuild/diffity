@@ -1,3 +1,4 @@
+import { prWords } from '../../lib/repo-forge';
 import { useState } from 'react';
 import type { Task } from '../../lib/types';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog';
@@ -9,7 +10,7 @@ export function UnsavedWorktreeDialog(props: { task: Task; count: string; confir
 
   return (
     <ConfirmDialog
-      title={`#${task.prNumber} has unpushed edits`}
+      title={`${prWords().sigil}${task.prNumber} has unpushed edits`}
       message={unsavedMessage(count, status?.localBranch ?? task.branch)}
       confirmLabel={confirmLabel}
       onCancel={onCancel}
@@ -41,7 +42,7 @@ export function RemoveWorktreeDialog(props: { task: Task; onClose: () => void; o
 
   return (
     <ConfirmDialog
-      title={`Remove the worktree for #${task.prNumber}?`}
+      title={`Remove the worktree for ${prWords().sigil}${task.prNumber}?`}
       message={removeWorktreeMessage(task, archiveCommand)}
       confirmLabel="Remove"
       onCancel={onClose}

@@ -24,6 +24,7 @@ import { useGitHubRemote } from '../../hooks/use-repo-state';
 import { openPullRequestIn } from '../pr/pr-checkout';
 import { commitRuns } from '../commit-picks/commit-picks';
 import { RefBadges } from './ref-badges';
+import { prWords } from '../../lib/repo-forge';
 
 export type PaneTarget =
   | { kind: 'commit'; commit: Commit }
@@ -129,7 +130,7 @@ function Linked(props: { text: string }) {
             key={index}
             onClick={() => void openPullRequestIn(nav.repoPath, part, nav)}
             className="text-accent hover:underline cursor-pointer"
-            title={`Open pull request ${part} in Diffity`}
+            title={`Open ${prWords().pr} ${part} in Diffity`}
           >
             {part}
           </button>

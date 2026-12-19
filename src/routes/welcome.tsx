@@ -1,3 +1,4 @@
+import { wordsForUrl } from '../lib/forge';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -407,12 +408,12 @@ function PrUrlForm(props: { recent: RecentRepo[]; onOpen: (path: string, openIn?
   const { recent, onOpen } = props;
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
-  const [askClone, setAskClone] = useState<{ owner: string; repo: string; number: number } | null>(null);
+  const [askClone, setAskClone] = useState<{ owner: string; repo: string; number: number; repoUrl: string } | null>(null);
 
   const submit = async () => {
     const pr = parsePrUrl(url);
     if (!pr) {
-      toast.error('Enter a GitHub pull request URL, e.g. https://github.com/owner/repo/pull/123');
+      toast.error('Enter a GitHub pull request or GitLab merge request URL, e.g. https://github.com/owner/repo/pull/123');
       return;
     }
     setBusy(true);
@@ -428,7 +429,7 @@ function PrUrlForm(props: { recent: RecentRepo[]; onOpen: (path: string, openIn?
     }
   };
 
-  const cloneAndOpen = async (pr: { owner: string; repo: string }) => {
+  const cloneAndOpen = async (pr: { owner: string; repo: string; repoUrl: string }) => {
     setAskClone(null);
     const parent = await pickFolder(`Choose where to clone ${pr.owner}/${pr.repo}`);
     if (!parent) {
@@ -437,7 +438,7 @@ function PrUrlForm(props: { recent: RecentRepo[]; onOpen: (path: string, openIn?
     setBusy(true);
     const id = toast.loading(`Cloning ${pr.owner}/${pr.repo}…`);
     try {
-      const path = await tauri.gitClone(parent, `https://github.com/${pr.owner}/${pr.repo}`);
+      const path = await tauri.gitClone(parent, pr.repoUrl);
       toast.success('Cloned', { id, description: path });
       await onOpen(path, 'here', { pr: url.trim() });
     } catch (error) {
@@ -492,7 +493,7 @@ function PrUrlForm(props: { recent: RecentRepo[]; onOpen: (path: string, openIn?
       </button>
       {askClone && (
         <ConfirmDialog
-          title={`Open ${askClone.owner}/${askClone.repo} #${askClone.number}`}
+          title={`Open ${askClone.owner}/${askClone.repo} ${wordsForUrl(askClone.repoUrl).sigil}${askClone.number}`}
           message="No clone in your recent projects."
           secondary={{ label: 'Choose folder…', onClick: () => void chooseClone(askClone) }}
           confirmLabel="Clone…"

@@ -6,6 +6,7 @@ import { queryClient } from './query-client';
 import { viewedPrNumber } from './pr-ref';
 import { filePatchOptions } from '../queries/diff';
 import { useDiffContext } from './diff-context';
+import { prWords } from './repo-forge';
 
 const LARGE_BYTES = 1024 * 1024;
 const WORKING_REFS = new Set(['work', 'staged', 'unstaged', '.', '__tree__']);
@@ -22,7 +23,7 @@ export function contentsLabel(ref: string | null | undefined): string {
   const head = ref.split(/\.{2,3}/)[1];
   const viewed = viewedPrNumber(ref);
   if (viewed !== null) {
-    return `Copy contents at PR #${viewed}`;
+    return `Copy contents at ${prWords().short} ${prWords().sigil}${viewed}`;
   }
   if (head && head !== 'HEAD') {
     return `Copy contents at ${/^[0-9a-f]{8,40}$/i.test(head) ? head.slice(0, 7) : head}`;

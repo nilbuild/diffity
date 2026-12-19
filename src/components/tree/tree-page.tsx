@@ -54,6 +54,7 @@ import { CopyPathButton } from '../ui/copy-path-button';
 import { TREE_REF } from '../../lib/types';
 import { useGitHubPr } from '../../hooks/use-repo-state';
 import { TreePrContext } from './tree-source';
+import { prWords } from '../../lib/repo-forge';
 
 function formatTreeThreadsForCopy(threads: CommentThread[]): string {
   const unresolvedThreads = threads.filter(
@@ -185,7 +186,7 @@ export function TreePage() {
     if (pr === null || !treeData.missing) {
       return;
     }
-    toast.info(`#${pr}’s files aren’t available`, { description: 'Open the pull request again to browse them.' });
+    toast.info(`${prWords().sigil}${pr}’s files aren’t available`, { description: `Open the ${prWords().pr} again to browse them.` });
     showPrFiles(null);
   }, [pr, treeData.missing, showPrFiles]);
   const { data: threads = [], isFetched: threadsFetched } = useReviewThreads(sessionId);
@@ -492,7 +493,7 @@ export function TreePage() {
       <TitleBar>
         <div data-tauri-drag-region className='flex items-center gap-2.5 min-w-0 shrink'>
           <Breadcrumb name={info?.name}>
-            <CurrentCrumb>{pr === null ? 'Files' : `Files of #${pr}`}</CurrentCrumb>
+            <CurrentCrumb>{pr === null ? 'Files' : `Files of ${prWords().sigil}${pr}`}</CurrentCrumb>
           </Breadcrumb>
         </div>
         <div data-tauri-drag-region className='flex-1 min-w-2 self-stretch' />
@@ -523,7 +524,7 @@ export function TreePage() {
           onFileClick={handleFileClick}
           onDirClick={handleDirClick}
           onOpenSearchResult={handleOpenSearchResult}
-          searchNote={pr === null ? undefined : `Searches ${info.branch || 'your branch'}, your checked-out branch, not #${pr}`}
+          searchNote={pr === null ? undefined : `Searches ${info.branch || 'your branch'}, your checked-out branch, not ${prWords().sigil}${pr}`}
           readOnly={pr !== null}
         />
 

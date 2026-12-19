@@ -14,6 +14,7 @@ import { plural } from '../review/review-candidates';
 import { requestShipMenu } from './ship-menu';
 import { PrPushBar } from './pr-push-bar';
 import { approveRound, isBusy, isPrTask, isRoundView, roundFooterCopy, useTaskForPath, useTaskStatus } from './tasks';
+import { prWords } from '../../lib/repo-forge';
 
 /** The end of a task's diff: "Looks good" or "Send N comments" closes the round you just read. */
 export function TaskRoundFooter(props: { diffRef: string }) {
@@ -66,7 +67,7 @@ export function TaskRoundFooter(props: { diffRef: string }) {
         {reviewed ? (
           <button onClick={() => requestShipMenu(task.id)} className={buttonOutline}>
             <GitPullRequestIcon size="sm" className="text-added" />
-            {task.prNumber ? `Pull request #${task.prNumber}…` : 'Ship…'}
+            {task.prNumber ? `${prWords().Pr} ${prWords().sigil}${task.prNumber}…` : 'Ship…'}
           </button>
         ) : (
           <>

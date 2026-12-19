@@ -3,6 +3,7 @@ import * as tauri from '../../lib/tauri';
 import { queryClient } from '../../lib/query-client';
 import type { ClearedReview } from '../../lib/types';
 import { plural } from './review-candidates';
+import { prWords } from '../../lib/repo-forge';
 
 const UNDO_DURATION = 10000;
 
@@ -63,7 +64,7 @@ export async function clearReview(sessionId: string): Promise<ClearedReview | nu
   const summary = clearedSummary(cleared);
   toast('Review cleared', {
     id: `cleared-${sessionId}`,
-    description: onGitHub ? `${summary}. GitHub comments stay on GitHub and won’t sync back.` : summary,
+    description: onGitHub ? `${summary}. ${prWords().name} comments stay on ${prWords().name} and won’t sync back.` : summary,
     duration: UNDO_DURATION,
     action: { label: 'Undo', onClick: () => void undoClear(cleared) },
   });

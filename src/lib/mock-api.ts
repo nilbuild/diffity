@@ -860,6 +860,8 @@ const handlers: Record<string, (args: Args) => unknown> = {
   respond_permission: () => null,
   delete_chat: () => null,
   github_auth_status: () => ({ authenticated: false, login: null, source: null, deviceFlowAvailable: false }),
+  forge_auth_status: () => ({ authenticated: false, login: null, source: null, deviceFlowAvailable: false }),
+  gitlab_hosts: () => [],
   git_fetch: () => ({ ok: true, output: 'Fetched' }),
   git_pull: () => ({ ok: true, output: 'Already up to date.' }),
   git_push: () => ({ ok: true, output: 'Pushed' }),

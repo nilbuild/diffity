@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { UncommittedRing } from './diff-context-bar';
 import { useInfo } from '../../hooks/use-info';
-import { expectsPullRequest, useBaseBranchState, useBranches, useGitHubAuth, useGitHubPr, useGitStatus, useRecentCommits, useRepoMeta, useWorktrees } from '../../hooks/use-repo-state';
+import { expectsPullRequest, useBaseBranchState, useBranches, useForgeName, useGitHubAuth, useGitHubPr, useGitStatus, useRecentCommits, useRepoMeta, useWorktrees } from '../../hooks/use-repo-state';
+import { forgeName } from '../../lib/forge';
 import { openRepoAt, shortPath } from '../../features/welcome/recent-repos';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -39,7 +40,7 @@ import { isOpenThread, useRepoThreads } from '../../hooks/use-repo-threads';
 import { openSettingsAt } from '../../lib/ui-store';
 import { cn } from '../../lib/cn';
 import { buttonClaude, buttonGhost, buttonOutline, buttonPrimary } from '../ui/button-styles';
-import { AlertCircleIcon, ArrowLeftIcon, ChangesIcon, CheckCircleIcon, ChevronDownIcon, CommentIcon, GitCommitIcon, EditorIcon, FilesIcon, FolderSimpleIcon, GitCompareIcon, GitHubIcon, GitPullRequestIcon, HistoryIcon, RefreshIcon, SparkleIcon, TrashIcon } from '../ui/icon';
+import { AlertCircleIcon, ArrowLeftIcon, ChangesIcon, CheckCircleIcon, ChevronDownIcon, CommentIcon, GitCommitIcon, EditorIcon, FilesIcon, FolderSimpleIcon, GitCompareIcon, RepoForgeIcon, GitPullRequestIcon, HistoryIcon, RefreshIcon, SparkleIcon, TrashIcon } from '../ui/icon';
 import { shortcutHint } from '../../lib/shortcuts';
 import { Popover } from '../ui/popover';
 import { Panel } from '../ui/panel';
@@ -49,6 +50,7 @@ import { useNavigate } from 'react-router';
 import { clearSkippedView, diffRefOf, useSkippedView } from '../../features/welcome/resume';
 import { commentOf, runLabel, runVerb, runViewLabel, showRun, useRunningRuns } from '../../features/claude/claude-runner';
 import { sameView } from '../../features/claude/conversation';
+import { prWords } from '../../lib/repo-forge';
 
 interface DashboardProps {
   onNavigate: (ref: string) => void;
@@ -282,7 +284,7 @@ function OpeningMeta(props: { number: number; text: string; failed?: boolean }) 
 
   return (
     <>
-      <span className="tabular-nums">#{number}</span>
+      <span className="tabular-nums">{prWords().sigil}{number}</span>
       <span aria-hidden>·</span>
       <span className={cn('truncate', failed ? 'text-deleted' : 'text-text-secondary')} title={failed ? text : undefined}>{text}</span>
     </>
@@ -362,6 +364,7 @@ export function Dashboard(props: DashboardProps) {
   const branchesQuery = useBranches();
   const { details, hasRemote, loading: prLoading } = useGitHubPr();
   const authQuery = useGitHubAuth();
+  const forge = useForgeName();
   const auth = authQuery.data;
   const threadsQuery = useRepoThreads();
   const repoThreads = threadsQuery.data;
@@ -389,14 +392,14 @@ export function Dashboard(props: DashboardProps) {
   const heldBy = (number: number) => heldPrs?.find((item) => item.number === number)?.path ?? null;
   const heldActions = (path: string, number: number, stayOn?: string) => [
     { label: `Open ${folderName(path)}`, title: shortPath(path), icon: <FolderSimpleIcon size="sm" />, separated: true, onSelect: () => void openRepoAt(path, nav.navigate) },
-    { label: 'Check out here…', title: 'Move the PR’s branch to this folder', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${number}`, nav, stayOn) },
+    { label: 'Check out here…', title: `Move the ${prWords().short}’s branch to this folder`, icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `${prWords().sigil}${number}`, nav, stayOn) },
   ];
   const workActions = (number: number, stayOn?: string) => {
     const worktree = { label: 'Open in worktree', title: 'Edit in a separate folder; your branch stays as it is', icon: <FolderSimpleIcon size="sm" />, onSelect: () => void openPrWorktree(nav.repoPath, number, nav) };
-    const checkout = { label: 'Check out', title: 'Switch this folder to the PR’s branch to edit it', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `#${number}`, nav, stayOn) };
+    const checkout = { label: 'Check out', title: `Switch this folder to the ${prWords().short}’s branch to edit it`, icon: <GitPullRequestIcon size="sm" />, onSelect: () => void checkoutPullRequest(nav.repoPath, `${prWords().sigil}${number}`, nav, stayOn) };
     return workMode === 'checkout' ? [{ ...checkout, separated: true }, worktree] : [{ ...worktree, separated: true }, checkout];
   };
-  const githubAction = (url: string) => ({ label: 'Open on GitHub', icon: <GitHubIcon size="sm" />, separated: true, onSelect: () => void openUrl(url) });
+  const githubAction = (url: string) => ({ label: `Open on ${forgeName(url)}`, icon: <RepoForgeIcon size="sm" />, separated: true, onSelect: () => void openUrl(url) });
   const [removing, setRemoving] = useState<Task | null>(null);
   const runs = useRunningRuns(nav.repoPath);
   const runOn = (ref: string) => runs.find((item) => sameView(item.ref, ref) && !commentOf(item.action)) ?? null;
@@ -680,7 +683,7 @@ export function Dashboard(props: DashboardProps) {
                 )}
 
                 {(checkedOutPr || worktrees.length > 0 || openReviews.length > 0 || otherPrs.length > 0 || signedOut || prPlaceholderRows > 0) && (
-                  <Panel title="Pull requests" icon={<GitPullRequestIcon size="sm" />} count={prCount > 0 ? `${prCount} open` : undefined}>
+                  <Panel title={prWords().Prs} icon={<GitPullRequestIcon size="sm" />} count={prCount > 0 ? `${prCount} open` : undefined}>
                     <ul>
                       {checkedOutPr && prRef && (
                         <ListRow
@@ -689,7 +692,7 @@ export function Dashboard(props: DashboardProps) {
                           title={checkedOutPr.prTitle}
                           meta={
                             <>
-                              <span className="tabular-nums">#{checkedOutPr.prNumber}</span>
+                              <span className="tabular-nums">{prWords().sigil}{checkedOutPr.prNumber}</span>
                               {checkedOutPr.pr.author && <><span aria-hidden>·</span><span className="truncate">{checkedOutPr.pr.author}</span></>}
                               {checkedOutComments > 0 && <OpenComments count={checkedOutComments} />}
                               <span className="shrink-0 px-1.5 rounded-full bg-accent/12 text-[10px] font-medium text-accent" title={`On ${branch ?? 'its branch'}, so agents can edit it`}>Checked out</span>
@@ -701,11 +704,11 @@ export function Dashboard(props: DashboardProps) {
                               {prDiff.summary ? <StatCell additions={prDiff.summary.additions} deletions={prDiff.summary.deletions} bar={<DiffStatBar additions={prDiff.summary.additions} deletions={prDiff.summary.deletions} />} /> : prDiff.loading && <Skeleton className="w-24 h-3" />}
                             </span>
                           }
-                          tooltip="View PR diff"
+                          tooltip={`View ${prWords().short} diff`}
                           onClick={() => onNavigate(prRef)}
                           actions={[
                             { label: 'Review changes', icon: <SparkleIcon size="sm" className="text-claude" />, onSelect: () => askClaudeFor(prRef) },
-                            { label: 'Open on GitHub', icon: <GitHubIcon size="sm" />, onSelect: () => void openUrl(checkedOutPr.pr.url) },
+                            { label: `Open on ${forgeName(checkedOutPr.pr.url)}`, icon: <RepoForgeIcon size="sm" />, onSelect: () => void openUrl(checkedOutPr.pr.url) },
                           ]}
                         />
                       )}
@@ -720,13 +723,13 @@ export function Dashboard(props: DashboardProps) {
                         const tagTitle = status === 'missing'
                           ? 'Its folder was deleted. Opening it restores the worktree'
                           : unsaved
-                            ? `#${task.prNumber} is ${status}. This worktree has edits that weren’t pushed`
+                            ? `${prWords().sigil}${task.prNumber} is ${status}. This worktree has edits that weren’t pushed`
                             : ended
-                              ? `#${task.prNumber} is ${status}. You can remove the worktree`
-                              : `#${task.prNumber} is open in a worktree, so your branch stays as it is`;
+                              ? `${prWords().sigil}${task.prNumber} is ${status}. You can remove the worktree`
+                              : `${prWords().sigil}${task.prNumber} is open in a worktree, so your branch stays as it is`;
                         const remove = isBusy(status) ? [] : [{ label: 'Remove worktree', icon: <TrashIcon size="sm" />, onSelect: () => setRemoving(task) }];
                         const open = { label: status === 'missing' ? 'Restore worktree' : 'Open worktree', icon: <GitPullRequestIcon size="sm" />, onSelect: () => void openTask(task, nav.navigate) };
-                        const github = url ? [{ label: 'Open on GitHub', icon: <GitHubIcon size="sm" />, onSelect: () => void openUrl(url) }] : [];
+                        const github = url ? [{ label: `Open on ${forgeName(url)}`, icon: <RepoForgeIcon size="sm" />, onSelect: () => void openUrl(url) }] : [];
                         return (
                           <ListRow
                             key={`worktree-${task.id}`}
@@ -734,7 +737,7 @@ export function Dashboard(props: DashboardProps) {
                             title={prTitleOf(task)}
                             meta={
                               <>
-                                <span className="tabular-nums">#{task.prNumber}</span>
+                                <span className="tabular-nums">{prWords().sigil}{task.prNumber}</span>
                                 {live?.author && <><span aria-hidden>·</span><span className="truncate">{live.author}</span></>}
                                 <span className={cn('shrink-0 px-1.5 rounded-full text-[10px] font-medium', tagClass)} title={tagTitle}>{tag}</span>
                               </>
@@ -760,7 +763,7 @@ export function Dashboard(props: DashboardProps) {
                               icon: <GitPullRequestIcon size="sm" className={live?.isDraft ? 'text-text-muted' : 'text-added'} />,
                               meta: (
                                 <>
-                                  <span className="tabular-nums">#{pr.number}</span>
+                                  <span className="tabular-nums">{prWords().sigil}{pr.number}</span>
                                   {pr.author && <><span aria-hidden>·</span><span className="truncate">{pr.author}</span></>}
                                   {comments > 0 && <OpenComments count={comments} />}
                                   {comments === 0 && live?.updatedAt && <><span aria-hidden>·</span><span className="shrink-0">updated {relative(live.updatedAt)}</span></>}
@@ -788,9 +791,9 @@ export function Dashboard(props: DashboardProps) {
                       })}
                       {signedOut && (
                         <ListRow
-                          icon={<GitHubIcon size="sm" />}
-                          title="Sign in to GitHub to see open pull requests"
-                          meta="Import your gh login or paste a token in Settings"
+                          icon={<RepoForgeIcon size="sm" />}
+                          title={`Sign in to ${forge} to see open ${prWords().prs}`}
+                          meta={forge === 'GitLab' ? 'Run glab auth login in a terminal' : 'Import your gh login or paste a token in Settings'}
                           onClick={() => openSettingsAt('github')}
                         />
                       )}
@@ -805,7 +808,7 @@ export function Dashboard(props: DashboardProps) {
                               icon: <GitPullRequestIcon size="sm" className={pr.isDraft ? 'text-text-muted' : 'text-added'} />,
                               meta: (
                                 <>
-                                  <span className="tabular-nums">#{pr.number}</span>
+                                  <span className="tabular-nums">{prWords().sigil}{pr.number}</span>
                                   <span aria-hidden>·</span>
                                   <span className="truncate">{pr.author}</span>
                                   {pr.updatedAt && <><span aria-hidden>·</span><span className="shrink-0">updated {relative(pr.updatedAt)}</span></>}

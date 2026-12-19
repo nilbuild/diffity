@@ -58,7 +58,7 @@ import type { SinceViewedInfo } from './since-viewed';
 import { useDiffPr, useOwnPr, usePrNotOnDisk } from '../../hooks/use-repo-state';
 import { prDiffRef, uncommittedTwin } from '../layout/ref-menu';
 import { openCommitDialog } from '../../features/pr/commit-dialog';
-import { BookIcon, ChangesIcon, ChevronDownIcon, ChevronUpIcon, CollapseAllIcon, CopyIcon, ExpandAllIcon, EyeOffIcon, GitCommitIcon, GitHubIcon, GitPullRequestIcon, PushIcon, RefreshIcon, SendIcon, SparkleIcon, SplitViewIcon, UnifiedViewIcon } from '../ui/icon';
+import { BookIcon, ChangesIcon, ChevronDownIcon, ChevronUpIcon, CollapseAllIcon, CopyIcon, ExpandAllIcon, EyeOffIcon, GitCommitIcon, RepoForgeIcon, GitPullRequestIcon, PushIcon, RefreshIcon, SendIcon, SparkleIcon, SplitViewIcon, UnifiedViewIcon } from '../ui/icon';
 import { shortcutHint } from '../../lib/shortcuts';
 import { FindBar } from '../../features/find/find-bar';
 import { useFind, useFindSource, type FindSource } from '../../features/find/find-store';
@@ -80,6 +80,7 @@ import { ReviewKeys } from '../layout/review-keys';
 import { requestSearchFocus } from '../../features/code-search/code-search';
 import { TaskRoundFooter } from '../../features/tasks/round-footer';
 import type { SearchTarget } from '../../features/code-search/sidebar-search';
+import { prWords } from '../../lib/repo-forge';
 
 const NO_THREADS: CommentThread[] = [];
 
@@ -627,13 +628,13 @@ export function DiffPage(props: DiffPageProps) {
     if (githubDetails && refParam === prDiffRef(githubDetails)) {
       const pr = githubDetails.pr;
       list.push(
-        { id: 'pr-details', title: `Pull request #${pr.number} details`, group: 'Actions', keywords: 'pr description checks branches', icon: <GitPullRequestIcon size="sm" />, run: openPrDetails },
-        { id: 'pr-github', title: `Open PR #${pr.number} on GitHub`, group: 'Actions', keywords: 'pull request browser', icon: <GitHubIcon size="sm" />, run: () => openPrOnGitHub(pr) },
-        { id: 'pr-sync', title: 'Sync PR comments now', group: 'Actions', keywords: 'pull github review threads refresh', icon: <RefreshIcon size="sm" />, run: () => void syncPrCommentsNow(getRepoPath(), pr, refParam) },
+        { id: 'pr-details', title: `${prWords().Pr} ${prWords().sigil}${pr.number} details`, group: 'Actions', keywords: 'pr description checks branches', icon: <GitPullRequestIcon size="sm" />, run: openPrDetails },
+        { id: 'pr-github', title: `Open ${prWords().short} ${prWords().sigil}${pr.number} on ${prWords().name}`, group: 'Actions', keywords: `${prWords().pr} browser`, icon: <RepoForgeIcon size="sm" />, run: () => openPrOnGitHub(pr) },
+        { id: 'pr-sync', title: `Sync ${prWords().short} comments now`, group: 'Actions', keywords: 'pull github review threads refresh', icon: <RefreshIcon size="sm" />, run: () => void syncPrCommentsNow(getRepoPath(), pr, refParam) },
       );
     }
     if (ownPr && githubDetails && !viewingPr) {
-      list.push({ id: 'commit-push', title: `Commit & push to PR #${githubDetails.prNumber}`, group: 'Actions', icon: <PushIcon size="sm" />, run: () => openCommitDialog(githubDetails.prNumber) });
+      list.push({ id: 'commit-push', title: `Commit & push to ${prWords().short} ${prWords().sigil}${githubDetails.prNumber}`, group: 'Actions', icon: <PushIcon size="sm" />, run: () => openCommitDialog(githubDetails.prNumber) });
     } else if (canRevert && (diff?.files.length ?? 0) > 0) {
       list.push({ id: 'commit', title: 'Commit changes…', group: 'Actions', keywords: 'git commit stage', icon: <GitCommitIcon size="sm" />, run: () => openCommitDialog(null) });
     }
@@ -740,7 +741,7 @@ export function DiffPage(props: DiffPageProps) {
   const isEmpty = diff.files.length === 0;
   const viewedCommit = parseCommitRef(refParam);
   const promoteBlocked = githubDetails && viewedCommit && !githubDetails.pr.headSha.startsWith(viewedCommit)
-    ? `This commit isn't the latest commit of PR #${githubDetails.prNumber}, so comments on it can't be posted there. Review the PR diff instead.`
+    ? `This commit isn't the latest commit of ${prWords().short} ${prWords().sigil}${githubDetails.prNumber}, so comments on it can't be posted there. Review the ${prWords().short} diff instead.`
     : null;
   const composerMoved = pendingSelection !== null && !selectionInDiff(diff, pendingSelection);
   const allPaths = diff.files.map((file) => getFilePath(file));

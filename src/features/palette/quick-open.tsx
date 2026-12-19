@@ -11,6 +11,7 @@ import { hasNativeTabs, modKey } from '../../lib/platform';
 import { openInFor, type OpenIn } from '../../lib/window';
 import { openRepoAt, shortPath, useRecentRepos } from '../welcome/recent-repos';
 import { findLocalClone, parsePrUrl, pickFolder } from '../welcome/open-repo';
+import { cloneableUrl, forgeWords } from '../../lib/forge';
 import { Spinner } from '../../components/icons/spinner';
 import { CloneIcon, FolderOpenIcon, FolderSimpleIcon, GitBranchIcon, GitHubIcon, GitPullRequestIcon, SearchIcon } from '../../components/ui/icon';
 import { filterInbox, INBOX_GROUPS, inboxCounts, type InboxGroup } from '../pr-inbox/inbox';
@@ -90,7 +91,7 @@ function repoUrl(input: string): string | null {
   if (/^https?:\/\/github\.com\/[^/\s]+\/[^/\s]+\/?(\.git)?$/.test(trimmed) || /^git@github\.com:[^/\s]+\/[^/\s]+$/.test(trimmed)) {
     return trimmed;
   }
-  return null;
+  return cloneableUrl(trimmed);
 }
 
 interface Row {
@@ -140,7 +141,7 @@ function QuickOpenBody() {
   const [mode, setMode] = useState<Mode>(() => useQuickOpen.getState().mode);
   const [group, setGroup] = useState<InboxGroup | 'all'>('all');
   const [active, setActive] = useState(0);
-  const [clone, setClone] = useState<{ url: string; prNumber?: number } | null>(null);
+  const [clone, setClone] = useState<{ url: string; prNumber?: number; prUrl?: string } | null>(null);
   const [cloning, setCloning] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -212,7 +213,7 @@ function QuickOpenBody() {
       await openRepoAt(local, navigate, { openIn, extra: { pr: url.trim() } });
       return;
     }
-    setClone({ url: `https://github.com/${pr.owner}/${pr.repo}`, prNumber: pr.number });
+    setClone({ url: pr.repoUrl, prNumber: pr.number, prUrl: url.trim() });
     setInput(tildify(readCloneParent() ?? roots?.roots.find((root) => /\/(Code|code|lab|Projects)$/.test(root)) ?? home, home).replace(/\/?$/, '/'));
   };
 
@@ -236,7 +237,7 @@ function QuickOpenBody() {
       }
       toast.success('Cloned', { description: shortPath(path) });
       closeQuickOpen();
-      await openRepoAt(path, navigate, clone.prNumber ? { extra: { pr: `${clone.url}/pull/${clone.prNumber}` } } : undefined);
+      await openRepoAt(path, navigate, clone.prNumber ? { extra: { pr: clone.prUrl ?? `${clone.url}/pull/${clone.prNumber}` } } : undefined);
     } catch (error) {
       toast.error('Clone failed', { description: tauri.errorMessage(error) });
     } finally {
@@ -268,7 +269,7 @@ function QuickOpenBody() {
         key: 'clone-here',
         icon: <CloneIcon size="sm" className="text-text-secondary" />,
         title: <>Clone into <span className="font-mono text-xs">{input || '~/'}</span></>,
-        detail: <span className="text-[11px] text-text-muted">{clone.url.replace('https://github.com/', '')}</span>,
+        detail: <span className="text-[11px] text-text-muted">{clone.url.replace(/^https?:\/\/(github\.com\/)?/, '')}</span>,
         run: () => void runClone(input || '~/'),
       });
       for (const entry of suggestions?.entries ?? []) {
@@ -280,14 +281,14 @@ function QuickOpenBody() {
     }
 
     if (prUrl) {
-      list.push({ key: 'pr', icon: <GitPullRequestIcon size="sm" className="text-added" />, title: `Open pull request #${prUrl.number} of ${prUrl.owner}/${prUrl.repo}`, detail: <span className="text-[11px] text-text-muted">uses your local clone, or clones it</span>, run: () => void openPr(input) });
+      list.push({ key: 'pr', icon: <GitPullRequestIcon size="sm" className="text-added" />, title: `Open ${forgeWords(prUrl.forge).pr} ${forgeWords(prUrl.forge).sigil}${prUrl.number} of ${prUrl.owner}/${prUrl.repo}`, detail: <span className="text-[11px] text-text-muted">uses your local clone, or clones it</span>, run: () => void openPr(input) });
       return list;
     }
     if (cloneUrl) {
       list.push({
         key: 'clone',
         icon: <CloneIcon size="sm" className="text-text-secondary" />,
-        title: `Clone ${cloneUrl.replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '')}…`,
+        title: `Clone ${cloneUrl.replace(/^https?:\/\/(github\.com\/)?/, '').replace(/\.git$/, '')}…`,
         detail: <span className="text-[11px] text-text-muted">choose a folder next</span>,
         run: () => {
           setClone({ url: cloneUrl });

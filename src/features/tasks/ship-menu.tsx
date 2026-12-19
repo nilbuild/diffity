@@ -14,6 +14,7 @@ import { repoBase, useRepoPath } from '../../hooks/use-repo';
 import { shortPath } from '../welcome/recent-repos';
 import { archiveMessage, archiveTask, isBusy, isPrTask, updateFromBase, useArchiveCommand, useTaskBase, useTaskForPath, useTaskStatus } from './tasks';
 import { GrowingTextarea } from '../../components/ui/growing-textarea';
+import { prWords } from '../../lib/repo-forge';
 
 function useEscape(onClose: () => void) {
   useEffect(() => {
@@ -75,17 +76,17 @@ function PullRequestDialog(props: { task: Task; onClose: () => void }) {
     try {
       const pr = await tauri.shipTaskPr(task.id, title.trim(), body, draft);
       onClose();
-      toast.success(`Opened pull request #${pr.number}`, { action: { label: 'Open', onClick: () => void tauri.openUrl(pr.url) } });
+      toast.success(`Opened ${prWords().pr} ${prWords().sigil}${pr.number}`, { action: { label: 'Open', onClick: () => void tauri.openUrl(pr.url) } });
     } catch (error) {
       setBusy(false);
-      toast.error('Could not create the pull request', { description: tauri.errorMessage(error) });
+      toast.error(`Could not create the ${prWords().pr}`, { description: tauri.errorMessage(error) });
     }
   };
 
   return (
     <DialogShell
-      title="Create pull request"
-      detail={`Squashes ${task.rounds} round${task.rounds === 1 ? '' : 's'} into one commit (your commit hooks run), pushes ${task.branch} and opens a PR into ${task.baseRef}.`}
+      title={`Create ${prWords().pr}`}
+      detail={`Squashes ${task.rounds} round${task.rounds === 1 ? '' : 's'} into one commit (your commit hooks run), pushes ${task.branch} and opens a ${prWords().pr} into ${task.baseRef}.`}
       onClose={onClose}
       onSubmit={() => void submit()}
       footer={
@@ -95,7 +96,7 @@ function PullRequestDialog(props: { task: Task; onClose: () => void }) {
             Draft
           </label>
           <button type="button" onClick={onClose} className={buttonGhost}>Cancel</button>
-          <button type="submit" disabled={!title.trim() || busy} className={buttonPrimary}>{busy ? 'Creating…' : 'Create pull request'}</button>
+          <button type="submit" disabled={!title.trim() || busy} className={buttonPrimary}>{busy ? 'Creating…' : `Create ${prWords().pr}`}</button>
         </>
       }
     >
@@ -235,17 +236,17 @@ export function ShipMenu() {
         className={cn(buttonOutline, 'relative gap-1.5 px-2.5 @max-4xl/titlebar:px-2', menu.open && 'bg-control-hover')}
       >
         {task.mergedAt ? <GitMergeIcon size="sm" className="text-text-secondary" /> : <GitPullRequestIcon size="sm" className={task.prNumber ? 'text-added' : 'text-text-secondary'} />}
-        <span className="@max-4xl/titlebar:hidden">{task.prNumber ? `#${task.prNumber}` : 'Ship'}</span>
+        <span className="@max-4xl/titlebar:hidden">{task.prNumber ? `${prWords().sigil}${task.prNumber}` : 'Ship'}</span>
         <ChevronDownIcon size="xs" className="text-text-secondary @max-4xl/titlebar:hidden" />
         {behind > 0 && <span aria-hidden className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-primary ring-2 ring-frame" />}
       </button>
       <Popover open={menu.open} onClose={menu.close} anchorRef={menu.anchorRef} align="end" width={300}>
         {task.prUrl && (
-          <MenuItem icon={<ExternalLinkIcon size="sm" />} label={`Open pull request #${task.prNumber}`} onSelect={run(() => void tauri.openUrl(task.prUrl!))} />
+          <MenuItem icon={<ExternalLinkIcon size="sm" />} label={`Open ${prWords().pr} ${prWords().sigil}${task.prNumber}`} onSelect={run(() => void tauri.openUrl(task.prUrl!))} />
         )}
         <MenuItem
           icon={<GitPullRequestIcon size="sm" className="text-added" />}
-          label={task.prNumber ? 'Push rounds to the pull request' : 'Create pull request…'}
+          label={task.prNumber ? `Push rounds to the ${prWords().pr}` : `Create ${prWords().pr}…`}
           disabled={busy || task.rounds === 0}
           onSelect={run(() => {
             if (!task.prNumber) {
@@ -254,7 +255,7 @@ export function ShipMenu() {
             }
             void tauri
               .shipTaskPr(task.id, task.title, task.prompt, false)
-              .then(() => toast.success(`Pushed to pull request #${task.prNumber}`))
+              .then(() => toast.success(`Pushed to ${prWords().pr} ${prWords().sigil}${task.prNumber}`))
               .catch((error) => toast.error('Could not push', { description: tauri.errorMessage(error) }));
           })}
         />

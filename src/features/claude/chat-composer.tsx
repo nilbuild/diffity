@@ -29,6 +29,7 @@ import { ModelPicker } from './model-picker';
 import { useRunPick, writeRepoPick, type RunPick } from './model-setting';
 import { setCardSlot, toggleClaudeCard, usePanel, type ClaudeCard } from './panel-store';
 import { KeyLabel } from '../../components/ui/key-label';
+import { prWords } from '../../lib/repo-forge';
 
 /** The file open in the file browser, which a message there is about unless it says otherwise. */
 function useOpenFile(viewRef: string): string | null {
@@ -324,7 +325,7 @@ function ReadOnlyPr(props: { repoPath: string; number: number; agent: string; dr
   return (
     <div
       className="flex items-center gap-2 min-h-8 px-2.5 py-1 text-[11.5px] leading-4"
-      title={`This pull request isn’t checked out, so ${agent} reads it from a private copy. A worktree gives ${agent} the code to edit without touching your branch.`}
+      title={`This ${prWords().pr} isn’t checked out, so ${agent} reads it from a private copy. A worktree gives ${agent} the code to edit without touching your branch.`}
     >
       <span className="flex shrink-0 text-text-muted"><EyeIcon size="xs" /></span>
       <span className="flex-1 min-w-0 truncate text-text-secondary">Read-only: {agent} can review, not edit</span>

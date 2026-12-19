@@ -13,6 +13,7 @@ import { AlertCircleIcon, CopyIcon } from '../../components/ui/icon';
 import { UnsavedWorktreeDialog } from '../tasks/remove-worktree';
 import { openTask } from '../tasks/task-menu';
 import { tryArchive } from '../tasks/tasks';
+import { prWords, prLabel } from '../../lib/repo-forge';
 
 function plural(count: number, word: string) {
   return `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -89,7 +90,7 @@ function WorktreeGuard(props: { guard: Extract<CheckoutGuard, { kind: 'worktree'
   const navigate = useNavigate();
   const [unsaved, setUnsaved] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const title = `#${guard.number} is open in a worktree`;
+  const title = `${prWords().sigil}${guard.number} is open in a worktree`;
 
   const copyPath = () => {
     void navigator.clipboard.writeText(guard.task.path).then(() => toast.success('Copied the path'));
@@ -169,7 +170,7 @@ function ElsewhereGuard(props: { guard: Extract<CheckoutGuard, { kind: 'elsewher
   const nav = useRepoNav();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
-  const title = `#${guard.number} is checked out in another worktree`;
+  const title = `${prWords().sigil}${guard.number} is checked out in another worktree`;
   const changes = plural(guard.changes, 'uncommitted file');
 
   const openWorktree = () => {
@@ -274,8 +275,8 @@ export function CheckoutGuardDialog() {
   if (guard.kind === 'review') {
     return (
       <ConfirmDialog
-        title={`Open #${guard.number} in a worktree?`}
-        message={`An agent is reviewing #${guard.number}. Stop it and move the review into the worktree?`}
+        title={`Open ${prWords().sigil}${guard.number} in a worktree?`}
+        message={`An agent is reviewing ${prWords().sigil}${guard.number}. Stop it and move the review into the worktree?`}
         confirmLabel="Stop and open"
         tone="primary"
         onCancel={dismissGuard}
@@ -285,7 +286,7 @@ export function CheckoutGuardDialog() {
   }
 
   const branch = guard.status.branch ?? 'this commit';
-  const target = guard.kind === 'back' ? returnLabel(guard.point) : guard.kind === 'branch' ? guard.branch : `pull request ${guard.label}`;
+  const target = guard.kind === 'back' ? returnLabel(guard.point) : guard.kind === 'branch' ? guard.branch : `${prWords().pr} ${prLabel(guard.label)}`;
   const title = guard.kind === 'checkout' ? `${branch} has uncommitted changes` : 'Commit or discard your changes first';
   const viewChanges = () => {
     dismissGuard();
@@ -327,7 +328,7 @@ export function CheckoutGuardDialog() {
             <h3 className="text-sm font-semibold text-text">{title}</h3>
             <p className="mt-1 text-xs leading-relaxed text-text-secondary">
               {guard.kind === 'checkout'
-                ? `Open ${guard.label} in a worktree, or commit or discard them first.`
+                ? `Open ${prLabel(guard.label)} in a worktree, or commit or discard them first.`
                 : `${branch} has ${summary(guard.status)} that aren’t committed. Diffity won’t switch to ${target} until they’re committed or discarded, so nothing gets mixed up or lost.`}
             </p>
           </div>

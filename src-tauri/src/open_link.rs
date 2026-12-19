@@ -32,7 +32,16 @@ fn is_safe_ref(value: &str) -> bool {
 
 fn is_pr(value: &str) -> bool {
     let is_number = !value.is_empty() && value.chars().all(|c| c.is_ascii_digit());
-    is_number || value.starts_with("https://github.com/")
+    is_number || value.starts_with("https://github.com/") || is_merge_request_link(value)
+}
+
+/// `https://<host>/<group>/<project>/-/merge_requests/<n>`, a GitLab merge request on any instance.
+fn is_merge_request_link(value: &str) -> bool {
+    let Some((before, after)) = value.strip_prefix("https://").and_then(|rest| rest.split_once("/-/merge_requests/")) else {
+        return false;
+    };
+    let safe = |part: &str| part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/'));
+    before.contains('/') && safe(before) && after.starts_with(|c: char| c.is_ascii_digit()) && !value.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 pub fn parse(url: &Url) -> Option<OpenRequest> {
@@ -125,6 +134,9 @@ mod tests {
     #[test]
     fn accepts_pull_requests() {
         assert_eq!(open("diffity://open?path=/a&pr=42").unwrap().pr.as_deref(), Some("42"));
+        assert!(is_pr("https://gitlab.example.org/group/sub/proj/-/merge_requests/12"));
+        assert!(!is_pr("https://gitlab.example.org/group/proj/-/issues/12"));
+        assert!(!is_pr("https://evil.example/x y/-/merge_requests/1"));
         let url = "https://github.com/o/r/pull/7";
         assert_eq!(open(&format!("diffity://open?path=/a&pr={url}")).unwrap().pr.as_deref(), Some(url));
         let without_repo = open(&format!("diffity://open?pr={url}")).unwrap();

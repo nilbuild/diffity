@@ -7,6 +7,7 @@ import { buttonGroup, buttonGroupDivider } from '../../components/ui/button-styl
 import { ChevronDownIcon, XIcon } from '../../components/ui/icon';
 import { PrStateIcon, headLabel } from './pr-meta';
 import { checksLabel, checksTone, openPrDetails, stateLabel, useLastSynced, usePrBack, useReviewRole } from './pr-session';
+import { prWords } from '../../lib/repo-forge';
 
 const HOVER_DELAY = 450;
 
@@ -26,7 +27,7 @@ function HoverCard(props: { pr: PullRequest; anchor: HTMLElement }) {
       <div className="text-[13px] leading-5 font-medium text-text line-clamp-2">{pr.title}</div>
       <div className="mt-1 flex items-center gap-1.5 text-xs text-text-secondary">
         <PrStateIcon pr={pr} className="h-3 w-3" />
-        <span>{stateLabel(pr)} · #{pr.number}</span>
+        <span>{stateLabel(pr)} · {prWords().sigil}{pr.number}</span>
         {role && <span className="min-w-0 truncate text-text-muted">· {role}</span>}
       </div>
       <div className="mt-1 truncate font-mono text-[11px] text-text-secondary">{pr.baseRef} ← {headLabel(pr)}</div>
@@ -86,10 +87,10 @@ export function PrRefChip(props: PrRefChipProps) {
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         className="flex items-center gap-1.5 min-w-0 pl-2.5 pr-2 text-[13px] text-text hover:bg-control-hover transition-colors cursor-pointer"
-        aria-label={`Pull request #${pr.number} details`}
+        aria-label={`${prWords().Pr} ${prWords().sigil}${pr.number} details`}
       >
         <PrStateIcon pr={pr} className="w-3.5 h-3.5" />
-        <span className="truncate font-medium">PR #{pr.number} · {pr.title}</span>
+        <span className="truncate font-medium">{prWords().short} {prWords().sigil}{pr.number} · {pr.title}</span>
         {checks && <span aria-label={checks} className={cn('shrink-0 size-1.5 rounded-full', checksTone(pr.checks))} />}
       </button>
       <span className={buttonGroupDivider} />

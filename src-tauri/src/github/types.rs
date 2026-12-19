@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub enum AuthSource {
     Keychain,
     Gh,
+    /// GitLab, signed in through the `glab` CLI.
+    Glab,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

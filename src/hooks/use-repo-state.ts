@@ -1,7 +1,8 @@
 import { useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import * as tauri from '../lib/tauri';
-import { fetchCommits, fetchGitHubDetails, getRepoPath, parseGitHubRemote, toGitHubDetails, type GitHubDetails } from '../lib/api';
+import { fetchCommits, fetchGitHubDetails, getRepoPath, getRepoPathOrNull, parseGitHubRemote, toGitHubDetails, type GitHubDetails } from '../lib/api';
+import { forgeName, setGitlabHosts } from '../lib/forge';
 import type { Branch, PullRequest } from '../lib/types';
 import { prBaseFor, viewedPrNumber } from '../lib/pr-ref';
 import { useCurrentViewRef } from './use-current-view';
@@ -34,7 +35,30 @@ export function useHasGitHubRemote(): boolean {
 /** Whether origin is on GitHub; `pending` while the repository metadata that tells is still loading. */
 export function useGitHubRemote(): { hasRemote: boolean; pending: boolean } {
   const { data, isPending } = useRepoMeta();
+  // Subscribed so a self-hosted GitLab remote is recognised once glab has listed its hosts.
+  useGitlabHosts();
   return { hasRemote: parseGitHubRemote(data?.remoteUrl ?? null) !== null, pending: isPending };
+}
+
+/** "GitHub" or "GitLab": where the open repository's pull requests live. */
+export function useForgeName(): 'GitHub' | 'GitLab' {
+  const { data } = useRepoMeta();
+  useGitlabHosts();
+  return forgeName(data?.remoteUrl ?? null);
+}
+
+/** GitLab instances the `glab` CLI is set up for; also teaches the remote parser about them. */
+export function useGitlabHosts() {
+  return useQuery({
+    queryKey: ['gitlab-hosts'],
+    queryFn: async () => {
+      const hosts = await tauri.gitlabHosts().catch(() => []);
+      setGitlabHosts(hosts.map((host) => host.host));
+      return hosts;
+    },
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
 }
 
 /** GitHub sign-in state; `signedOut` only once the check has answered, so a slow check never shows a sign-in prompt. */
@@ -43,10 +67,12 @@ export function useGitHubSignIn(): { signedIn: boolean; signedOut: boolean; pend
   return { signedIn: !!data?.authenticated, signedOut: isError || (!!data && !data.authenticated), pending: isPending };
 }
 
+/** The sign-in pull requests of the open repository use (GitHub, or glab for a GitLab remote). */
 export function useGitHubAuth() {
+  const repoPath = getRepoPathOrNull();
   return useQuery({
-    queryKey: ['github-auth'],
-    queryFn: tauri.githubAuthStatus,
+    queryKey: ['forge-auth', repoPath],
+    queryFn: () => tauri.forgeAuthStatus(repoPath),
     staleTime: 60_000,
     retry: false,
   });

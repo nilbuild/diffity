@@ -45,6 +45,7 @@ import type {
   PrHead,
   GitStatus,
   GithubAuthStatus,
+  GlabHost,
   NewThread,
   OpenRequest,
   OverviewFile,
@@ -269,6 +270,10 @@ export const deleteChat = (chatId: string) => invoke<void>('delete_chat', { chat
 
 // github
 export const githubAuthStatus = () => invoke<GithubAuthStatus>('github_auth_status');
+/** The sign-in pull requests of `repoPath` use: glab's for a GitLab remote, else GitHub's. */
+export const forgeAuthStatus = (repoPath: string | null) => invoke<GithubAuthStatus>('forge_auth_status', { repoPath });
+/** GitLab instances the `glab` CLI is set up for; `refresh` asks glab again. */
+export const gitlabHosts = (refresh = false) => invoke<GlabHost[]>('gitlab_hosts', { refresh });
 export const githubImportGhToken = () => invoke<GithubAuthStatus>('github_import_gh_token');
 export const githubSetToken = (token: string) => invoke<GithubAuthStatus>('github_set_token', { token });
 export const githubDeviceStart = () => invoke<DeviceCode>('github_device_start');

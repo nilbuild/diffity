@@ -39,6 +39,7 @@ import {
   useTaskStatuses,
   type TaskStatus,
 } from './tasks';
+import { prWords } from '../../lib/repo-forge';
 
 const NEEDS_YOU: TaskStatus[] = ['needsYou', 'ready', 'failed', 'missing'];
 const RUNNING: TaskStatus[] = ['working', 'settingUp', 'queued'];
@@ -182,7 +183,7 @@ export function TaskSections(props: { repoPath: string; checkoutRow?: ReactNode 
   const reviewed = done.length - merged.length - prOpen;
   const doneDetail = [
     reviewed > 0 ? `${reviewed} reviewed` : null,
-    prOpen > 0 ? `${prOpen} PR${prOpen === 1 ? '' : 's'} open` : null,
+    prOpen > 0 ? `${prOpen} ${prWords().short}${prOpen === 1 ? '' : 's'} open` : null,
     merged.length > 0 ? `${merged.length} merged` : null,
     archived.length > 0 ? `${archived.length} archived` : null,
   ].filter(Boolean).join(' · ');
@@ -195,7 +196,7 @@ export function TaskSections(props: { repoPath: string; checkoutRow?: ReactNode 
     }
     const actions: RowAction[] = [];
     if (task.prUrl) {
-      actions.push({ label: `Open pull request #${task.prNumber}`, icon: <ExternalLinkIcon size="sm" />, onSelect: () => void tauri.openUrl(task.prUrl!) });
+      actions.push({ label: `Open ${prWords().pr} ${prWords().sigil}${task.prNumber}`, icon: <ExternalLinkIcon size="sm" />, onSelect: () => void tauri.openUrl(task.prUrl!) });
     }
     if (status === 'failed' || status === 'idle') {
       actions.push({ label: 'Run the agent again', icon: <PlayIcon size="sm" />, onSelect: () => void runTask(task) });

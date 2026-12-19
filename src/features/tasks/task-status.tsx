@@ -1,3 +1,4 @@
+import { prWords } from '../../lib/repo-forge';
 import { cn } from '../../lib/cn';
 import { Spinner } from '../../components/icons/spinner';
 import { CheckCircleIcon, GitMergeIcon, GitPullRequestIcon } from '../../components/ui/icon';
@@ -11,7 +12,7 @@ function Dot(props: { className: string; label: string }) {
 
 export function TaskStatusIcon(props: { status: TaskStatus; className?: string }) {
   const { status, className } = props;
-  const label = STATUS_LABEL[status];
+  const label = status === 'shipped' ? `${prWords().short} open` : STATUS_LABEL[status];
 
   if (status === 'working') {
     return <Spinner label={label} className={cn('text-claude', className)} />;

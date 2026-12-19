@@ -52,6 +52,7 @@ import { describeTool, summarizeTools, type ToolLabel } from './tool-label';
 import { openClaudeHistory, openClaudePanel, showRunDetails } from './panel-store';
 import { splitShell } from './shell-label';
 import { plural } from '../review/review-candidates';
+import { prWords } from '../../lib/repo-forge';
 
 export function formatElapsed(ms: number) {
   const total = Math.max(0, Math.floor(ms / 1000));
@@ -593,7 +594,7 @@ function LiveRun(props: { shown: ShownRun; repoPath: string }) {
         {activity.items.length === 0 && (
           <div className="flex items-center gap-2 text-text-muted">
             <Spinner className="text-claude" />
-            {activity.preparing ? 'Getting the pull request’s code ready…' : activity.waiting ? 'Waiting for the run in another window on this project to finish…' : 'Starting…'}
+            {activity.preparing ? `Getting the ${prWords().pr}’s code ready…` : activity.waiting ? 'Waiting for the run in another window on this project to finish…' : 'Starting…'}
           </div>
         )}
         <Timeline items={activity.items} running startedAt={activity.startedAt} now={now} repoPath={repoPath} runRef={activity.ref} />

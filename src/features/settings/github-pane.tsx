@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import * as tauri from '../../lib/tauri';
+import { setGitlabHosts } from '../../lib/forge';
+import { useGitlabHosts } from '../../hooks/use-repo-state';
 import type { GithubAuthStatus } from '../../lib/types';
 import {
   InlineConfirm,
@@ -28,6 +30,8 @@ function useAuthChanged() {
     } else {
       queryClient.invalidateQueries({ queryKey: ['github-auth'] });
     }
+    queryClient.invalidateQueries({ queryKey: ['forge-auth'] });
+    queryClient.invalidateQueries({ queryKey: ['pr-inbox'] });
     queryClient.invalidateQueries({ queryKey: ['github-details'] });
     queryClient.invalidateQueries({ queryKey: ['pull-requests'] });
   };
@@ -211,6 +215,57 @@ function AutoWorktreeRow() {
   );
 }
 
+/** GitLab sign-ins come from the `glab` CLI: Diffity lists its hosts and never sees their tokens. */
+function GitLabGroup() {
+  const queryClient = useQueryClient();
+  const [checking, setChecking] = useState(false);
+  const { data: hosts, isLoading } = useGitlabHosts();
+
+  const recheck = async () => {
+    setChecking(true);
+    try {
+      const fresh = await tauri.gitlabHosts(true);
+      queryClient.setQueryData(['gitlab-hosts'], fresh);
+      setGitlabHosts(fresh.map((host) => host.host));
+      queryClient.invalidateQueries({ queryKey: ['forge-auth'] });
+      queryClient.invalidateQueries({ queryKey: ['pr-inbox'] });
+      queryClient.invalidateQueries({ queryKey: ['github-details'] });
+      queryClient.invalidateQueries({ queryKey: ['pull-requests'] });
+    } catch (error) {
+      toast.error('Could not ask glab', { description: tauri.errorMessage(error) });
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <PreferencesGroup
+      label="GitLab"
+      action={
+        <button onClick={() => void recheck()} disabled={checking} className="cursor-pointer text-[11px] text-text-muted hover:text-text disabled:opacity-50">
+          {checking ? 'Checking…' : 'Check again'}
+        </button>
+      }
+    >
+      {isLoading && <Skeleton className="mt-2 h-3 w-48" />}
+      {!isLoading && (hosts ?? []).length === 0 && (
+        <p className="pt-1.5 text-[12px] text-text-secondary">
+          Merge requests use the GitLab CLI. Install <code className="font-mono">glab</code> and run <code className="font-mono">glab auth login</code>, then check again.
+        </p>
+      )}
+      {(hosts ?? []).map((host) => (
+        <PreferencesRow
+          key={host.host}
+          label={host.host}
+          hint={host.authenticated ? <>Signed in as {host.user} through <code className="font-mono">glab</code></> : <>Not signed in. Run <code className="font-mono">glab auth login --hostname {host.host}</code></>}
+        >
+          <StatusBadge tone={host.authenticated ? 'success' : 'neutral'}>{host.authenticated ? 'Connected' : 'Signed out'}</StatusBadge>
+        </PreferencesRow>
+      ))}
+    </PreferencesGroup>
+  );
+}
+
 export function GitHubPane() {
   const { data: status, isLoading } = useQuery({ queryKey: ['github-auth'], queryFn: tauri.githubAuthStatus, retry: false });
   const [switching, setSwitching] = useState(false);
@@ -257,6 +312,7 @@ export function GitHubPane() {
         {signedIn && !switching && status && <AccountCard status={status} onSwitch={() => setSwitching(true)} />}
         {(!signedIn || switching) && <SignInRows onSignedIn={() => setSwitching(false)} />}
       </PreferencesGroup>
+      <GitLabGroup />
       <PreferencesGroup label="Pull requests">
         <PrWorkRow />
         <AutoWorktreeRow />

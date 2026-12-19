@@ -11,6 +11,7 @@ import type { CommentThread } from '../../components/comments/types';
 import { CheckIcon } from '../../components/ui/icon';
 import { Spinner } from '../../components/icons/spinner';
 import { suggestionLines, suggestionState } from './suggestion';
+import { prWords } from '../../lib/repo-forge';
 
 /** Provided by views whose new side is what is on disk, so suggestions there can be applied. */
 export const SuggestionTargetContext = createContext<{ canEdit: boolean }>({ canEdit: false });
@@ -113,7 +114,7 @@ export function SuggestionBlock(props: { code: string }) {
             onClick={() => void apply()}
             disabled={!canApply || busy}
             className="inline-flex items-center gap-1.5 h-5 px-2 rounded text-[11px] font-medium bg-raised border border-control-border text-text hover:bg-control-hover disabled:opacity-50 disabled:cursor-default cursor-pointer"
-            title={canApply ? 'Replace these lines in your working tree' : 'Open Uncommitted changes, a branch view or a checked-out pull request to apply it'}
+            title={canApply ? 'Replace these lines in your working tree' : `Open Uncommitted changes, a branch view or a checked-out ${prWords().pr} to apply it`}
           >
             {busy && <Spinner className="w-3 h-3" />}
             Apply

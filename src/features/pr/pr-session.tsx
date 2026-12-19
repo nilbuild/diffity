@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { toast } from 'sonner';
 import * as tauri from '../../lib/tauri';
+import { forgeName } from '../../lib/forge';
 import { cn } from '../../lib/cn';
 import type { PullRequest } from '../../lib/types';
 import { useRepoNav } from '../../hooks/use-repo';
@@ -30,7 +31,8 @@ import {
   useReturnPoint,
 } from './pr-checkout';
 import { menuItemClass } from '../../components/layout/options-menu';
-import { ArrowLeftIcon, CheckIcon, CopyIcon, GitHubIcon, GitPullRequestIcon, PushIcon, RefreshIcon, SparkleIcon, XIcon } from '../../components/ui/icon';
+import { ArrowLeftIcon, CheckIcon, CopyIcon, RepoForgeIcon, GitPullRequestIcon, PushIcon, RefreshIcon, SparkleIcon, XIcon } from '../../components/ui/icon';
+import { prWords } from '../../lib/repo-forge';
 
 export const usePrDetails = create<{ open: boolean }>(() => ({ open: false }));
 
@@ -108,7 +110,7 @@ export function useReviewRole(pr: PullRequest | null): string | null {
   if (!pr || (isPending && !isError) || !auth?.login) {
     return null;
   }
-  return ownPr ? 'Your PR' : `Reviewing @${pr.author}’s PR`;
+  return ownPr ? `Your ${prWords().short}` : `Reviewing @${pr.author}’s ${prWords().short}`;
 }
 
 export function useLastSynced(pr: PullRequest | null): { syncing: boolean; when: string | null; at: number | null; failed: string | null } {
@@ -157,7 +159,7 @@ export function usePrBack(pr: PullRequest | null): BackAction | null {
 }
 
 export function openPrOnGitHub(pr: Pick<PullRequest, 'url'>) {
-  tauri.openUrl(pr.url).catch((error) => toast.error('Could not open GitHub', { description: tauri.errorMessage(error) }));
+  tauri.openUrl(pr.url).catch((error) => toast.error(`Could not open ${forgeName(pr.url)}`, { description: tauri.errorMessage(error) }));
 }
 
 function BranchChip(props: { name: string }) {
@@ -232,12 +234,12 @@ function PrDetailsDialog(props: DetailsDialogProps) {
         }
       }}
     >
-      <div role="dialog" aria-label={`Pull request #${pr.number}`} className="flex w-[920px] max-w-full h-[min(640px,85vh)] rounded-xl border border-overlay-border bg-bg overflow-hidden animate-fade-in">
+      <div role="dialog" aria-label={`${prWords().Pr} ${prWords().sigil}${pr.number}`} className="flex w-[920px] max-w-full h-[min(640px,85vh)] rounded-xl border border-overlay-border bg-bg overflow-hidden animate-fade-in">
         <div className="flex-1 min-w-0 flex flex-col">
           <div className="px-6 pt-5 pb-4 border-b border-border-muted">
             <div className="flex items-start gap-3">
               <h2 className="flex-1 min-w-0 text-[18px] leading-6 font-semibold text-text">
-                {pr.title} <span className="font-normal text-text-muted">#{pr.number}</span>
+                {pr.title} <span className="font-normal text-text-muted">{prWords().sigil}{pr.number}</span>
               </h2>
               <button onClick={onClose} className="w-7 h-7 -mr-2 -mt-1 inline-flex items-center justify-center rounded-md text-text-secondary hover:text-text hover:bg-hover cursor-pointer" title="Close (Esc)">
                 <XIcon size="md" />
@@ -253,7 +255,7 @@ function PrDetailsDialog(props: DetailsDialogProps) {
               {role && (
                 <span
                   className={cn('inline-flex h-5 items-center px-2 rounded-full text-[11px] font-medium', ownPr ? 'bg-claude/12 text-claude' : 'bg-fill text-text-secondary')}
-                  title={ownPr ? 'You opened this pull request: comments are notes for your agent; reviewers’ comments can be sent to it too' : 'Someone else’s pull request: your comments form a GitHub review'}
+                  title={ownPr ? `You opened this ${prWords().pr}: comments are notes for your agent; reviewers’ comments can be sent to it too` : `Someone else’s ${prWords().pr}: your comments form a ${prWords().name} review`}
                 >
                   {role}
                 </span>
@@ -291,7 +293,7 @@ function PrDetailsDialog(props: DetailsDialogProps) {
               <DiffStatBar additions={pr.additions} deletions={pr.deletions} />
             </span>
           </SideSection>
-          <SideSection label="Comments on GitHub">
+          <SideSection label={`Comments on ${forgeName(pr.url)}`}>
             <span>
               {pr.reviewThreadCount} review thread{pr.reviewThreadCount === 1 ? '' : 's'}
               {unsynced > 0 ? ` · ${unsynced} not pulled yet` : ''}
@@ -299,7 +301,7 @@ function PrDetailsDialog(props: DetailsDialogProps) {
             {syncFailed && !syncing ? (
               <SyncFailed reason={syncFailed} />
             ) : (
-              <span className="text-text-muted" title="Syncs on its own when you open the PR and when you come back to the app">{syncedWhen ? `Synced ${syncedWhen}` : 'Not synced yet'}</span>
+              <span className="text-text-muted" title={`Syncs on its own when you open the ${prWords().short} and when you come back to the app`}>{syncedWhen ? `Synced ${syncedWhen}` : 'Not synced yet'}</span>
             )}
             <button onClick={() => void syncPrCommentsNow(nav.repoPath, pr, prRef)} disabled={syncing} className={cn(buttonOutline, 'self-start')}>
               {syncing ? <Spinner className="h-3.5 w-3.5" /> : <RefreshIcon size="sm" className="text-text-secondary" />}
@@ -308,8 +310,8 @@ function PrDetailsDialog(props: DetailsDialogProps) {
           </SideSection>
           <SideSection label="Actions">
             <button onClick={() => openPrOnGitHub(pr)} className={cn(buttonGhost, 'justify-start -ml-2.5')}>
-              <GitHubIcon size="sm" />
-              Open on GitHub
+              <RepoForgeIcon size="sm" />
+              Open on {forgeName(pr.url)}
             </button>
             {back && (
               <button onClick={back.onBack} disabled={back.disabled} className={cn(buttonGhost, 'justify-start -ml-2.5')} title={back.title}>
@@ -386,7 +388,7 @@ export function OwnPrAction(props: { diffRef: string | null }) {
       <button
         onClick={() => openCommitDialog(pr.number)}
         className={cn(buttonPrimary, 'px-2.5')}
-        title={`${uncommitted} uncommitted file${uncommitted === 1 ? '' : 's'} on the branch of your PR #${pr.number}`}
+        title={`${uncommitted} uncommitted file${uncommitted === 1 ? '' : 's'} on the branch of your ${prWords().short} ${prWords().sigil}${pr.number}`}
       >
         <PushIcon size="md" />
         <span className="@max-3xl/titlebar:hidden">Commit & push</span>
@@ -401,7 +403,7 @@ export function OwnPrAction(props: { diffRef: string | null }) {
     try {
       const result = await tauri.gitPush(nav.repoPath);
       if (result.ok) {
-        toast.success(`Pushed to PR #${pr.number}`, { id });
+        toast.success(`Pushed to ${prWords().short} ${prWords().sigil}${pr.number}`, { id });
         return;
       }
       toast.error('Push failed', { id, description: result.output });
@@ -410,7 +412,7 @@ export function OwnPrAction(props: { diffRef: string | null }) {
     }
   };
   return (
-    <button onClick={() => void pushNow()} className={cn(buttonPrimary, 'px-2.5')} title={`Push your local commits so PR #${pr.number} updates`}>
+    <button onClick={() => void pushNow()} className={cn(buttonPrimary, 'px-2.5')} title={`Push your local commits so ${prWords().short} ${prWords().sigil}${pr.number} updates`}>
       <PushIcon size="md" />
       <span className="@max-3xl/titlebar:hidden">Push {status.ahead} commit{status.ahead === 1 ? '' : 's'}</span>
     </button>
@@ -436,11 +438,11 @@ export function PrMenuItems(props: { diffRef: string | null; close: () => void }
     <>
       <button className={menuItemClass} onClick={run(openPrDetails)}>
         <GitPullRequestIcon className="w-3.5 h-3.5" />
-        Pull request details…
+        {prWords().Pr} details…
       </button>
       <button className={menuItemClass} onClick={run(() => openPrOnGitHub(pr))}>
-        <GitHubIcon className="w-3.5 h-3.5" />
-        Open on GitHub
+        <RepoForgeIcon className="w-3.5 h-3.5" />
+        Open on {forgeName(pr.url)}
       </button>
       <button className={menuItemClass} disabled={syncing} onClick={run(() => void syncPrCommentsNow(nav.repoPath, pr, diffRef ?? undefined))} title={failed ? `Last sync failed: ${failed}` : when ? `Last synced ${when}` : 'Not synced yet'}>
         {syncing ? <Spinner className="w-3.5 h-3.5" /> : <RefreshIcon className="w-3.5 h-3.5" />}
@@ -485,11 +487,11 @@ export function PrSyncRow(props: { prNumber: number; className?: string }) {
   }
   return (
     <div className={cn('flex items-center gap-2 text-xs text-text-muted', className)}>
-      <GitHubIcon size="xs" />
+      <RepoForgeIcon size="xs" />
       {failed && !syncing ? (
         <SyncFailed reason={failed} label="Comment sync failed" />
       ) : (
-        <span className="min-w-0 truncate">{syncing ? 'Syncing comments from GitHub…' : when ? `Comments synced ${when}` : 'Comments not synced yet'}</span>
+        <span className="min-w-0 truncate">{syncing ? `Syncing comments from ${forgeName(pr.url)}…` : when ? `Comments synced ${when}` : 'Comments not synced yet'}</span>
       )}
       <button
         onClick={() => void syncPrCommentsNow(nav.repoPath, pr, reviewRef)}

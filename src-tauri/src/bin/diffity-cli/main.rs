@@ -34,6 +34,7 @@ Examples:
   diffity --ref main            Everything on this branch since it left main
   diffity --ref HEAD~1..HEAD    The last commit
   diffity https://github.com/owner/repo/pull/42
+  diffity https://gitlab.com/group/project/-/merge_requests/42
                                 Pull request #42
   diffity src/app.ts            src/app.ts in the Files tab
 ";
@@ -91,6 +92,11 @@ fn pr_url(value: &str) -> Option<String> {
         .trim_start_matches("https://")
         .trim_start_matches("http://")
         .trim_start_matches("www.");
+    if let Some((project, after)) = rest.split_once("/-/merge_requests/") {
+        let number: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let valid = project.split('/').count() >= 3 && project.split('/').all(|part| !part.is_empty()) && !number.is_empty();
+        return valid.then(|| format!("https://{project}/-/merge_requests/{number}"));
+    }
     let parts: Vec<&str> = rest.strip_prefix("github.com/")?.split('/').collect();
     let [owner, repo, "pull", number, ..] = parts.as_slice() else {
         return None;
@@ -315,6 +321,8 @@ mod tests {
         assert_eq!(options.path, None);
         assert_eq!(pr_url("github.com/o/r/pull/7/files").as_deref(), Some("https://github.com/o/r/pull/7"));
         assert_eq!(pr_url("https://github.com/o/r"), None);
+        assert_eq!(pr_url("gitlab.com/g/sub/p/-/merge_requests/12/diffs").as_deref(), Some("https://gitlab.com/g/sub/p/-/merge_requests/12"));
+        assert_eq!(pr_url("https://gitlab.com/g/p/-/merge_requests/x"), None);
         assert_eq!(pr_url("https://github.com/o/r/pull/abc"), None);
         assert_eq!(pr_url("pull/42"), None);
         assert!(parse(&args(&["https://github.com/o/r/pull/1", "--ref", "main"])).is_err());
