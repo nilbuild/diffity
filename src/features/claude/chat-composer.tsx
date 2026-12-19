@@ -10,9 +10,7 @@ import { treePathsOptions } from '../../queries/tree';
 import { MentionTextarea } from '../../components/comments/mention-textarea';
 import { buttonOutline } from '../../components/ui/button-styles';
 import { viewedPrNumber } from '../../lib/pr-ref';
-import { openPrWorktree, useCheckoutState } from '../pr/pr-checkout';
-import { isPrTask, prWorktreeStatusKey, useRepoTasks, useTaskForPath } from '../tasks/tasks';
-import { useRepoNav } from '../../hooks/use-repo';
+import { isPrTask, prWorktreeStatusKey, useTaskForPath } from '../tasks/tasks';
 import { ArrowUpIcon, CommentIcon, EyeIcon, InfoIcon, PencilIcon, StopIcon } from '../../components/ui/icon';
 import { plural } from '../review/review-candidates';
 import { agentMeta } from './agents';
@@ -169,12 +167,6 @@ export function ChatComposer(props: { repoPath: string; viewRef: string }) {
               viewRef={viewRef}
               agent={agent.short}
               target={target}
-              draft={text.trim()}
-              pick={pick}
-              onDraftSent={() => {
-                clearDraft(textKey);
-                setChips(repoPath, viewRef, []);
-              }}
             />
           )}
           <form
@@ -307,37 +299,11 @@ interface NoticesProps {
   viewRef: string;
   agent: string;
   target: EditTarget;
-  draft: string;
-  pick: RunPick;
-  onDraftSent: () => void;
-}
-
-function ReadOnlyPr(props: { repoPath: string; number: number; agent: string; draft: string; pick: RunPick; onDraftSent: () => void }) {
-  const { repoPath, number, agent, draft, pick, onDraftSent } = props;
-  const nav = useRepoNav();
-  const busy = useCheckoutState((state) => state.busy !== null);
-  const existing = useRepoTasks(repoPath).some((task) => isPrTask(task) && task.prNumber === number && !task.archivedAt);
-  const open = () => {
-    void openPrWorktree(repoPath, number, nav, { draft: draft ? { text: draft, pick, clear: onDraftSent } : undefined });
-  };
-
-  return (
-    <div
-      className="flex items-center gap-2 min-h-8 px-2.5 py-1 text-[11.5px] leading-4"
-      title={`This pull request isn’t checked out, so ${agent} reads it from a private copy. A worktree gives ${agent} the code to edit without touching your branch.`}
-    >
-      <span className="flex shrink-0 text-text-muted"><EyeIcon size="xs" /></span>
-      <span className="flex-1 min-w-0 truncate text-text-secondary">Read-only: {agent} can review, not edit</span>
-      <button type="button" onClick={open} disabled={busy} className="shrink-0 h-6 px-2 -mr-1 rounded-md text-[11.5px] font-medium text-claude hover:bg-hover cursor-pointer disabled:opacity-45">
-        {existing ? 'Open worktree' : 'Edit in worktree'}
-      </button>
-    </div>
-  );
 }
 
 /** What to know before sending, as a tab on top of the message box: what the agent can't do here, and when the message sends. */
 function Notices(props: NoticesProps) {
-  const { repoPath, viewRef, agent, target, draft, pick, onDraftSent } = props;
+  const { repoPath, viewRef, agent, target } = props;
   const task = useTaskForPath(repoPath);
   const prTask = task && isPrTask(task) ? task : null;
   const { data: prStatus } = useQuery({
@@ -348,10 +314,7 @@ function Notices(props: NoticesProps) {
     retry: false,
   });
   const notices: Notice[] = [];
-  const viewedPr = viewedPrNumber(viewRef);
-  const readOnlyPr = target === 'none' && draft.trim() ? viewedPr : null;
-
-  if (target === 'none' && viewedPr === null) {
+  if (target === 'none' && viewedPrNumber(viewRef) === null) {
     notices.push({
       key: 'where',
       icon: <EyeIcon size="xs" />,
@@ -367,12 +330,11 @@ function Notices(props: NoticesProps) {
       detail: `Code from a fork is untrusted, so ${agent} never runs its scripts. CI runs the checks after you push.`,
     });
   }
-  if (notices.length === 0 && readOnlyPr === null) {
+  if (notices.length === 0) {
     return null;
   }
   return (
     <div className="mx-2 rounded-t-lg border border-b-0 border-control-border bg-bg-secondary divide-y divide-border-muted">
-      {readOnlyPr !== null && <ReadOnlyPr repoPath={repoPath} number={readOnlyPr} agent={agent} draft={draft} pick={pick} onDraftSent={onDraftSent} />}
       {notices.map((notice) => (
         <div key={notice.key} title={notice.detail} className="flex items-center gap-2 min-h-8 px-2.5 py-1 text-[11.5px] leading-4">
           <span className="flex shrink-0 text-text-muted">{notice.icon}</span>

@@ -4,6 +4,7 @@ import * as tauri from '../../lib/tauri';
 import { cn } from '../../lib/cn';
 import { modKey } from '../../lib/platform';
 import { goToThread } from '../../lib/thread-location';
+import { viewedPrNumber } from '../../lib/pr-ref';
 import { TREE_REF, type Chat, type ChatMessage, type ContextChip, type SentAs } from '../../lib/types';
 import { MarkdownContent } from '../../components/layout/markdown-content';
 import { Spinner } from '../../components/icons/spinner';
@@ -174,7 +175,11 @@ export function ChatStream(props: { repoPath: string; viewRef: string; chats: Ch
   if (empty) {
     return (
       <div className="flex-1 flex flex-col justify-end gap-1 px-5 pb-5 text-[13px] leading-5">
-        <span className="text-text-secondary">Ask about {viewRef === TREE_REF ? 'this code' : 'these changes'}, or tell {agentName} what to change.</span>
+        <span className="text-text-secondary">
+          {viewedPrNumber(viewRef) !== null
+            ? `Ask ${agentName} about this pull request.`
+            : `Ask about ${viewRef === TREE_REF ? 'this code' : 'these changes'}, or tell ${agentName} what to change.`}
+        </span>
         <span className="text-xs text-text-muted">
           Select lines and press <kbd className="font-sans"><KeyLabel keys={`${modKey}L`} /></kbd> to ask about them · <kbd className="font-sans">@</kbd> mentions a file
         </span>
