@@ -3,11 +3,11 @@ import { createPortal } from 'react-dom';
 import { TREE_REF } from '../../lib/types';
 import { commentOf, runLabel, runViewLabel, showRun, stopProject, useQueuedCount, useRunningRuns } from './claude-runner';
 import { sameView } from './conversation';
-import { canEditRef, useCanEditRef } from './edit-target';
+import { useCanEditRef } from './edit-target';
 import { useCurrentViewRef } from '../../hooks/use-current-view';
 import { useRepoNav, useRepoPath } from '../../hooks/use-repo';
 import { viewedPrNumber } from '../../lib/pr-ref';
-import { openPrWorktree, useAutoWorktree, useCheckoutState } from '../pr/pr-checkout';
+import { openPrWorktree, useCheckoutState } from '../pr/pr-checkout';
 import { buttonClaude, buttonOutline } from '../../components/ui/button-styles';
 import { ReviewForm, useAskClaudeRequest } from './review-form';
 import { SendCommentsPanel, useSendCandidates, useSendRequest } from './send-comments';
@@ -152,13 +152,13 @@ function NotCheckedOut(props: { agent: string; pr: { repoPath: string; number: n
   return (
     <div className="px-4 py-3.5">
       <p className="text-xs leading-5 text-text-secondary">
-        {pr ? 'This PR is read-only. Open in worktree to let the agent edit.' : `${agent} can review these changes but not edit them: they aren’t checked out.`}
+        {pr ? `This is a read-only review, so ${agent} can’t change files.` : `${agent} can review these changes but not edit them: they aren’t checked out.`}
       </p>
       {(pr || onCopy || onReview) && (
         <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
           {pr && (
             <button type="button" disabled={busy} onClick={() => void openPrWorktree(pr.repoPath, pr.number, nav, { card: 'fix' })} className={cn(buttonOutline, 'h-6 px-2 text-xs')}>
-              Open in worktree
+              Edit in a worktree
             </button>
           )}
           {onCopy && <button type="button" onClick={onCopy} className={cn(buttonOutline, 'h-6 px-2 text-xs')}><CopyIcon size="xs" />Copy comments</button>}
@@ -207,28 +207,7 @@ export function ClaudeToolbar(props: ClaudeToolbarProps) {
   const count = commentsEnabled ? candidates.count : 0;
   const agent = agentMeta(useRunPick('fix', repoPath).agent);
   const close = closeClaudeCard;
-  const nav = useRepoNav();
-  const navRef = useRef(nav);
-  navRef.current = nav;
-  const { always } = useAutoWorktree();
   const viewedPr = viewedPrNumber(diffRef);
-
-  useEffect(() => {
-    if (!always || card !== 'fix' || editable || viewedPr === null || !commentsEnabled || count === 0) {
-      return;
-    }
-    let cancelled = false;
-    void canEditRef(repoPath, diffRef).then((canEdit) => {
-      if (cancelled || canEdit || useCheckoutState.getState().busy !== null) {
-        return;
-      }
-      closeClaudeCard();
-      void openPrWorktree(repoPath, viewedPr, navRef.current, { auto: true, card: 'fix' });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [always, card, editable, viewedPr, commentsEnabled, count, repoPath, diffRef]);
 
   useEffect(() => {
     publishViewActions({ ref: viewRef, reviewable: !!reviewRef, fixCount: editable ? count : 0 });
