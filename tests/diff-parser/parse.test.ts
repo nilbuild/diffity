@@ -270,6 +270,21 @@ describe('parseDiff', () => {
       expect(result.files[0].newPath).toBe('my folder/my file.ts');
     });
 
+    it('strips the trailing tab git adds to file headers for paths with spaces', () => {
+      const raw = [
+        'diff --git a/src/My Folder/file.ts b/src/My Folder/file.ts',
+        '--- a/src/My Folder/file.ts\t',
+        '+++ b/src/My Folder/file.ts\t',
+        '@@ -1 +1 @@',
+        '-export const x = 1;',
+        '+export const x = 2;',
+      ].join('\n');
+      const result = parseDiff(raw);
+
+      expect(result.files[0].oldPath).toBe('src/My Folder/file.ts');
+      expect(result.files[0].newPath).toBe('src/My Folder/file.ts');
+    });
+
     it('handles unicode content', () => {
       const result = parseDiff(fixture('unicode-content.diff'));
 

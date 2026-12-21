@@ -23,13 +23,14 @@ const BINARY_RE = /^Binary files (.+) and (.+) differ$/;
 const NO_NEWLINE_RE = /^\\ No newline at end of file$/;
 
 function stripPrefix(path: string): string {
-  if (path === '/dev/null') {
-    return path;
+  const trimmed = path.replace(/\t$/, '');
+  if (trimmed === '/dev/null') {
+    return trimmed;
   }
-  if (path.startsWith('a/') || path.startsWith('b/')) {
-    return path.slice(2);
+  if (trimmed.startsWith('a/') || trimmed.startsWith('b/')) {
+    return trimmed.slice(2);
   }
-  return path;
+  return trimmed;
 }
 
 /** Word diffs are skipped for longer lines (minified code): tokenising and LCS on them costs seconds. */
