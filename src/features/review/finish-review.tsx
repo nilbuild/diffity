@@ -8,6 +8,7 @@ import type { GithubPendingAction, Review, ReviewVerdict } from '../../lib/types
 import { prReviewRef } from '../../lib/pr-ref';
 import {
   disabledReason,
+  draftReplies,
   excludedItems,
   groupByFile,
   headerLine,
@@ -18,6 +19,7 @@ import {
   submitButtonLabel,
   toCandidateItems,
   type CandidateItem,
+  type ReplyItem,
 } from './review-candidates';
 import type { GitHubDetails } from '../../lib/api';
 import { openSettingsAt } from '../../lib/ui-store';
@@ -176,8 +178,8 @@ function VerdictPicker(props: { options: typeof VERDICTS; value: ReviewVerdict; 
   );
 }
 
-function CandidateList(props: { items: CandidateItem[]; excluded: Set<string>; onToggle: (id: string) => void }) {
-  const { items, excluded, onToggle } = props;
+function CandidateList(props: { items: CandidateItem[]; replies: ReplyItem[]; excluded: Set<string>; onToggle: (id: string) => void }) {
+  const { items, replies, excluded, onToggle } = props;
   const postable = items.filter((item) => !item.blockedReason);
   const blocked = items.filter((item) => item.blockedReason);
 
@@ -191,6 +193,7 @@ function CandidateList(props: { items: CandidateItem[]; excluded: Set<string>; o
               <input type="checkbox" checked={!excluded.has(item.id)} onChange={() => onToggle(item.id)} className="mt-0.5 accent-accent" />
               <span className="shrink-0 w-14 pt-px font-mono text-[11px] text-text-muted">{item.location}</span>
               <span className="min-w-0 flex-1 text-xs leading-5 text-text line-clamp-2">{item.body}</span>
+              {item.replyCount > 0 && <span className="shrink-0 mt-0.5 text-[10px] leading-4 text-text-muted" title="Replies you added to your review">+{item.replyCount} {item.replyCount === 1 ? 'reply' : 'replies'}</span>}
               <span
                 className={cn(
                   'shrink-0 mt-0.5 px-1.5 rounded text-[10px] leading-4 font-medium',
@@ -204,6 +207,20 @@ function CandidateList(props: { items: CandidateItem[]; excluded: Set<string>; o
           ))}
         </div>
       ))}
+      {replies.length > 0 && (
+        <div className="pb-1">
+          <div className="px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-text-muted">Your replies on GitHub threads</div>
+          {replies.map((reply) => (
+            <div key={reply.id} className="flex items-start gap-2 px-2 py-1" title="Posted with your review. Delete the draft to leave it out.">
+              <span className="shrink-0 max-w-[45%] pt-px font-mono text-[11px] text-text-muted truncate" title={reply.filePath}>
+                {reply.filePath === GENERAL_THREAD_FILE_PATH ? 'General' : `${reply.filePath.split('/').pop()} ${reply.location}`}
+              </span>
+              <span className="min-w-0 flex-1 text-xs leading-5 text-text line-clamp-2">{reply.body}</span>
+              <span className="shrink-0 mt-0.5 px-1.5 rounded text-[10px] leading-4 font-medium bg-accent/15 text-accent">Draft</span>
+            </div>
+          ))}
+        </div>
+      )}
       {blocked.length > 0 && (
         <div className="border-t border-overlay-border pb-1">
           <div className="px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-text-muted">Can't be posted ({blocked.length})</div>
@@ -268,6 +285,8 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
   );
   const excluded = useMemo(() => excludedItems(candidateItems, toggled), [candidateItems, toggled]);
   const selected = selectedItems(candidateItems, excluded);
+  const replies = useMemo(() => draftReplies(threads, savedReview?.id ?? null), [threads, savedReview]);
+  const postCount = selected.length + replies.length;
   const verdicts = ownPr ? VERDICTS.filter((option) => option.value === 'comment') : VERDICTS;
   const postableCount = candidateItems.filter((item) => !item.blockedReason).length;
   const blockedCount = candidateItems.length - postableCount;
@@ -281,7 +300,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
   const claudeScope: ClaudeScope = sendClaude ? 'all' : 'none';
   const claudeHasWork = sendClaude && (pendingCount > 0 || hasBody);
   const busy = submit.isPending || post.isPending;
-  const badgeCount = candidatesQuery.data ? postableCount : pendingCount;
+  const badgeCount = candidatesQuery.data ? postableCount + replies.length : pendingCount;
 
   const toggle = (id: string) => {
     setToggled((current) => {
@@ -299,7 +318,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
     postToGitHub,
     sendClaude,
     draftCount: pendingCount,
-    selectedCount: selected.length,
+    selectedCount: postCount,
     postableCount,
     blockedCount,
     hasBody,
@@ -318,7 +337,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
     return submitButtonLabel({
       prNumber: pr.prNumber,
       verdict,
-      postCount: selected.length,
+      postCount,
       postToGitHub,
       fixer: claudeHasWork ? defaultAgent.short : null,
       mentions,
@@ -398,7 +417,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
           <div className="px-4 pt-3.5 pb-3">
             <div className="text-[13px] font-semibold text-text">Submit review · #{pr.prNumber}</div>
             <div className="text-xs text-text-secondary mt-0.5 truncate" title={pr.prTitle}>
-              {postToGitHub ? headerLine(selected.length, blockedCount, candidatesQuery.isLoading) : pendingCount > 0 ? `${plural(pendingCount, 'draft comment')}, private until you submit` : 'No draft comments'}
+              {postToGitHub ? headerLine(postCount, blockedCount, candidatesQuery.isLoading) : pendingCount > 0 ? `${plural(pendingCount, 'draft comment')}, private until you submit` : 'No draft comments'}
               {' · '}
               {pr.prTitle}
             </div>
@@ -427,7 +446,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
                 {pendingCount > 1 && <Skeleton className="h-4 w-1/2" />}
               </div>
             )}
-            {postToGitHub && candidateItems.length > 0 && <CandidateList items={candidateItems} excluded={excluded} onToggle={toggle} />}
+            {postToGitHub && (candidateItems.length > 0 || replies.length > 0) && <CandidateList items={candidateItems} replies={replies} excluded={excluded} onToggle={toggle} />}
           </div>
 
           <Section

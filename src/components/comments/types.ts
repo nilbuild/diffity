@@ -28,6 +28,8 @@ export interface Comment {
   createdAt: string;
   pending?: boolean;
   mentionsAgent?: boolean;
+  reviewId?: string | null;
+  githubCommentId?: number | null;
 }
 
 export type CommentSide = 'old' | 'new';

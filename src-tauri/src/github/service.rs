@@ -932,7 +932,8 @@ impl GithubService {
         result.errors.extend(plan.skipped.iter().cloned());
 
         let review_body = review::compose_review_body(body.as_deref(), &plan.body_sections);
-        if plan.drafts.is_empty() && review_body.is_empty() && event == ReviewEvent::Comment && review_replies.is_empty() {
+        let nothing_new = plan.drafts.is_empty() && review_body.is_empty() && event == ReviewEvent::Comment;
+        if nothing_new && review_replies.is_empty() {
             if result.skipped > 0 {
                 return Err(AppError::invalid(format!(
                     "Nothing was posted. {}",
@@ -989,28 +990,32 @@ impl GithubService {
                         .await
                         .map_err(|e| github_rejected(&e))?;
                 }
-                let input = json!({
-                    "pullRequestId": ctx.pr.id,
-                    "commitOID": ctx.pr.head_ref_oid,
-                    "event": event_name(event),
-                    "body": review_body,
-                    "threads": draft_values,
-                });
-                let created: Option<AddReviewData> = self
-                    .mutate(token, "addPullRequestReview", ADD_REVIEW_MUTATION, json!({ "input": input }), &mut result)
-                    .await
-                    .map_err(|e| {
-                        if is_pending_conflict(&e.message) {
-                            return pending_exists_error(pr_number, 0);
-                        }
-                        github_rejected(&e)
-                    })?;
-                let node = created.and_then(|d| d.add_pull_request_review.pull_request_review);
-                if node.is_none() && !result.dry_run {
-                    return Err(AppError::new("github", "GitHub did not return a review"));
+                if nothing_new {
+                    None
+                } else {
+                    let input = json!({
+                        "pullRequestId": ctx.pr.id,
+                        "commitOID": ctx.pr.head_ref_oid,
+                        "event": event_name(event),
+                        "body": review_body,
+                        "threads": draft_values,
+                    });
+                    let created: Option<AddReviewData> = self
+                        .mutate(token, "addPullRequestReview", ADD_REVIEW_MUTATION, json!({ "input": input }), &mut result)
+                        .await
+                        .map_err(|e| {
+                            if is_pending_conflict(&e.message) {
+                                return pending_exists_error(pr_number, 0);
+                            }
+                            github_rejected(&e)
+                        })?;
+                    let node = created.and_then(|d| d.add_pull_request_review.pull_request_review);
+                    if node.is_none() && !result.dry_run {
+                        return Err(AppError::new("github", "GitHub did not return a review"));
+                    }
+                    result.review_url = node.as_ref().and_then(|n| n.url.clone());
+                    node.map(|n| n.id)
                 }
-                result.review_url = node.as_ref().and_then(|n| n.url.clone());
-                node.map(|n| n.id)
             }
         };
 

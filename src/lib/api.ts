@@ -319,6 +319,8 @@ function toComment(comment: BackendComment): Comment {
     createdAt: comment.createdAt,
     pending: comment.pending,
     mentionsAgent: comment.mentionsAgent,
+    reviewId: comment.reviewId,
+    githubCommentId: comment.githubCommentId,
   };
 }
 
