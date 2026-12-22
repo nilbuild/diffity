@@ -4,13 +4,14 @@ import { toast } from 'sonner';
 import * as tauri from '../../lib/tauri';
 import type { AgentInfo } from '../../lib/types';
 import { cn } from '../../lib/cn';
-import { PreferencesGroup, PreferencesPane, PreferencesRow, SegmentedControl } from './preferences';
+import { PreferencesGroup, PreferencesPane, PreferencesRow, SegmentedControl, Switch } from './preferences';
 import { CopyIcon, EllipsisIcon, PencilIcon, RefreshIcon, UndoIcon, XIcon } from '../../components/ui/icon';
 import { Spinner } from '../../components/icons/spinner';
 import { Skeleton } from '../../components/ui/skeleton';
 import { MenuItem, Popover, useMenu } from '../../components/ui/popover';
 import { buttonGhost, buttonIconSmall, buttonSmall } from '../../components/ui/button-styles';
 import { PERMISSION_OPTIONS, savePermissionSetting, usePermissionSetting, type PermissionSetting } from '../claude/permission-setting';
+import { saveAutoReply, useAutoReply } from '../claude/auto-reply-setting';
 import { ModelPicker } from '../claude/model-picker';
 import { findModel, MODEL_PURPOSES, saveModelSetting, useModelCatalog, useModelSetting, type ModelPurpose, type RunPick } from '../claude/model-setting';
 import { AGENTS, agentMeta, type AgentMeta } from '../claude/agents';
@@ -324,6 +325,29 @@ function PermissionsGroup() {
   );
 }
 
+function RepliesGroup() {
+  const autoReply = useAutoReply();
+
+  const change = async (next: boolean) => {
+    try {
+      await saveAutoReply(next);
+    } catch (error) {
+      toast.error('Could not save the setting', { description: tauri.errorMessage(error) });
+    }
+  };
+
+  return (
+    <PreferencesGroup label="When you reply to an agent">
+      <PreferencesRow
+        label="Send replies right away"
+        hint="You can change it for each reply. Agents in your terminal see replies when you ask them to check."
+      >
+        <Switch checked={autoReply ?? false} disabled={autoReply === undefined} label="Send replies right away" onChange={(next) => void change(next)} />
+      </PreferencesRow>
+    </PreferencesGroup>
+  );
+}
+
 export function AgentsPane() {
   return (
     <PreferencesPane>
@@ -333,6 +357,7 @@ export function AgentsPane() {
         ))}
       </PreferencesGroup>
       <AgentsGroup />
+      <RepliesGroup />
       <PermissionsGroup />
     </PreferencesPane>
   );

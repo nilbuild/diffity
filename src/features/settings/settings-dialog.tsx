@@ -59,6 +59,7 @@ const INDEX: { label: string; section: SettingsSection; keywords?: string }[] = 
   { label: 'Keyboard shortcuts', section: 'shortcuts', keywords: 'keys hotkeys' },
   { label: 'Agent status', section: 'agents', keywords: 'claude codex opencode pi installed login re-detect' },
   { label: 'Agent binary path', section: 'agents', keywords: 'path claude-agent-acp codex-acp opencode pi cli' },
+  { label: 'Send replies right away', section: 'agents', keywords: 'auto reply automatic answer respond terminal' },
   { label: 'GitHub account', section: 'github', keywords: 'sign in sign out login' },
   { label: 'Import from GitHub CLI', section: 'github', keywords: 'gh token' },
   { label: 'Personal access token', section: 'github', keywords: 'pat token keychain' },

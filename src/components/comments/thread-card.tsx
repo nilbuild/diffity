@@ -6,6 +6,7 @@ import { cn } from '../../lib/cn';
 import { enqueueClaude, useThreadActivity, useThreadRunLabel } from '../../features/claude/claude-runner';
 import { agentByName, agentMeta } from '../../features/claude/agents';
 import { pickForAgent, useRunPick } from '../../features/claude/model-setting';
+import { agentCommentToAnswer, isTerminalAgent, useAutoReply, withoutTerminalSuffix } from '../../features/claude/auto-reply-setting';
 import { AskClaudeThreadButton } from '../../features/claude/ask-claude-thread';
 import { useReviewState } from '../../features/review/review-state';
 import { EllipsisVerticalIcon, GitHubIcon, GitPullRequestIcon, SparkleIcon } from '../ui/icon';
@@ -175,10 +176,14 @@ export function ThreadCard(props: ThreadCardProps) {
   const canAskClaude = review.enabled && !resolved && !thread.pending && activity === 'idle' && !!onReply;
   const last = thread.comments[thread.comments.length - 1];
   const lastByClaude = last?.author.type === 'agent';
-  const lastAgentName = lastByClaude ? agentByName(last.author.name)?.short ?? last.author.name : null;
+  const lastAgentName = lastByClaude ? agentByName(last.author.name)?.short ?? withoutTerminalSuffix(last.author.name) : null;
   const fixPick = useRunPick('fix', api.getRepoPath());
   const askPick = pickForAgent(fixPick, (lastByClaude ? agentByName(last.author.name)?.id : null) ?? fixPick.agent);
   const askAgent = agentMeta(askPick.agent);
+  const autoReply = useAutoReply() ?? false;
+  const answered = agentCommentToAnswer(thread.comments, autoReply);
+  const answeredAgent = answered ? agentByName(answered.author.name) : undefined;
+  const terminalAgent = answered && isTerminalAgent(answered.author.name) ? answeredAgent?.short ?? withoutTerminalSuffix(answered.author.name) : null;
   const runLabel = useThreadRunLabel(thread.id);
   const showAskClaude = canAskClaude && !lastByClaude;
   const addressedBy = !resolved && thread.addressedBy ? agentByName(thread.addressedBy)?.short ?? thread.addressedBy : null;
@@ -304,7 +309,9 @@ export function ThreadCard(props: ThreadCardProps) {
               draftKey={replyKey}
               threadPending={!!thread.pending}
               suggestionCode={thread.side === 'new' ? currentCode ?? thread.anchorContent ?? undefined : undefined}
-              replyAgent={review.enabled ? lastAgentName : null}
+              replyAgent={review.enabled && answered ? agentMeta(answeredAgent?.id ?? fixPick.agent).short : null}
+              onGitHub={!!thread.githubThreadId}
+              terminalAgent={terminalAgent}
             />
           </div>
         ) : (
