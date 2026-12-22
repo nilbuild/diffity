@@ -338,9 +338,14 @@ impl GithubService {
             return Ok(None);
         };
         // Fork PRs are checked out as a local `pr-<n>` branch (see `checkout_pr`), whose name doesn't
-        // match the PR's head branch, so look the PR up by number.
-        if let Some(number) = linked_pr_number(repo_path, &branch).await {
+        // match the PR's head branch, so look the PR up by number. Only persist `pr.fork` when the
+        // branch is explicitly configured for that PR, never from a bare `pr-<n>` branch name.
+        let configured = configured_pr_number(repo_path, &branch).await;
+        if let Some(number) = configured.or_else(|| branch_name_pr_number(&branch)) {
             if let Ok(pr) = self.fetch_pr(&token, &slug, number).await {
+                if configured.is_some() {
+                    self.remember_fork(repo_path, pr.number, &pr);
+                }
                 return Ok(Some(with_remote(pr.to_pull_request(), &remote_name)));
             }
         }
@@ -1705,7 +1710,7 @@ async fn branch_head_repo(repo_path: &str, branch: &str) -> Option<RepoSlug> {
     remote::parse_remote_url(url.output.trim())
 }
 
-async fn linked_pr_number(repo_path: &str, branch: &str) -> Option<u64> {
+async fn configured_pr_number(repo_path: &str, branch: &str) -> Option<u64> {
     let merge_key = format!("branch.{branch}.merge");
     let merge = gitcli::run(repo_path, &["config", "--get", &merge_key])
         .await
@@ -1721,15 +1726,22 @@ async fn linked_pr_number(repo_path: &str, branch: &str) -> Option<u64> {
         return Some(n);
     }
     let key = format!("branch.{branch}.{PR_BRANCH_CONFIG}");
-    let configured = gitcli::run(repo_path, &["config", "--get", &key])
+    gitcli::run(repo_path, &["config", "--get", &key])
         .await
         .ok()
         .filter(|out| out.ok)
-        .and_then(|out| out.output.trim().parse::<u64>().ok());
-    if configured.is_some() {
-        return configured;
-    }
+        .and_then(|out| out.output.trim().parse::<u64>().ok())
+}
+
+fn branch_name_pr_number(branch: &str) -> Option<u64> {
     branch.strip_prefix("pr-").and_then(|n| n.parse::<u64>().ok())
+}
+
+async fn linked_pr_number(repo_path: &str, branch: &str) -> Option<u64> {
+    match configured_pr_number(repo_path, branch).await {
+        Some(n) => Some(n),
+        None => branch_name_pr_number(branch),
+    }
 }
 
 /// Anchors for threads left in another view of their session's review (`main` in the review of `main...HEAD`).
@@ -1894,5 +1906,144 @@ mod thread_sync_tests {
         assert_eq!(github.recent_refresh(&key).unwrap().unwrap().refreshed_seconds_ago, 5);
         lock(&github.refreshes).unwrap().insert(key.clone(), (ago(31), refresh));
         assert!(github.recent_refresh(&key).unwrap().is_none());
+    }
+
+    async fn mock_graphql(expected_needle: &'static str, body: serde_json::Value) -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let payload = body.to_string();
+        let handle = tokio::spawn(async move {
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let mut expected_total: Option<usize> = None;
+                loop {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    if n == 0 { break; }
+                    raw.extend_from_slice(&buf[..n]);
+                    if expected_total.is_none() {
+                        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let headers = String::from_utf8_lossy(&raw[..pos]);
+                            let content_len = headers
+                                .lines()
+                                .find_map(|line| {
+                                    let (k, v) = line.split_once(':')?;
+                                    k.eq_ignore_ascii_case("content-length").then(|| v.trim().parse::<usize>().ok())?
+                                })
+                                .unwrap_or(0);
+                            expected_total = Some(pos + 4 + content_len);
+                        }
+                    }
+                    if expected_total.is_some_and(|total| raw.len() >= total) { break; }
+                }
+                let req = String::from_utf8_lossy(&raw);
+                assert!(req.contains(expected_needle), "unexpected GraphQL request: {req}");
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    payload.len(),
+                    payload
+                );
+                socket.write_all(resp.as_bytes()).await.unwrap();
+                let _ = socket.shutdown().await;
+            })
+            .await
+            .expect("mock GraphQL server timed out");
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    fn init_git_repo(branch: &str, extra_config: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "core.hooksPath=/dev/null"])
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?} failed: {}", String::from_utf8_lossy(&out.stderr));
+        };
+        run(&["init", "-b", branch]);
+        run(&["config", "user.email", "test@example.com"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["config", "commit.gpgsign", "false"]);
+        run(&["remote", "add", "origin", "https://github.com/org/repo.git"]);
+        std::fs::write(dir.path().join("README.md"), "hi\n").unwrap();
+        run(&["add", "README.md"]);
+        run(&["commit", "-m", "init"]);
+        for (key, value) in extra_config {
+            run(&["config", key, value]);
+        }
+        dir
+    }
+
+    fn pr_node_json(number: u64, head_ref: &str, is_cross_repo: Option<bool>) -> serde_json::Value {
+        let mut node = json!({
+            "id": format!("PR_{number}"), "number": number, "title": "Test PR",
+            "url": format!("https://github.com/org/repo/pull/{number}"), "state": "OPEN", "isDraft": false,
+            "author": { "login": "alice" }, "baseRefName": "main", "headRefName": head_ref, "headRefOid": "deadbeef",
+            "reviewDecision": null, "body": "",
+            "headRepository": { "nameWithOwner": "org/repo", "url": "https://github.com/org/repo" },
+            "commits": { "nodes": [] }, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
+            "additions": 1, "deletions": 0, "changedFiles": 1, "maintainerCanModify": true,
+            "reviewThreads": { "totalCount": 0 }
+        });
+        if let Some(flag) = is_cross_repo {
+            node["isCrossRepository"] = json!(flag);
+        }
+        node
+    }
+
+    fn service_with_url(store: Arc<Store>, url: String) -> GithubService {
+        let mut svc = GithubService::new(store);
+        svc.http = Http::with_graphql_url(url);
+        *lock(&svc.token).unwrap() = Some("test-token".into());
+        svc
+    }
+
+    #[tokio::test]
+    async fn find_pr_configured_branch_persists_fork_status() {
+        let configs = [
+            ("feat", format!("branch.feat.{PR_BRANCH_CONFIG}"), "42"),
+            ("feat", "branch.feat.merge".to_string(), "refs/pull/42/head"),
+        ];
+        for (branch, key, value) in &configs {
+            for (is_cross, expected_flag, expected_untrusted) in [(Some(false), "0", false), (Some(true), "1", true), (None, "1", true)] {
+                let repo = init_git_repo(branch, &[(key.as_str(), value)]);
+                let repo_path = repo.path().to_str().unwrap();
+                let store = Arc::new(Store::open_in_memory().unwrap());
+                assert!(untrusted_checkout(&store, repo_path).await);
+
+                let (url, server) = mock_graphql(
+                    "pullRequest(number:",
+                    json!({ "data": { "repository": { "pullRequest": pr_node_json(42, branch, is_cross) } } }),
+                )
+                .await;
+                let pr = service_with_url(store.clone(), url).find_pr(repo_path).await.unwrap().unwrap();
+                server.await.unwrap();
+                assert_eq!(pr.number, 42);
+                assert_eq!(store.get_setting(&pr_fork_key(repo_path, 42)).unwrap().as_deref(), Some(expected_flag));
+                assert_eq!(untrusted_checkout(&store, repo_path).await, expected_untrusted);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn find_pr_name_heuristic_does_not_trust_unconfigured_branch() {
+        let repo = init_git_repo("pr-7", &[]);
+        let repo_path = repo.path().to_str().unwrap();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let (url, server) = mock_graphql(
+            "pullRequest(number:",
+            json!({ "data": { "repository": { "pullRequest": pr_node_json(7, "feat", Some(false)) } } }),
+        )
+        .await;
+        let pr = service_with_url(store.clone(), url).find_pr(repo_path).await.unwrap().unwrap();
+        server.await.unwrap();
+        assert_eq!(pr.number, 7);
+        assert_eq!(store.get_setting(&pr_fork_key(repo_path, 7)).unwrap(), None);
+        assert!(untrusted_checkout(&store, repo_path).await, "bare pr-<n> branch without remote or explicit link stays untrusted");
     }
 }

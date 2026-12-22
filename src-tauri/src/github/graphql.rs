@@ -13,6 +13,7 @@ const USER_AGENT: &str = "diffity-app";
 #[derive(Clone)]
 pub struct Http {
     client: reqwest::Client,
+    graphql_url: String,
 }
 
 impl Http {
@@ -22,7 +23,18 @@ impl Http {
             .timeout(std::time::Duration::from_secs(30))
             .build()
             .unwrap_or_default();
-        Self { client }
+        Self { client, graphql_url: GRAPHQL_URL.to_string() }
+    }
+
+    #[cfg(test)]
+    pub fn with_graphql_url(graphql_url: String) -> Self {
+        let client = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap_or_default();
+        Self { client, graphql_url }
     }
 
     pub fn raw(&self) -> &reqwest::Client {
@@ -36,7 +48,7 @@ impl Http {
         }
         let resp = self
             .client
-            .post(GRAPHQL_URL)
+            .post(&self.graphql_url)
             .bearer_auth(token)
             .json(&json!({ "query": query, "variables": variables }))
             .send()
