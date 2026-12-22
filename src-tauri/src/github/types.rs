@@ -207,6 +207,24 @@ pub struct PullResult {
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct PrMessage {
+    pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<String>,
+    pub body: String,
+    pub created_at: String,
+    pub url: String,
+}
+
+#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrMessages {
+    pub messages: Vec<PrMessage>,
+    pub older_messages_left_out: bool,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct PrRefresh {
     pub number: u64,
     pub title: String,
@@ -217,6 +235,8 @@ pub struct PrRefresh {
     pub has_new_commits: bool,
     pub head_sha: String,
     pub refreshed_seconds_ago: u64,
+    #[serde(flatten)]
+    pub messages: PrMessages,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

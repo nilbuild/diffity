@@ -407,6 +407,11 @@ pub fn threads_query() -> String {
     )
 }
 
+pub const MESSAGES_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){\
+    pullRequest(number:$number){\
+    reviews(last:50){pageInfo{hasPreviousPage} nodes{state body submittedAt url author{login __typename}}} \
+    comments(last:50){pageInfo{hasPreviousPage} nodes{body createdAt url author{login __typename}}}}}}";
+
 pub fn thread_comments_query() -> String {
     format!(
         "query($id:ID!,$after:String){{node(id:$id){{... on PullRequestReviewThread{{\
@@ -456,6 +461,45 @@ pub struct PullRequestsField {
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestField<T> {
     pub pull_request: Option<T>,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct MessagesField {
+    pub reviews: LatestConnection<RemoteReview>,
+    pub comments: LatestConnection<RemotePrComment>,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LatestConnection<T> {
+    #[serde(default = "Vec::new")]
+    pub nodes: Vec<Option<T>>,
+    pub page_info: PreviousPage,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviousPage {
+    pub has_previous_page: bool,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteReview {
+    pub state: String,
+    pub body: String,
+    pub submitted_at: Option<String>,
+    pub url: String,
+    pub author: Option<Actor>,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RemotePrComment {
+    pub body: String,
+    pub created_at: String,
+    pub url: String,
+    pub author: Option<Actor>,
 }
 
 #[derive(Deserialize, Debug)]

@@ -22,6 +22,7 @@ struct FullThread {
     comments: Vec<RemoteComment>,
 }
 
+const MAX_MESSAGE_CHARS: usize = 4_000;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 
 const DIFFITY_REPO: &str = "nilbuild/diffity";
@@ -262,6 +263,19 @@ impl GithubService {
                 None => return Ok(files),
             }
         }
+    }
+
+    async fn fetch_messages(&self, repo_path: &str, number: u64) -> Result<PrMessages> {
+        let slug = self.pr_slug(repo_path).await?;
+        let token = self.require_token().await?;
+        let data: RepositoryData<PullRequestField<MessagesField>> = self
+            .http
+            .query(&token, MESSAGES_QUERY, json!({ "owner": slug.owner, "name": slug.name, "number": number }))
+            .await?;
+        data.repository
+            .and_then(|r| r.pull_request)
+            .map(pr_messages)
+            .ok_or_else(|| AppError::not_found(format!("PR #{number} not found")))
     }
 
     async fn fetch_threads(&self, token: &str, slug: &RepoSlug, number: u64) -> Result<Vec<FullThread>> {
@@ -1181,6 +1195,7 @@ impl GithubService {
             Some(_) => (view.to_string(), pr_view_ref(number)),
             None => (format!("{}/{}...HEAD", pr.base_remote.as_deref().unwrap_or("origin"), pr.base_ref), "HEAD".to_string()),
         };
+        let messages = self.fetch_messages(repo_path, number).await?;
         let session = self.store.get_or_create_session(repo_path, &view)?;
         let pulled = self.pull_review(repo_path, &session.id, number).await?;
         let refresh = PrRefresh {
@@ -1193,6 +1208,7 @@ impl GithubService {
             has_new_commits: !gitcli::is_ancestor(repo_path, &pr.head_sha, &head).await?,
             head_sha: pr.head_sha,
             refreshed_seconds_ago: 0,
+            messages,
         };
         lock(&self.refreshes)?.insert(key, (Instant::now(), refresh.clone()));
         Ok(refresh)
@@ -1461,6 +1477,36 @@ fn event_name(event: ReviewEvent) -> &'static str {
 
 
 /// The repository a branch tracks (`branch.<b>.remote`), e.g. a fork after `gh pr checkout`.
+fn pr_messages(field: MessagesField) -> PrMessages {
+    let login = |author: Option<Actor>| author.map(|a| a.login).unwrap_or_else(|| "ghost".into());
+    let older_messages_left_out = field.reviews.page_info.has_previous_page || field.comments.page_info.has_previous_page;
+    let reviews = field.reviews.nodes.into_iter().flatten().filter_map(|r| {
+        let created_at = r.submitted_at?;
+        if r.state == "PENDING" || (r.state == "COMMENTED" && r.body.trim().is_empty()) {
+            return None;
+        }
+        Some(PrMessage { author: login(r.author), review: Some(r.state), body: shorten(&r.body), created_at, url: r.url })
+    });
+    let comments = field.comments.nodes.into_iter().flatten().map(|c| PrMessage {
+        author: login(c.author),
+        review: None,
+        body: shorten(&c.body),
+        created_at: c.created_at,
+        url: c.url,
+    });
+    let mut messages: Vec<PrMessage> = reviews.chain(comments).collect();
+    messages.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    PrMessages { messages, older_messages_left_out }
+}
+
+fn shorten(body: &str) -> String {
+    let body = body.trim();
+    match body.char_indices().nth(MAX_MESSAGE_CHARS) {
+        Some((end, _)) => format!("{}… (cut, the rest is at `url`)", &body[..end]),
+        None => body.to_string(),
+    }
+}
+
 fn no_pr_message(open: &[ViewedPr]) -> String {
     let views: Vec<String> = open
         .iter()
@@ -1807,6 +1853,29 @@ mod thread_sync_tests {
     }
 
     #[test]
+    fn messages_keep_verdicts_and_words_in_order() {
+        let page = json!({ "hasPreviousPage": false });
+        let field: MessagesField = serde_json::from_value(json!({
+            "reviews": { "pageInfo": { "hasPreviousPage": true }, "nodes": [
+                { "state": "APPROVED", "body": "", "submittedAt": "2026-01-03T00:00:00Z", "url": "a", "author": null },
+                { "state": "COMMENTED", "body": " ", "submittedAt": "2026-01-01T00:00:00Z", "url": "b", "author": null },
+                { "state": "PENDING", "body": "mine", "submittedAt": null, "url": "c", "author": null },
+                { "state": "CHANGES_REQUESTED", "body": "split this", "submittedAt": "2026-01-01T00:00:00Z", "url": "d", "author": { "login": "ana", "__typename": "User" } }
+            ] },
+            "comments": { "pageInfo": page, "nodes": [
+                { "body": "é".repeat(MAX_MESSAGE_CHARS + 1), "createdAt": "2026-01-02T00:00:00Z", "url": "e", "author": { "login": "bo", "__typename": "User" } }
+            ] }
+        }))
+        .unwrap();
+        let out = pr_messages(field);
+        assert!(out.older_messages_left_out);
+        assert_eq!(out.messages.iter().map(|m| m.url.as_str()).collect::<Vec<_>>(), ["d", "e", "a"]);
+        assert_eq!((out.messages[0].author.as_str(), out.messages[0].body.as_str()), ("ana", "split this"));
+        assert!(out.messages[1].review.is_none() && out.messages[1].body.contains("(cut"));
+        assert_eq!((out.messages[2].author.as_str(), out.messages[2].review.as_deref()), ("ghost", Some("APPROVED")));
+    }
+
+    #[test]
     fn names_the_open_pull_requests_when_the_branch_has_none() {
         assert!(no_pr_message(&[]).contains("Ask the user to open it"));
         assert!(no_pr_message(&[viewed(12)]).contains("upstream/main...refs/diffity/pr/12"));
@@ -1816,7 +1885,7 @@ mod thread_sync_tests {
     fn a_recent_refresh_is_reused_until_it_is_old() {
         let github = GithubService::new(Arc::new(Store::open_in_memory().unwrap()));
         let key = ("/a".to_string(), "branch main".to_string());
-        let refresh = PrRefresh { number: 7, title: "t".into(), state: "OPEN".into(), view: "origin/main...HEAD".into(), new_threads: 1, updated_threads: 0, has_new_commits: false, head_sha: "abc".into(), refreshed_seconds_ago: 0 };
+        let refresh = PrRefresh { number: 7, title: "t".into(), state: "OPEN".into(), view: "origin/main...HEAD".into(), new_threads: 1, updated_threads: 0, has_new_commits: false, head_sha: "abc".into(), refreshed_seconds_ago: 0, messages: PrMessages::default() };
         assert!(github.recent_refresh(&key).unwrap().is_none());
         let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds)).unwrap();
         lock(&github.refreshes).unwrap().insert(key.clone(), (ago(5), refresh.clone()));
