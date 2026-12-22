@@ -28,6 +28,7 @@ pub struct GithubService {
     http: Http,
     token: Mutex<Option<String>>,
     login: Mutex<Option<String>>,
+    thread_syncs: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>> {
@@ -41,7 +42,13 @@ impl GithubService {
             http: Http::new(),
             token: Mutex::new(None),
             login: Mutex::new(None),
+            thread_syncs: Mutex::new(HashMap::new()),
         }
+    }
+
+    async fn thread_sync(&self, repo_path: &str) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+        let gate = lock(&self.thread_syncs)?.entry(repo_path.to_string()).or_default().clone();
+        Ok(gate.lock_owned().await)
     }
 
     fn client_id(&self) -> Option<String> {
@@ -880,6 +887,7 @@ impl GithubService {
         review_id: Option<String>,
         pending_action: Option<GithubPendingAction>,
     ) -> Result<PushResult> {
+        let _sync = self.thread_sync(repo_path).await?;
         let ctx = self.pr_context(repo_path, pr_number).await?;
         if let Some(message) = &ctx.head_mismatch {
             return Err(AppError::new("head_mismatch", message.clone()));
@@ -1136,6 +1144,7 @@ impl GithubService {
     }
 
     pub async fn pull_review(&self, repo_path: &str, session_id: &str, pr_number: u64) -> Result<PullResult> {
+        let _sync = self.thread_sync(repo_path).await?;
         let slug = self.pr_slug(repo_path).await?;
         let token = self.require_token().await?;
         let remote_threads = self.fetch_threads(&token, &slug, pr_number).await?;
@@ -1709,4 +1718,20 @@ async fn push_branch(repo_path: &str, remote: &str, branch: &str) -> Result<()> 
         return Err(AppError::git_failed(format!("could not push {branch}: {}", pushed.output.trim())));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod thread_sync_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn one_thread_sync_runs_per_repo() {
+        let github = GithubService::new(Arc::new(Store::open_in_memory().unwrap()));
+        let held = github.thread_sync("/a").await.unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(50), github.thread_sync("/a")).await.is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(50), github.thread_sync("/b")).await.is_ok());
+        drop(held);
+        assert!(tokio::time::timeout(Duration::from_millis(50), github.thread_sync("/a")).await.is_ok());
+    }
 }
