@@ -1183,7 +1183,9 @@ impl GithubService {
             None => format!("branch {}", gitcli::current_branch(repo_path).await?.unwrap_or_default()),
         };
         let key = (repo_path.to_string(), source);
-        if let Some(recent) = self.recent_refresh(&key)? {
+        if let Some(mut recent) = self.recent_refresh(&key)? {
+            let head = viewed.map(pr_view_ref).unwrap_or_else(|| "HEAD".to_string());
+            recent.has_new_commits = !gitcli::is_ancestor(repo_path, &recent.head_sha, &head).await?;
             return Ok(recent);
         }
         let pr = match viewed {

@@ -273,7 +273,7 @@ pub fn terminal() -> Vec<Tool> {
             "type": "object",
             "properties": {
                 "path": { "type": "string", "description": PATH_ARG },
-                "ref": { "type": "string", "description": "The pull request's view, e.g. \"origin/main...refs/diffity/pr/12\". Omit it for the pull request of the checked-out branch, or the one the user last commented in." }
+                "ref": { "type": "string", "description": "The pull request's view, e.g. \"origin/main...refs/diffity/pr/12\". Pass \"main...HEAD\" for the checked-out branch's pull request. Omit it to use the view the user last commented in, or else the checked-out branch." }
             }
         }),
         false,
