@@ -815,6 +815,15 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return null;
   },
   get_guide: (args) => guides.get(String(args.sessionId)) ?? null,
+  get_summary_draft: (args) => {
+    const sessionId = String(args.sessionId);
+    const body = localStorage.getItem('mock.summary');
+    return body ? { sessionId, body, agentName: 'Pi (terminal)', createdAt: 'mock' } : null;
+  },
+  delete_summary_draft: () => {
+    localStorage.removeItem('mock.summary');
+    return null;
+  },
   delete_guide: (args) => {
     guides.delete(String(args.sessionId));
     return null;

@@ -17,6 +17,8 @@ pub const WRITE_TOOLS: &[&str] = &[
     "set_guide",
 ];
 
+pub const TERMINAL_TOOLS: &[&str] = &["set_review_summary"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionDecision {
     AutoDeny,

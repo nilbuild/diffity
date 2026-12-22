@@ -210,7 +210,8 @@ impl McpBridge {
     }
 
     async fn run(&self, binding: &Binding, tool: &str, args: Value) -> Result<Value> {
-        if !policy::tool_allowed(binding.mode, tool) {
+        let terminal_tool = binding.from_terminal && policy::TERMINAL_TOOLS.contains(&tool);
+        if !terminal_tool && !policy::tool_allowed(binding.mode, tool) {
             return Err(AppError::new(
                 "forbidden",
                 format!("tool `{tool}` is not available in {:?} mode", binding.mode).to_lowercase(),
@@ -253,6 +254,19 @@ mod tests {
         let answer = bridge.handle_line(&line).await.unwrap();
         assert!(answer["review"].as_str().unwrap().contains("Uncommitted changes · 0 open threads"));
         assert!(answer["result"]["threads"].as_array().unwrap().is_empty());
+
+        let mut binding = terminal::resolve(
+            bridge.backend.as_ref(),
+            &TerminalClient { client: "pi".into(), repo: dir.path().to_string_lossy().into_owned() },
+            &json!({ "ref": "main...HEAD" }),
+        )
+        .await
+        .unwrap()
+        .binding;
+        let args = json!({ "body": "Looks good" });
+        assert!(bridge.run(&binding, "set_review_summary", args.clone()).await.is_ok());
+        binding.from_terminal = false;
+        assert_eq!(bridge.run(&binding, "set_review_summary", args).await.unwrap_err().code, "forbidden");
     }
 }
 

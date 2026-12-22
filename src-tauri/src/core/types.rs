@@ -503,6 +503,17 @@ pub struct ClearedReview {
     pub viewed: Vec<ViewedFile>,
     #[serde(default)]
     pub guide: Option<Guide>,
+    #[serde(default)]
+    pub summary_draft: Option<SummaryDraft>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryDraft {
+    pub session_id: String,
+    pub body: String,
+    pub agent_name: String,
+    pub created_at: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

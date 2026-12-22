@@ -8,7 +8,7 @@ use crate::core::scan::Importer;
 use crate::core::store::{current_scope, now};
 use crate::core::types::{
     AuthorType, DiffResult, Guide, GuideAttention, GuideChapter, GuideContent, GuideFlowStep, GuideImpact, GuideNote,
-    NewThread, Severity, Side,
+    NewThread, Severity, Side, SummaryDraft,
     Thread, ThreadStatus, GENERAL_FILE_PATH,
 };
 use crate::core::{AppError, Result};
@@ -29,6 +29,7 @@ pub struct Binding {
     /// When non-empty, `get_diff` returns only these files and comments elsewhere are rejected.
     pub paths: Vec<String>,
     pub work_dir: Option<String>,
+    pub from_terminal: bool,
 }
 
 fn repo_relative(b: &Binding, file: &str) -> String {
@@ -67,8 +68,10 @@ pub const EDIT_REJECTED: &str = "The user rejected a file edit in this run, so t
 Do not retry the edit and do not call `resolve`. Use `reply` on the thread to explain what you would change \
 (and anything you did change) and leave it open for the user to decide.";
 
+const MAX_SUMMARY_CHARS: usize = 60_000;
+
 pub fn is_mutating(tool: &str) -> bool {
-    crate::agents::policy::WRITE_TOOLS.contains(&tool)
+    crate::agents::policy::WRITE_TOOLS.contains(&tool) || crate::agents::policy::TERMINAL_TOOLS.contains(&tool)
 }
 
 #[derive(Deserialize, Default)]
@@ -787,6 +790,37 @@ async fn set_guide(backend: &dyn ReviewBackend, b: &Binding, a: GuideArgs) -> Re
     Ok(json!({ "saved": true, "chapters": chapters, "filesAddedToEverythingElse": leftover }))
 }
 
+async fn set_review_summary(backend: &dyn ReviewBackend, b: &Binding, a: GeneralArgs) -> Result<Value> {
+    let body = a.body.trim();
+    if body.is_empty() {
+        return Err(AppError::invalid("body is required"));
+    }
+    if body.chars().count() > MAX_SUMMARY_CHARS {
+        return Err(AppError::invalid(format!("the summary is too long: keep it under {MAX_SUMMARY_CHARS} characters")));
+    }
+    if !b.r#ref.contains("...") {
+        let views = backend.range_views(&b.repo_path).await?;
+        let hint = if views.is_empty() {
+            "Ask the user to open the pull request in Diffity first".to_string()
+        } else {
+            format!("Pass `ref` with the pull request's view, one of: {}", views.join(", "))
+        };
+        return Err(AppError::invalid(format!("a review summary belongs to a pull request, not to `{}`. {hint}.", b.r#ref)));
+    }
+    backend
+        .save_summary_draft(SummaryDraft {
+            session_id: b.session_id.clone(),
+            body: body.to_string(),
+            agent_name: b.agent_name.clone(),
+            created_at: now(),
+        })
+        .await?;
+    Ok(json!({
+        "saved": true,
+        "note": "The user sees it under Submit review for this view, where they can edit it, post it or drop it. Nothing was sent to GitHub.",
+    }))
+}
+
 /// Tools that read the diff or anchor to it see whatever is checked out, so they stop once the user leaves the branch
 /// the session belongs to: otherwise comments are checked against, and land on, another branch's lines.
 async fn ensure_on_session_branch(backend: &dyn ReviewBackend, b: &Binding) -> Result<()> {
@@ -817,7 +851,7 @@ pub async fn call(
     tool: &str,
     raw: Value,
 ) -> Result<Value> {
-    if matches!(tool, "get_diff" | "add_comment" | "add_general_comment" | "set_guide") {
+    if matches!(tool, "get_diff" | "add_comment" | "add_general_comment" | "set_guide" | "set_review_summary") {
         ensure_on_session_branch(backend, b).await?;
     }
     match tool {
@@ -907,6 +941,7 @@ pub async fn call(
         }
         "add_comment" => add_comment(backend, b, args(raw)?).await,
         "set_guide" => set_guide(backend, b, args(raw)?).await,
+        "set_review_summary" => set_review_summary(backend, b, args(raw)?).await,
         "add_general_comment" => {
             let a: GeneralArgs = args(raw)?;
             if a.body.trim().is_empty() {
@@ -1301,6 +1336,7 @@ mod tests {
             edit_rejected: Default::default(),
             paths: Vec::new(),
             work_dir: None,
+            from_terminal: false,
         };
         (store, backend, binding)
     }
@@ -1396,6 +1432,25 @@ mod tests {
         call(&backend, &b, "reply", json!({ "threadId": t.id, "body": "yes" })).await.unwrap();
         let listed = call(&backend, &b, "list_threads", args).await.unwrap();
         assert!(listed["threads"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn review_summaries_need_a_pull_request_view() {
+        let (store, backend, mut b) = setup();
+        let args = json!({ "body": " Looks good " });
+        let err = call(&backend, &b, "set_review_summary", args.clone()).await.unwrap_err();
+        assert!(err.message.contains("Ask the user to open"), "{}", err.message);
+
+        let pr = store.get_or_create_session("/repo", "origin/main...refs/diffity/pr/12").unwrap();
+        let err = call(&backend, &b, "set_review_summary", args.clone()).await.unwrap_err();
+        assert!(err.message.contains("origin/main...refs/diffity/pr/12"), "{}", err.message);
+
+        b.session_id = pr.id.clone();
+        b.r#ref = pr.r#ref.clone();
+        call(&backend, &b, "set_review_summary", args).await.unwrap();
+        assert_eq!(store.get_summary_draft(&pr.id).unwrap().unwrap().body, "Looks good");
+        assert!(call(&backend, &b, "set_review_summary", json!({ "body": " " })).await.is_err());
+        assert!(store.list_threads(&pr.id, None).unwrap().is_empty());
     }
 
     #[tokio::test]

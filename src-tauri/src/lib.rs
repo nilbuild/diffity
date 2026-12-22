@@ -415,6 +415,8 @@ pub fn run() {
             commands::comments::list_viewed,
             commands::comments::get_guide,
             commands::comments::delete_guide,
+            commands::comments::get_summary_draft,
+            commands::comments::delete_summary_draft,
             commands::comments::set_viewed,
             commands::comments::viewed_changes,
             commands::comments::get_pending_review,

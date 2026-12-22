@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::core::types::{
-    AuthorType, ClearedReview, Guide, NewThread, RepoThread, Review, ReviewSession, ReviewVerdict, Thread, ThreadSnapshot, ThreadStatus, ViewedFile,
+    AuthorType, ClearedReview, Guide, NewThread, RepoThread, Review, ReviewSession, ReviewVerdict, SummaryDraft, Thread, ThreadSnapshot, ThreadStatus, ViewedFile,
     TREE_REF,
 };
 use crate::core::{diff, repo_threads};
@@ -169,6 +169,19 @@ pub async fn set_thread_status(
 #[tauri::command]
 pub async fn get_guide(state: State<'_, AppState>, session_id: String) -> Result<Option<Guide>, AppError> {
     state.store.get_guide(&session_id)
+}
+
+#[tauri::command]
+pub async fn get_summary_draft(state: State<'_, AppState>, session_id: String) -> Result<Option<SummaryDraft>, AppError> {
+    state.store.get_summary_draft(&session_id)
+}
+
+#[tauri::command]
+pub async fn delete_summary_draft(app: AppHandle, state: State<'_, AppState>, session_id: String, created_at: String) -> Result<(), AppError> {
+    if state.store.delete_summary_draft(&session_id, &created_at)? {
+        emit_threads_changed(&app, &session_id);
+    }
+    Ok(())
 }
 
 #[tauri::command]

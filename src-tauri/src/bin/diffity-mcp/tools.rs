@@ -215,6 +215,22 @@ pub fn terminal() -> Vec<Tool> {
         })
         .collect();
     tools.push(tool(
+        "set_review_summary",
+        "Suggest the overall comment for the user's GitHub review of a pull request. Diffity puts it in the summary box \
+         under Submit review, for the user to edit and post; it never replaces what they typed and nothing is sent to \
+         GitHub. Calling it again replaces a suggestion the user has not taken yet.",
+        json!({
+            "type": "object",
+            "properties": {
+                "body": { "type": "string", "description": "Markdown, written as the user would say it to the pull request's author." },
+                "path": { "type": "string", "description": PATH_ARG },
+                "ref": { "type": "string", "description": "The pull request's view, e.g. \"origin/main...refs/diffity/pr/12\", or \"main...HEAD\" when its branch is checked out. Omit it to use the view the user last commented in." }
+            },
+            "required": ["body"]
+        }),
+        false,
+    ));
+    tools.push(tool(
         OPEN_TOOL,
         "Open the repository's changes in the Diffity app so the user can review them, e.g. when you have finished a \
          change. Brings Diffity to the front.",

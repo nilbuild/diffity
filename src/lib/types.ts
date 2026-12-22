@@ -349,6 +349,14 @@ export interface ClearedReview {
   threads: ThreadSnapshot[];
   viewed: ViewedFile[];
   guide: Guide | null;
+  summaryDraft?: SummaryDraft | null;
+}
+
+export interface SummaryDraft {
+  sessionId: string;
+  body: string;
+  agentName: string;
+  createdAt: string;
 }
 
 export interface NewThread {

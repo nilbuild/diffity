@@ -39,7 +39,7 @@ function draftStorageKey(key: string) {
   return `${DRAFT_PREFIX}${getRepoPathOrNull() ?? ''}:${key}`;
 }
 
-function readDraft(key: string | undefined): string {
+export function readDraft(key: string | undefined): string {
   if (!key) {
     return '';
   }
@@ -50,7 +50,7 @@ function readDraft(key: string | undefined): string {
   }
 }
 
-function writeDraft(key: string | undefined, value: string) {
+export function writeDraft(key: string | undefined, value: string) {
   if (!key) {
     return;
   }

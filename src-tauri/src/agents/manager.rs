@@ -710,6 +710,7 @@ impl AgentManager {
             edit_rejected: Default::default(),
             paths,
             work_dir: copy.as_ref().map(|c| c.dir.to_string_lossy().into_owned()),
+            from_terminal: false,
         };
 
         // The agent's session hasn't started yet, so it hasn't been told what it is here.
