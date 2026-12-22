@@ -1073,7 +1073,7 @@ impl GithubService {
             if let (Some(first_local), Some(id)) = (local.comments.first(), first_id) {
                 db::set_comment_github_id(&self.store, &first_local.id, *id)?;
             }
-            for extra in local.comments.iter().skip(1).filter(|c| !c.pending) {
+            for extra in review::replies_to_post(local) {
                 match self.post_reply(token, github_thread_id, &extra.body).await {
                     Ok(Some(id)) => db::set_comment_github_id(&self.store, &extra.id, id)?,
                     Ok(None) => {}

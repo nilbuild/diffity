@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::core::repo_threads::FileLines;
-use crate::core::types::{AuthorType, Severity, Side, Thread, ThreadStatus, GENERAL_FILE_PATH};
+use crate::core::types::{AuthorType, Comment, Severity, Side, Thread, ThreadStatus, GENERAL_FILE_PATH};
 use serde::Serialize;
 
 use crate::github::graphql::{Actor, RemoteThread};
@@ -428,6 +428,15 @@ pub fn select_pushable(
     out
 }
 
+pub fn replies_to_post(thread: &Thread) -> Vec<&Comment> {
+    thread
+        .comments
+        .iter()
+        .skip(1)
+        .filter(|c| c.author_type == AuthorType::User && c.review_id.is_some() && !c.pending && c.github_comment_id.is_none())
+        .collect()
+}
+
 /// What pushing a submitted local review sends to GitHub.
 #[derive(Debug, Default)]
 pub struct ReviewSelection {
@@ -535,6 +544,22 @@ mod pushable_tests {
             picked.replies,
             vec![("GT".to_string(), "reply".to_string(), "body reply".to_string())]
         );
+    }
+
+    #[test]
+    fn new_threads_take_only_replies_added_to_a_review() {
+        let mut agent = comment("agent", Some("R"), false, None);
+        agent.author_type = crate::core::types::AuthorType::Agent;
+        let mut local = thread("local", "work", "src/a.ts", Side::New, 3);
+        local.comments = vec![
+            comment("root", None, false, None),
+            agent,
+            comment("private", None, false, None),
+            comment("wip", Some("R"), true, None),
+            comment("reviewed", Some("R"), false, None),
+        ];
+        let ids: Vec<&str> = replies_to_post(&local).iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["reviewed"]);
     }
 
     #[test]
