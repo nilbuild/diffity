@@ -6,8 +6,8 @@ import * as api from '../lib/api';
 import { isAppError } from '../lib/tauri';
 import { queryClient } from '../lib/query-client';
 import type { ThreadSnapshot } from '../lib/types';
-import { enqueueClaude } from '../features/claude/claude-runner';
-import { mentionsAgent } from '../lib/mentions';
+import { agentOfComments, enqueueClaude } from '../features/claude/claude-runner';
+import { mentionedAgent, mentionsAgent } from '../lib/mentions';
 
 function reportError(error: unknown) {
   toast.error(api.errorMessage(error));
@@ -95,7 +95,8 @@ function mentionFollowUp(thread: CommentThread, askClaude = false) {
   if (!newest || newest.pending || !(newest.mentionsAgent || askClaude)) {
     return;
   }
-  enqueueClaude({ kind: 'thread', threadId: thread.id }, { repoPath: api.getRepoPath(), sessionId: thread.sessionId ?? null });
+  const threadAgentId = agentOfComments(thread.comments.map((comment) => ({ authorType: comment.author.type, authorName: comment.author.name, body: comment.body })));
+  enqueueClaude({ kind: 'thread', threadId: thread.id }, { repoPath: api.getRepoPath(), sessionId: thread.sessionId ?? null, threadAgentId });
 }
 
 export function useCommentActions(sessionId: string | null, enabled: boolean, viewRef?: string) {
@@ -183,7 +184,7 @@ export function useCommentActions(sessionId: string | null, enabled: boolean, vi
     api.editComment(commentId, body).then(() => {
       invalidateThreads();
       if (thread && newMention) {
-        enqueueClaude({ kind: 'thread', threadId: thread.id }, { repoPath: api.getRepoPath(), sessionId: thread.sessionId ?? null });
+        enqueueClaude({ kind: 'thread', threadId: thread.id }, { repoPath: api.getRepoPath(), sessionId: thread.sessionId ?? null, threadAgentId: mentionedAgent(body) });
       }
     }, reportError);
   }, [enabled, invalidateThreads, queryClient, sessionId]);
