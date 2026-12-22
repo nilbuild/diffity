@@ -9,8 +9,10 @@ import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const READ_ONLY = new Set(["read", "grep", "find", "ls"]);
-// They only run other tools, and each of those calls comes through here on its own.
-const ORCHESTRATORS = new Set(["codemode", "tool_search"]);
+// Only runs other tools, and each of those calls comes through here on its own.
+const ORCHESTRATORS = new Set(["codemode"]);
+// They only find or enable tools; each call to a discovered tool still comes through here on its own.
+const TOOL_DISCOVERY = new Set(["tool_search", "search_tools", "promote_tools", "list_capabilities"]);
 const FILE_TOOLS = new Set(["edit", "write"]);
 const UNICODE_SPACES = /[  -   　]/g;
 
@@ -58,7 +60,7 @@ export default function (pi: any) {
 
   pi.on("tool_call", async (event: any, ctx: any) => {
     const name: string = event.toolName;
-    if (READ_ONLY.has(name) || ORCHESTRATORS.has(name)) {
+    if (READ_ONLY.has(name) || ORCHESTRATORS.has(name) || TOOL_DISCOVERY.has(name)) {
       return undefined;
     }
     // Diffity judges the file pi will really touch, so the path is made absolute here and pi uses that same path.
