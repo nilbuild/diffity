@@ -40,7 +40,8 @@ pub fn all() -> Vec<Tool> {
             json!({
                 "type": "object",
                 "properties": {
-                    "status": { "type": "string", "enum": ["open", "resolved", "dismissed"], "description": "Only return threads with this status. Omit for all." }
+                    "status": { "type": "string", "enum": ["open", "resolved", "dismissed"], "description": "Only return threads with this status. Omit for all." },
+                    "repliesToYou": { "type": "boolean", "description": "Only return open threads where the user replied to you and you have not answered yet." }
                 }
             }),
             true,

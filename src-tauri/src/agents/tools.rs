@@ -75,6 +75,8 @@ pub fn is_mutating(tool: &str) -> bool {
 #[serde(rename_all = "camelCase")]
 struct ListArgs {
     status: Option<String>,
+    #[serde(default)]
+    replies_to_you: bool,
 }
 
 #[derive(Deserialize)]
@@ -318,6 +320,17 @@ pub fn visible(thread: Thread) -> Option<Thread> {
     }
     let comments = thread.comments.into_iter().filter(|c| !c.pending).collect();
     Some(Thread { comments, ..thread })
+}
+
+fn awaits_reply_from(thread: &Thread, agent_name: &str) -> bool {
+    thread.status == ThreadStatus::Open
+        && thread.comments.last().is_some_and(|c| c.author_type == AuthorType::User)
+        && thread
+            .comments
+            .iter()
+            .rev()
+            .find(|c| c.author_type != AuthorType::User)
+            .is_some_and(|c| c.author_type == AuthorType::Agent && c.author_name == agent_name)
 }
 
 async fn find_thread(backend: &dyn ReviewBackend, session_id: &str, id: &str) -> Result<Thread> {
@@ -880,10 +893,14 @@ pub async fn call(
         "list_threads" => {
             let a: ListArgs = args(raw)?;
             let status = parse_status(a.status.as_deref())?;
+            if a.replies_to_you && matches!(status, Some(ThreadStatus::Resolved | ThreadStatus::Dismissed)) {
+                return Err(AppError::invalid("repliesToYou only covers open threads; drop status or use \"open\""));
+            }
             let threads = backend.list_threads(&b.session_id, status).await?;
             let list: Vec<Value> = threads
                 .into_iter()
                 .filter_map(visible)
+                .filter(|t| !a.replies_to_you || awaits_reply_from(t, &b.agent_name))
                 .map(|t| thread_json(&t))
                 .collect();
             Ok(json!({ "threads": list }))
@@ -1350,6 +1367,35 @@ mod tests {
         assert!(stored.comments[1].pending);
         assert!(!stored.comments[2].pending);
         assert_eq!(store.get_pending_review(&b.session_id).unwrap().unwrap().pending_count, 2);
+    }
+
+    #[tokio::test]
+    async fn replies_to_you_lists_only_the_callers_conversations() {
+        let (store, backend, mut b) = setup();
+        b.agent_name = "Pi (terminal)".into();
+        store.create_thread(&thread_input(&b.session_id, "never answered", false)).unwrap();
+        let other = NewThread { author_type: Some(AuthorType::Agent), author_name: Some("Pi".into()), ..thread_input(&b.session_id, "other", false) };
+        let other = store.create_thread(&other).unwrap();
+        store.add_reply(&other.id, "for the other agent", AuthorType::User, None).unwrap();
+        let input = NewThread { author_type: Some(AuthorType::Agent), author_name: Some("Pi (terminal)".into()), ..thread_input(&b.session_id, "typo", false) };
+        let t = store.create_thread(&input).unwrap();
+        let args = json!({ "repliesToYou": true });
+        let listed = call(&backend, &b, "list_threads", args.clone()).await.unwrap();
+        assert!(listed["threads"].as_array().unwrap().is_empty());
+
+        store.add_reply_with(&t.id, "draft", AuthorType::User, None, true).unwrap();
+        let listed = call(&backend, &b, "list_threads", args.clone()).await.unwrap();
+        assert!(listed["threads"].as_array().unwrap().is_empty());
+
+        store.add_reply(&t.id, "are you sure?", AuthorType::User, None).unwrap();
+        let listed = call(&backend, &b, "list_threads", args.clone()).await.unwrap();
+        assert_eq!(listed["threads"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["threads"][0]["id"], t.id);
+        assert!(call(&backend, &b, "list_threads", json!({ "repliesToYou": true, "status": "resolved" })).await.is_err());
+
+        call(&backend, &b, "reply", json!({ "threadId": t.id, "body": "yes" })).await.unwrap();
+        let listed = call(&backend, &b, "list_threads", args).await.unwrap();
+        assert!(listed["threads"].as_array().unwrap().is_empty());
     }
 
     #[tokio::test]
