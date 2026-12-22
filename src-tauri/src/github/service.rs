@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::core::store::Store;
 use crate::core::task::PR_BRANCH_CONFIG;
@@ -21,6 +22,8 @@ struct FullThread {
     comments: Vec<RemoteComment>,
 }
 
+const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+
 const DIFFITY_REPO: &str = "nilbuild/diffity";
 
 pub struct GithubService {
@@ -29,6 +32,8 @@ pub struct GithubService {
     token: Mutex<Option<String>>,
     login: Mutex<Option<String>>,
     thread_syncs: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    refreshes: Mutex<HashMap<(String, String), (Instant, PrRefresh)>>,
+    refreshing: tokio::sync::Mutex<()>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>> {
@@ -43,6 +48,8 @@ impl GithubService {
             token: Mutex::new(None),
             login: Mutex::new(None),
             thread_syncs: Mutex::new(HashMap::new()),
+            refreshes: Mutex::new(HashMap::new()),
+            refreshing: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -1143,6 +1150,54 @@ impl GithubService {
         Ok(review::select_pushable(threads, &anchors, &pr_files))
     }
 
+    fn recent_refresh(&self, key: &(String, String)) -> Result<Option<PrRefresh>> {
+        Ok(lock(&self.refreshes)?
+            .get(key)
+            .filter(|(at, _)| at.elapsed() < REFRESH_INTERVAL)
+            .map(|(at, refresh)| PrRefresh { refreshed_seconds_ago: at.elapsed().as_secs(), ..refresh.clone() }))
+    }
+
+    pub async fn refresh_pr(&self, repo_path: &str, view: &str) -> Result<PrRefresh> {
+        let _one = self.refreshing.lock().await;
+        let viewed = crate::core::review_copy::viewed_pr_number(view);
+        let open = self.viewed_prs(repo_path).await?;
+        let source = match viewed {
+            Some(number) if open.iter().any(|pr| pr.number == number) => view.to_string(),
+            Some(number) => {
+                return Err(AppError::invalid(format!("pull request #{number} isn't open in Diffity. Ask the user to open it there first.")));
+            }
+            None => format!("branch {}", gitcli::current_branch(repo_path).await?.unwrap_or_default()),
+        };
+        let key = (repo_path.to_string(), source);
+        if let Some(recent) = self.recent_refresh(&key)? {
+            return Ok(recent);
+        }
+        let pr = match viewed {
+            Some(number) => self.get_pr(repo_path, number).await?,
+            None => self.find_pr(repo_path).await?.ok_or_else(|| AppError::invalid(no_pr_message(&open)))?,
+        };
+        let number = pr.number;
+        let (view, head) = match viewed {
+            Some(_) => (view.to_string(), pr_view_ref(number)),
+            None => (format!("{}/{}...HEAD", pr.base_remote.as_deref().unwrap_or("origin"), pr.base_ref), "HEAD".to_string()),
+        };
+        let session = self.store.get_or_create_session(repo_path, &view)?;
+        let pulled = self.pull_review(repo_path, &session.id, number).await?;
+        let refresh = PrRefresh {
+            number,
+            title: pr.title,
+            state: pr.state,
+            view,
+            new_threads: pulled.pulled,
+            updated_threads: pulled.updated,
+            has_new_commits: !gitcli::is_ancestor(repo_path, &pr.head_sha, &head).await?,
+            head_sha: pr.head_sha,
+            refreshed_seconds_ago: 0,
+        };
+        lock(&self.refreshes)?.insert(key, (Instant::now(), refresh.clone()));
+        Ok(refresh)
+    }
+
     pub async fn pull_review(&self, repo_path: &str, session_id: &str, pr_number: u64) -> Result<PullResult> {
         let _sync = self.thread_sync(repo_path).await?;
         let slug = self.pr_slug(repo_path).await?;
@@ -1406,6 +1461,18 @@ fn event_name(event: ReviewEvent) -> &'static str {
 
 
 /// The repository a branch tracks (`branch.<b>.remote`), e.g. a fork after `gh pr checkout`.
+fn no_pr_message(open: &[ViewedPr]) -> String {
+    let views: Vec<String> = open
+        .iter()
+        .filter(|pr| !pr.base_ref.is_empty())
+        .map(|pr| format!("{}/{}...{}", pr.base_remote.as_deref().unwrap_or("origin"), pr.base_ref, pr_view_ref(pr.number)))
+        .collect();
+    if views.is_empty() {
+        return "no pull request is open here: this branch has none, and none is open in Diffity. Ask the user to open it there first.".into();
+    }
+    format!("this branch has no pull request. Pass `ref` with one that is open in Diffity: {}.", views.join(", "))
+}
+
 fn with_remote(mut pr: PullRequest, remote: &str) -> PullRequest {
     pr.base_remote = Some(remote.to_string());
     pr
@@ -1733,5 +1800,28 @@ mod thread_sync_tests {
         assert!(tokio::time::timeout(Duration::from_millis(50), github.thread_sync("/b")).await.is_ok());
         drop(held);
         assert!(tokio::time::timeout(Duration::from_millis(50), github.thread_sync("/a")).await.is_ok());
+    }
+
+    fn viewed(number: u64) -> ViewedPr {
+        serde_json::from_value(json!({ "number": number, "title": "t", "author": "a", "url": "u", "baseRef": "main", "baseRemote": "upstream" })).unwrap()
+    }
+
+    #[test]
+    fn names_the_open_pull_requests_when_the_branch_has_none() {
+        assert!(no_pr_message(&[]).contains("Ask the user to open it"));
+        assert!(no_pr_message(&[viewed(12)]).contains("upstream/main...refs/diffity/pr/12"));
+    }
+
+    #[test]
+    fn a_recent_refresh_is_reused_until_it_is_old() {
+        let github = GithubService::new(Arc::new(Store::open_in_memory().unwrap()));
+        let key = ("/a".to_string(), "branch main".to_string());
+        let refresh = PrRefresh { number: 7, title: "t".into(), state: "OPEN".into(), view: "origin/main...HEAD".into(), new_threads: 1, updated_threads: 0, has_new_commits: false, head_sha: "abc".into(), refreshed_seconds_ago: 0 };
+        assert!(github.recent_refresh(&key).unwrap().is_none());
+        let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds)).unwrap();
+        lock(&github.refreshes).unwrap().insert(key.clone(), (ago(5), refresh.clone()));
+        assert_eq!(github.recent_refresh(&key).unwrap().unwrap().refreshed_seconds_ago, 5);
+        lock(&github.refreshes).unwrap().insert(key.clone(), (ago(31), refresh));
+        assert!(github.recent_refresh(&key).unwrap().is_none());
     }
 }

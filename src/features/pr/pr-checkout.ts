@@ -238,6 +238,15 @@ export function syncKey(repoPath: string, prNumber: number): string {
   return `${repoPath}#${prNumber}`;
 }
 
+export function markPrSynced(repoPath: string, prNumber: number) {
+  const key = syncKey(repoPath, prNumber);
+  useCommentSync.setState((state) => {
+    const failed = { ...state.failed };
+    delete failed[key];
+    return { syncedAt: { ...state.syncedAt, [key]: Date.now() }, failed };
+  });
+}
+
 export function clearFreshComments() {
   if (useCommentSync.getState().fresh === 0) {
     return;
@@ -264,11 +273,7 @@ async function pullReviewThreads(repoPath: string, pr: PrTarget, ref: string = p
   try {
     const session = await tauri.getSession(repoPath, ref);
     const result = await tauri.pullReview(repoPath, session.id, pr.number);
-    useCommentSync.setState((state) => {
-      const failed = { ...state.failed };
-      delete failed[key];
-      return { syncedAt: { ...state.syncedAt, [key]: Date.now() }, failed };
-    });
+    markPrSynced(repoPath, pr.number);
     queryClient.invalidateQueries({ queryKey: ['threads'] });
     queryClient.invalidateQueries({ queryKey: ['repo-threads'] });
     return result;

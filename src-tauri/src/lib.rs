@@ -72,6 +72,18 @@ fn init_state(app: &tauri::App) -> anyhow::Result<AppState> {
         let _ = handle.emit("threads-changed", serde_json::json!({ "sessionId": session_id }));
     }));
     let github = Arc::new(GithubService::new(store.clone()));
+    let (refresh_app, refresh_store, refresh_github) = (app.handle().clone(), store.clone(), github.clone());
+    agents.on_refresh_pr(Arc::new(move |repo_path, view| {
+        let (app, store, github) = (refresh_app.clone(), refresh_store.clone(), refresh_github.clone());
+        Box::pin(async move {
+            let refresh = github.refresh_pr(&repo_path, &view).await?;
+            if refresh.refreshed_seconds_ago == 0 {
+                commands::github::emit_repo_threads_changed(&app, &store, &repo_path);
+                let _ = app.emit("pr-refreshed", serde_json::json!({ "repoPath": repo_path, "number": refresh.number }));
+            }
+            Ok(serde_json::json!(refresh))
+        })
+    }));
     let bridge_agents = agents.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = bridge_agents.start_bridge().await {

@@ -10,12 +10,13 @@ use tokio::net::{UnixListener, UnixStream};
 
 use crate::core::{AppError, Result};
 
-use crate::agents::backend::ReviewBackend;
+use crate::agents::backend::{BoxFut, ReviewBackend};
 use crate::agents::policy;
 use crate::agents::terminal::{self, TerminalClient};
 use crate::agents::tools::{self, Binding};
 
 pub type ThreadsChangedHook = Arc<dyn Fn(&str) + Send + Sync>;
+pub type PrRefresher = Arc<dyn Fn(String, String) -> BoxFut<'static, Value> + Send + Sync>;
 
 /// Pseudo-tool the stdio server calls to learn which tools this token may use.
 pub const LIST_TOOLS: &str = "__list_tools";
@@ -39,6 +40,7 @@ pub struct McpBridge {
     backend: Arc<dyn ReviewBackend>,
     bindings: RwLock<HashMap<String, Binding>>,
     hook: RwLock<Option<ThreadsChangedHook>>,
+    pr_refresher: RwLock<Option<PrRefresher>>,
     started: tokio::sync::Mutex<bool>,
     terminal_allowed: AtomicBool,
 }
@@ -68,6 +70,7 @@ impl McpBridge {
             backend,
             bindings: RwLock::new(HashMap::new()),
             hook: RwLock::new(None),
+            pr_refresher: RwLock::new(None),
             started: tokio::sync::Mutex::new(false),
             terminal_allowed: AtomicBool::new(false),
         })
@@ -85,6 +88,20 @@ impl McpBridge {
         if let Ok(mut slot) = self.hook.write() {
             *slot = Some(hook);
         }
+    }
+
+    pub fn set_pr_refresher(&self, refresher: PrRefresher) {
+        if let Ok(mut slot) = self.pr_refresher.write() {
+            *slot = Some(refresher);
+        }
+    }
+
+    async fn refresh_pr(&self, binding: &Binding) -> Result<Value> {
+        let refresher = self.pr_refresher.read().ok().and_then(|r| r.clone());
+        let Some(refresher) = refresher else {
+            return Err(AppError::internal("pull requests can't be refreshed here"));
+        };
+        refresher(binding.repo_path.clone(), binding.r#ref.clone()).await
     }
 
     fn notify(&self, session_id: &str) {
@@ -217,6 +234,9 @@ impl McpBridge {
                 format!("tool `{tool}` is not available in {:?} mode", binding.mode).to_lowercase(),
             ));
         }
+        if tool == policy::REFRESH_PR {
+            return self.refresh_pr(binding).await;
+        }
         let result = tools::call(self.backend.as_ref(), binding, tool, args).await?;
         if tools::is_mutating(tool) {
             self.notify(&binding.session_id);
@@ -265,7 +285,11 @@ mod tests {
         .binding;
         let args = json!({ "body": "Looks good" });
         assert!(bridge.run(&binding, "set_review_summary", args.clone()).await.is_ok());
+        bridge.set_pr_refresher(Arc::new(|repo, view| Box::pin(async move { Ok(json!([repo, view])) })));
+        let refreshed = bridge.run(&binding, "refresh_pr", json!({})).await.unwrap();
+        assert_eq!(refreshed, json!([binding.repo_path, "main...HEAD"]));
         binding.from_terminal = false;
+        assert_eq!(bridge.run(&binding, "refresh_pr", json!({})).await.unwrap_err().code, "forbidden");
         assert_eq!(bridge.run(&binding, "set_review_summary", args).await.unwrap_err().code, "forbidden");
     }
 }

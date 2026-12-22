@@ -69,6 +69,7 @@ import type {
   ThreadSnapshot,
   ClearedReview,
   ThreadStatus,
+  PrRefreshedPayload,
   SummaryDraft,
   ThreadsChangedPayload,
   TreeEntry,
@@ -346,6 +347,8 @@ export const githubSetResolved = (threadId: string, resolved: boolean) =>
 // events
 export const onRepoChanged = (handler: (payload: RepoChangedPayload) => void): Promise<UnlistenFn> =>
   listen<RepoChangedPayload>('repo-changed', (event) => handler(event.payload));
+export const onPrRefreshed = (handler: (payload: PrRefreshedPayload) => void): Promise<UnlistenFn> =>
+  listen<PrRefreshedPayload>('pr-refreshed', (event) => handler(event.payload));
 export const onThreadsChanged = (handler: (payload: ThreadsChangedPayload) => void): Promise<UnlistenFn> =>
   listen<ThreadsChangedPayload>('threads-changed', (event) => handler(event.payload));
 export const onTasksChanged = (handler: (payload: { repoPath: string }) => void): Promise<UnlistenFn> =>

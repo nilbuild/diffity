@@ -795,6 +795,11 @@ export interface RepoThread {
   unassigned?: boolean;
 }
 
+export interface PrRefreshedPayload {
+  repoPath: string;
+  number: number;
+}
+
 export interface ThreadsChangedPayload {
   sessionId: string;
 }

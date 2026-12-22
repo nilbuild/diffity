@@ -205,6 +205,20 @@ pub struct PullResult {
     pub skipped: u32,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrRefresh {
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    pub view: String,
+    pub new_threads: u32,
+    pub updated_threads: u32,
+    pub has_new_commits: bool,
+    pub head_sha: String,
+    pub refreshed_seconds_ago: u64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedPr {

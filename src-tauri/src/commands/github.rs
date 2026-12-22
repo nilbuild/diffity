@@ -306,7 +306,7 @@ pub async fn push_review(
             }
         }
     }
-    emit_repo_threads_changed(&app, &state, &repo_path);
+    emit_repo_threads_changed(&app, &state.store, &repo_path);
     result
 }
 
@@ -319,7 +319,7 @@ pub async fn pull_review(
     pr_number: u64,
 ) -> Result<PullResult, AppError> {
     let result = state.github.pull_review(&repo_path, &session_id, pr_number).await;
-    emit_repo_threads_changed(&app, &state, &repo_path);
+    emit_repo_threads_changed(&app, &state.store, &repo_path);
     result
 }
 
@@ -343,8 +343,8 @@ pub async fn github_review_candidates(
     state.github.review_candidates(&repo_path, pr_number).await
 }
 
-fn emit_repo_threads_changed(app: &AppHandle, state: &AppState, repo_path: &str) {
-    let sessions = crate::github::db::list_repo_sessions(&state.store, repo_path).unwrap_or_default();
+pub(crate) fn emit_repo_threads_changed(app: &AppHandle, store: &crate::core::Store, repo_path: &str) {
+    let sessions = crate::github::db::list_repo_sessions(store, repo_path).unwrap_or_default();
     for (session_id, _) in sessions {
         emit_threads_changed(app, &session_id);
     }

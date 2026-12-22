@@ -127,6 +127,10 @@ impl AgentManager {
         self.bridge.set_hook(hook);
     }
 
+    pub fn on_refresh_pr(&self, refresher: bridge::PrRefresher) {
+        self.bridge.set_pr_refresher(refresher);
+    }
+
     /// `agent.<id>.path` settings (Settings → custom binary path) for the enabled agents.
     async fn custom_paths(&self) -> HashMap<String, String> {
         let store = self.store.clone();

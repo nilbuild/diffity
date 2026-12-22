@@ -6,6 +6,7 @@ import { queryClient } from '../lib/query-client';
 import { lastViewLocationFor } from '../lib/repo-locations';
 import { setSidebarCollapsed } from '../lib/ui-store';
 import { viewedPrNumber } from '../lib/pr-ref';
+import { markPrSynced } from '../features/pr/pr-checkout';
 
 function prOfQuery(search: string): number | null {
   return Number(new URLSearchParams(search).get('pr')) || null;
@@ -131,6 +132,16 @@ export function useRepoEvents(repoPath: string) {
         queryClient.invalidateQueries({ queryKey: ['repo-threads'] });
         queryClient.invalidateQueries({ queryKey: ['repo-info'] });
         queryClient.invalidateQueries({ queryKey: ['code-search', repoPath] });
+      })
+      .then(keep, () => undefined);
+    tauri
+      .onPrRefreshed((payload) => {
+        if (payload.repoPath !== repoPath) {
+          return;
+        }
+        markPrSynced(payload.repoPath, payload.number);
+        queryClient.invalidateQueries({ queryKey: ['viewed-pr', payload.number] });
+        queryClient.invalidateQueries({ queryKey: ['github-details'] });
       })
       .then(keep, () => undefined);
     tauri

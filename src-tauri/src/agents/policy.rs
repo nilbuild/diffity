@@ -17,7 +17,8 @@ pub const WRITE_TOOLS: &[&str] = &[
     "set_guide",
 ];
 
-pub const TERMINAL_TOOLS: &[&str] = &["set_review_summary"];
+pub const TERMINAL_TOOLS: &[&str] = &["set_review_summary", REFRESH_PR];
+pub const REFRESH_PR: &str = "refresh_pr";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionDecision {

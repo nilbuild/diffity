@@ -231,6 +231,21 @@ pub fn terminal() -> Vec<Tool> {
         false,
     ));
     tools.push(tool(
+        "refresh_pr",
+        "Fetch the latest GitHub comments for a pull request open in Diffity, and report whether it has new commits. \
+         Doesn't post anything or change the diff the user is viewing. Returns counts; call list_threads with the \
+         returned `view` as `ref` to read the comments. A pull request is fetched at most once every 30 seconds: \
+         `refreshedSecondsAgo` above 0 means you got the last answer again.",
+        json!({
+            "type": "object",
+            "properties": {
+                "path": { "type": "string", "description": PATH_ARG },
+                "ref": { "type": "string", "description": "The pull request's view, e.g. \"origin/main...refs/diffity/pr/12\". Omit it for the pull request of the checked-out branch, or the one the user last commented in." }
+            }
+        }),
+        false,
+    ));
+    tools.push(tool(
         OPEN_TOOL,
         "Open the repository's changes in the Diffity app so the user can review them, e.g. when you have finished a \
          change. Brings Diffity to the front.",
