@@ -49,6 +49,8 @@ struct DetectCache {
     agents: Vec<DetectedAgent>,
 }
 
+pub type ForkCheck = Arc<dyn Fn(String) -> crate::agents::backend::BoxFut<'static, bool> + Send + Sync>;
+
 pub struct AgentManager {
     store: Arc<Store>,
     data_dir: PathBuf,
@@ -56,6 +58,7 @@ pub struct AgentManager {
     backend: Arc<dyn ReviewBackend>,
     bridge: Arc<McpBridge>,
     broker: Arc<PermissionBroker>,
+    fork_check: std::sync::RwLock<Option<ForkCheck>>,
     detected: Mutex<Option<DetectCache>>,
     runtimes: std::sync::Mutex<HashMap<String, Slot>>,
     catalogs: Mutex<HashMap<String, ModelCatalog>>,
@@ -87,6 +90,7 @@ impl AgentManager {
             backend,
             bridge,
             broker: Arc::new(PermissionBroker::default()),
+            fork_check: std::sync::RwLock::new(None),
             detected: Mutex::new(None),
             runtimes: std::sync::Mutex::new(HashMap::new()),
             catalogs: Mutex::new(HashMap::new()),
@@ -125,6 +129,20 @@ impl AgentManager {
     /// Desktop registers a hook that emits `threads-changed { sessionId }` when MCP tool calls mutate threads.
     pub fn on_threads_changed(&self, hook: ThreadsChangedHook) {
         self.bridge.set_hook(hook);
+    }
+
+    pub fn on_fork_check(&self, check: ForkCheck) {
+        if let Ok(mut slot) = self.fork_check.write() {
+            *slot = Some(check);
+        }
+    }
+
+    async fn untrusted_checkout(&self, repo_path: &str) -> bool {
+        let check = self.fork_check.read().ok().and_then(|check| check.clone());
+        match check {
+            Some(check) => check(repo_path.to_string()).await.unwrap_or(true),
+            None => crate::github::service::untrusted_checkout(&self.store, repo_path).await,
+        }
     }
 
     pub fn on_refresh_pr(&self, refresher: bridge::PrRefresher) {
@@ -663,7 +681,7 @@ impl AgentManager {
         let kind = AgentKind::from_id(&rec.chat.agent_id);
         let (session_id, session_ref) = self.binding_session(&rec, &action).await?;
         let copy = self.review_copy(&rec, &session_ref).await;
-        let fork_checkout = copy.is_none() && crate::github::service::untrusted_checkout(&self.store, &rec.chat.repo_path).await;
+        let fork_checkout = copy.is_none() && self.untrusted_checkout(&rec.chat.repo_path).await;
         if kind == Some(AgentKind::Codex) && (fork_checkout || copy.as_ref().is_some_and(|c| c.fork)) {
             return Err(AppError::invalid(
                 "Codex can't work on code from a fork: it would load the fork's own .codex/config.toml, which can run commands on your computer. Use Claude, Gemini, OpenCode or Pi for this pull request.",

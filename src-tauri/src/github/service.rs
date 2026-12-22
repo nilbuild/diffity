@@ -25,6 +25,8 @@ struct FullThread {
 const MAX_MESSAGE_CHARS: usize = 4_000;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 
+const FORK_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+
 const DIFFITY_REPO: &str = "nilbuild/diffity";
 
 pub struct GithubService {
@@ -237,6 +239,31 @@ impl GithubService {
         data.repository
             .and_then(|r| r.pull_request)
             .ok_or_else(|| AppError::not_found(format!("PR #{number} not found in {}", slug.full_name())))
+    }
+
+    pub async fn untrusted_checkout(&self, repo_path: &str) -> bool {
+        match checkout_origin(&self.store, repo_path).await {
+            CheckoutOrigin::Trusted => false,
+            CheckoutOrigin::Fork => true,
+            CheckoutOrigin::UnknownPr(number) => {
+                let looked_up = tokio::time::timeout(FORK_LOOKUP_TIMEOUT, self.look_up_fork(repo_path, number)).await;
+                looked_up.ok().and_then(|fork| fork.ok()).unwrap_or(true)
+            }
+            CheckoutOrigin::ForeignUrl(url) => {
+                let status = tokio::time::timeout(FORK_LOOKUP_TIMEOUT, self.auth_status()).await;
+                let login = status.ok().and_then(|status| status.ok()).and_then(|status| status.login);
+                let owner = remote::parse_remote_url(&url).map(|slug| slug.owner);
+                !matches!((login, owner), (Some(login), Some(owner)) if login.eq_ignore_ascii_case(&owner))
+            }
+        }
+    }
+
+    async fn look_up_fork(&self, repo_path: &str, number: u64) -> Result<bool> {
+        let slug = self.pr_slug(repo_path).await?;
+        let token = self.require_token().await?;
+        let pr = self.fetch_pr(&token, &slug, number).await?;
+        self.remember_fork(repo_path, number, &pr);
+        Ok(pr.is_cross_repository.unwrap_or(true))
     }
 
     async fn fetch_pr_files(&self, token: &str, slug: &RepoSlug, number: u64) -> Result<HashSet<String>> {
@@ -1593,24 +1620,50 @@ pub fn pr_fork_key(repo_path: &str, number: u64) -> String {
     format!("pr.fork:{repo_path}#{number}")
 }
 
-pub async fn untrusted_checkout(store: &Store, repo_path: &str) -> bool {
+#[derive(Debug, PartialEq, Eq)]
+enum CheckoutOrigin {
+    Trusted,
+    Fork,
+    UnknownPr(u64),
+    ForeignUrl(String),
+}
+
+async fn checkout_origin(store: &Store, repo_path: &str) -> CheckoutOrigin {
+    let known = |fork: bool| if fork { CheckoutOrigin::Fork } else { CheckoutOrigin::Trusted };
     if let Ok(Some(fork)) = crate::core::task::pr_fork_at(store, repo_path) {
-        return fork;
+        return known(fork);
     }
     let Ok(Some(branch)) = gitcli::current_branch(repo_path).await else {
-        return false;
+        return CheckoutOrigin::Trusted;
     };
-    let Some(number) = linked_pr_number(repo_path, &branch).await else {
-        return false;
-    };
-    match store.get_setting(&pr_fork_key(repo_path, number)).ok().flatten().as_deref() {
-        Some(flag) => flag == "1",
-        None => {
-            let key = format!("branch.{branch}.remote");
-            let remote = gitcli::run(repo_path, &["config", "--get", &key]).await.ok().filter(|out| out.ok).map(|out| out.output.trim().to_string());
-            remote.as_deref() != Some("origin")
-        }
+    if let Some(number) = linked_pr_number(repo_path, &branch).await {
+        return match store.get_setting(&pr_fork_key(repo_path, number)).ok().flatten() {
+            Some(flag) => known(flag == "1"),
+            None => CheckoutOrigin::UnknownPr(number),
+        };
     }
+    let config = |args: Vec<String>| async move {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        gitcli::run(repo_path, &args).await.ok().filter(|out| out.ok).map(|out| out.output.trim().to_string()).unwrap_or_default()
+    };
+    let remote = config(vec!["config".into(), "--get".into(), format!("branch.{branch}.remote")]).await;
+    let names = config(vec!["remote".into()]).await;
+    if remote.is_empty() || remote == "." || names.lines().any(|name| name == remote) {
+        return CheckoutOrigin::Trusted;
+    }
+    let slug = remote::parse_remote_url(&remote);
+    let urls = config(vec!["config".into(), "--get-regexp".into(), r"^remote\..*\.url$".into()]).await;
+    let own = urls.lines().filter_map(|line| line.split_once(' ')).any(|(_, url)| {
+        url == remote || slug.as_ref().is_some_and(|slug| remote::parse_remote_url(url).is_some_and(|other| other.matches(slug)))
+    });
+    if own {
+        return CheckoutOrigin::Trusted;
+    }
+    CheckoutOrigin::ForeignUrl(remote)
+}
+
+pub async fn untrusted_checkout(store: &Store, repo_path: &str) -> bool {
+    checkout_origin(store, repo_path).await != CheckoutOrigin::Trusted
 }
 
 fn pr_view_key(repo_path: &str, number: u64) -> String {
@@ -1894,5 +1947,37 @@ mod thread_sync_tests {
         assert_eq!(github.recent_refresh(&key).unwrap().unwrap().refreshed_seconds_ago, 5);
         lock(&github.refreshes).unwrap().insert(key.clone(), (ago(31), refresh));
         assert!(github.recent_refresh(&key).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn tells_whose_code_is_checked_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().to_str().unwrap().to_string();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git").current_dir(dir.path()).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "feature"]);
+        git(&["remote", "add", "origin", "git@github.com:me/r.git"]);
+        let store = Store::open_in_memory().unwrap();
+        let origin = || checkout_origin(&store, &repo);
+        let set = |key: &str, value: &str| git(&["config", key, value]);
+
+        assert_eq!(origin().await, CheckoutOrigin::Trusted);
+        set("branch.feature.remote", "origin");
+        assert_eq!(origin().await, CheckoutOrigin::Trusted);
+        set("branch.feature.remote", "https://github.com/me/r.git");
+        assert_eq!(origin().await, CheckoutOrigin::Trusted);
+        set("branch.feature.remote", "git@github.com:someone/r.git");
+        assert_eq!(origin().await, CheckoutOrigin::ForeignUrl("git@github.com:someone/r.git".into()));
+
+        set("branch.feature.remote", "origin");
+        set("branch.feature.merge", "refs/pull/7/head");
+        assert_eq!(origin().await, CheckoutOrigin::UnknownPr(7));
+        assert!(untrusted_checkout(&store, &repo).await);
+        store.set_setting(&pr_fork_key(&repo, 7), "0").unwrap();
+        assert_eq!(origin().await, CheckoutOrigin::Trusted);
+        store.set_setting(&pr_fork_key(&repo, 7), "1").unwrap();
+        assert_eq!(origin().await, CheckoutOrigin::Fork);
     }
 }

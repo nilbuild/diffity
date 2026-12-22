@@ -84,6 +84,11 @@ fn init_state(app: &tauri::App) -> anyhow::Result<AppState> {
             Ok(serde_json::json!(refresh))
         })
     }));
+    let fork_github = github.clone();
+    agents.on_fork_check(Arc::new(move |repo_path| {
+        let github = fork_github.clone();
+        Box::pin(async move { Ok(github.untrusted_checkout(&repo_path).await) })
+    }));
     let bridge_agents = agents.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = bridge_agents.start_bridge().await {
