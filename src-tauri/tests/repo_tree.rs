@@ -257,6 +257,50 @@ fn watcher_skips_ignored_changes() {
 }
 
 #[test]
+fn watcher_sees_git_changes_of_a_linked_worktree() {
+    use std::sync::mpsc;
+    use std::sync::Arc;
+    use std::time::Duration;
+    let repo = Repo::with_commit();
+    let parent = tempfile::tempdir().unwrap();
+    let parent = parent.path().canonicalize().unwrap();
+    let (tree, sibling) = (parent.join("tree"), parent.join("sibling"));
+    repo.git(&["worktree", "add", "-q", "-b", "tree", tree.to_str().unwrap()]);
+    repo.git(&["worktree", "add", "-q", "-b", "sibling", sibling.to_str().unwrap()]);
+    let registry = diffity_desktop_lib::core::watch::WatcherRegistry::new();
+    let (tx, rx) = mpsc::channel::<()>();
+    let tx = std::sync::Mutex::new(tx);
+    let key = tree.to_string_lossy().into_owned();
+    let cb: diffity_desktop_lib::core::watch::ChangeCallback = Arc::new(move |_: &str| {
+        let _ = tx.lock().unwrap().send(());
+    });
+    registry.watch(&key, cb).unwrap();
+    let settle = || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while rx.recv_timeout(Duration::from_secs(1)).is_ok() {
+            assert!(std::time::Instant::now() < deadline, "watcher never went quiet");
+        }
+    };
+
+    settle();
+    common::git(&tree, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    rx.recv_timeout(Duration::from_secs(5)).expect("a fetched ref");
+
+    settle();
+    common::git(&tree, &["commit", "-q", "--allow-empty", "-m", "empty"]);
+    rx.recv_timeout(Duration::from_secs(5)).expect("a commit");
+
+    settle();
+    common::git(&tree, &["checkout", "-q", "--detach"]);
+    rx.recv_timeout(Duration::from_secs(5)).expect("a new HEAD");
+
+    settle();
+    common::git(&sibling, &["checkout", "-q", "--detach"]);
+    assert!(rx.recv_timeout(Duration::from_millis(1500)).is_err(), "another worktree's HEAD fired");
+    registry.unwatch(&key).unwrap();
+}
+
+#[test]
 fn watcher_survives_out_of_order_unwatch() {
     use std::sync::Arc;
     let repo = Repo::with_commit();

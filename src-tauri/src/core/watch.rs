@@ -39,6 +39,39 @@ pub fn is_relevant(root: &Path, matcher: &Gitignore, path: &Path) -> bool {
     !matcher.matched_path_or_any_parents(rel, is_dir).is_ignore()
 }
 
+#[derive(Clone)]
+struct GitDirs {
+    own: PathBuf,
+    common: PathBuf,
+}
+
+impl GitDirs {
+    fn outside(root: &Path) -> Option<GitDirs> {
+        let link = std::fs::read_to_string(root.join(".git")).ok()?;
+        let own = root.join(link.strip_prefix("gitdir:")?.trim()).canonicalize().ok()?;
+        let common = std::fs::read_to_string(own.join("commondir"))
+            .ok()
+            .and_then(|dir| own.join(dir.trim()).canonicalize().ok())
+            .unwrap_or_else(|| own.clone());
+        Some(GitDirs { own, common })
+    }
+
+    fn is_relevant(&self, path: &Path) -> bool {
+        path == self.own.join("HEAD")
+            || path == self.own.join("index")
+            || path == self.common.join("packed-refs")
+            || path.starts_with(self.common.join("refs"))
+    }
+
+    fn watch(&self, watcher: &mut RecommendedWatcher) -> notify::Result<()> {
+        watcher.watch(&self.own, RecursiveMode::NonRecursive)?;
+        if self.common != self.own {
+            watcher.watch(&self.common, RecursiveMode::NonRecursive)?;
+        }
+        watcher.watch(&self.common.join("refs"), RecursiveMode::Recursive)
+    }
+}
+
 #[derive(Default)]
 struct Pending {
     since: Option<Instant>,
@@ -198,6 +231,8 @@ fn start(root: &Path, repo_path: &str, on_change: ChangeCallback) -> Result<Entr
     let ignore_files = [root.join(".gitignore"), root.join(".git").join("info").join("exclude")];
     let handler_root = root.to_path_buf();
     let handler_signal = signal.clone();
+    let git_dirs = GitDirs::outside(root);
+    let handler_git_dirs = git_dirs.clone();
     let handler = move |res: notify::Result<Event>| {
         let Ok(event) = res else {
             return;
@@ -223,7 +258,8 @@ fn start(root: &Path, repo_path: &str, on_change: ChangeCallback) -> Result<Entr
             if p.starts_with(&handler_root) {
                 return is_relevant(&handler_root, &m, p);
             }
-            is_relevant(&handler_root, &m, &normalize(p))
+            let p = normalize(p);
+            handler_git_dirs.as_ref().is_some_and(|dirs| dirs.is_relevant(&p)) || is_relevant(&handler_root, &m, &p)
         });
         drop(m);
         if relevant {
@@ -235,6 +271,11 @@ fn start(root: &Path, repo_path: &str, on_change: ChangeCallback) -> Result<Entr
     watcher
         .watch(root, RecursiveMode::Recursive)
         .map_err(|e| AppError::io(format!("failed to watch {repo_path}: {e}")))?;
+    if let Some(dirs) = &git_dirs {
+        if let Err(e) = dirs.watch(&mut watcher) {
+            tracing::warn!("could not watch the git folder of {repo_path}: {e}");
+        }
+    }
     let key = repo_path.to_string();
     let thread_signal = signal.clone();
     thread::Builder::new()
