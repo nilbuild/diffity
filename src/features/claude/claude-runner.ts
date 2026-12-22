@@ -141,6 +141,7 @@ export interface ClaudePermission {
   title: string;
   options: PermissionOption[];
   diff: PermissionDiff | null;
+  tool: string | null;
 }
 
 interface ClaudeState {
@@ -914,6 +915,7 @@ async function execute(run: ClaudeRun) {
           title: event.title,
           options: event.options,
           diff: event.diff ?? null,
+          tool: event.tool ?? null,
         };
         useClaude.setState((state) => ({ permissions: [...state.permissions, permission] }));
         return;

@@ -129,7 +129,8 @@ export function ClaudeApprovalModal() {
   }
 
   const diff = permission.diff;
-  const verb = diff ? (diff.oldText === null ? 'create' : 'edit') : 'run';
+  const verb = diff ? (diff.oldText === null ? 'create' : 'edit') : permission.tool ? 'use' : 'run';
+  const subject = diff ? 'a file' : permission.tool ? 'a tool' : 'a command';
   const target = diff ? relativePath(diff.path, permission.repoPath) : permission.title;
   const askingTask = taskForPath(tasks, permission.repoPath);
   const otherProject = permission.repoPath !== repoPath ? askingTask?.title ?? permission.repoPath.split('/').filter(Boolean).pop() : null;
@@ -140,7 +141,7 @@ export function ClaudeApprovalModal() {
         <div className="flex items-start gap-2.5 px-4 pt-4 pb-3">
           <SparkleIcon className="w-4 h-4 mt-0.5 text-claude shrink-0" />
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-text">{name} wants to {verb} {diff ? 'a file' : 'a command'}{otherProject && ` in ${otherProject}`}</h3>
+            <h3 className="text-sm font-semibold text-text">{name} wants to {verb} {subject}{otherProject && ` in ${otherProject}`}</h3>
             <p className="text-xs text-text-muted font-mono break-all mt-0.5">{target}</p>
           </div>
         </div>
@@ -175,6 +176,16 @@ export function ClaudeApprovalModal() {
           >
             Allow once
           </button>
+          {permission.tool && (
+            <button
+              onClick={() => allow(true)}
+              disabled={!allowOnce}
+              className={buttonOutline}
+              title={`Approve every ${permission.tool} call in this run, whatever it is given. Other tools still ask.`}
+            >
+              Allow tool for this run
+            </button>
+          )}
           {isEdit && (
             <button
               onClick={() => allow(true)}

@@ -27,6 +27,13 @@ export default function (pi: any) {
     if (prompt(context).includes("SLOW")) {
       return fauxAssistantMessage("word ".repeat(4000));
     }
+    if (prompt(context).includes("EXTENSION")) {
+      return fauxAssistantMessage([
+        fauxToolCall("lookup", { query: "one" }),
+        fauxToolCall("lookup", { query: "two" }),
+        fauxToolCall("todo", { query: "three" }),
+      ], { stopReason: "toolUse" });
+    }
     if (prompt(context).includes("REVIEW")) {
       return fauxAssistantMessage([
         fauxText("Reviewing."),
@@ -42,8 +49,19 @@ export default function (pi: any) {
   };
   faux.setResponses([first, fauxAssistantMessage("Done.")]);
   pi.registerProvider(faux.provider);
+  for (const name of ["lookup", "todo"]) {
+    pi.registerTool({
+      name,
+      label: name,
+      description: name,
+      parameters: { type: "object", properties: { query: { type: "string" } } },
+      execute: async (_id: string, params: any) => ({ content: [{ type: "text", text: `${name} ${params.query}` }], details: {} }),
+    });
+  }
 }
 "#;
+
+static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct Setup {
     _home: tempfile::TempDir,
@@ -119,6 +137,7 @@ async fn pi_reviews_without_changing_anything_then_edits_with_approval() {
     let Some(pi) = pi_bin() else {
         return;
     };
+    let _env = ENV.lock().await;
     let s = setup(&pi);
 
     let agents = s.manager.list_agents(true).await.unwrap();
@@ -225,4 +244,49 @@ async fn pi_reviews_without_changing_anything_then_edits_with_approval() {
 
 fn model_faux() -> RunModel {
     RunModel { model: Some("faux/faux-1".into()), effort: None }
+}
+
+async fn extension_prompts(s: &Setup, mode: AgentMode, for_run: bool) -> Vec<String> {
+    let id = chat(s, mode).await;
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let answers = s.manager.clone();
+    tokio::spawn(async move {
+        while let Some(request_id) = rx.recv().await {
+            answers.respond_permission(&request_id, Some("allow".into()), for_run, false).await.unwrap();
+        }
+    });
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let model = RunModel { model: Some("faux/faux-1".into()), effort: None };
+    s.manager
+        .send_prompt(&id, "EXTENSION tools".into(), vec![], None, vec![], AgentAction::Chat, model, vec![], Box::new(move |e| {
+            if let AgentEvent::PermissionRequest { request_id, title, .. } = &e {
+                seen.lock().unwrap().push(title.clone());
+                let _ = tx.send(request_id.clone());
+            }
+        }))
+        .await
+        .unwrap();
+    let asked = asked.lock().unwrap().clone();
+    asked
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn extension_tools_ask_only_on_code_from_a_fork() {
+    let Some(pi) = pi_bin() else {
+        return;
+    };
+    let _env = ENV.lock().await;
+    let s = setup(&pi);
+    let (one, two, three) = (r#"lookup {"query":"one"}"#, r#"lookup {"query":"two"}"#, r#"todo {"query":"three"}"#);
+    assert!(extension_prompts(&s, AgentMode::Resolve, false).await.is_empty());
+    assert!(extension_prompts(&s, AgentMode::Review, false).await.is_empty());
+
+    let key = format!("pr.fork:{}#7", s.repo.path.to_string_lossy());
+    s.repo.git(&["config", "branch.main.diffityPr", "7"]);
+    s.store.set_setting(&key, "0").unwrap();
+    assert!(extension_prompts(&s, AgentMode::Resolve, false).await.is_empty());
+    s.store.set_setting(&key, "1").unwrap();
+    assert_eq!(extension_prompts(&s, AgentMode::Resolve, false).await, [one, two, three]);
+    assert_eq!(extension_prompts(&s, AgentMode::Resolve, true).await, [one, three]);
 }

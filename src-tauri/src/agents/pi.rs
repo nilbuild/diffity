@@ -500,7 +500,7 @@ impl Shared {
                 let title = request["title"].as_str().unwrap_or("Allow?");
                 let message = request["message"].as_str().unwrap_or_default();
                 let title = if message.is_empty() { title.to_string() } else { format!("{title} {message}") };
-                shared.ask_user(title, None, "other", false, Vec::new()).await
+                shared.ask_user(title, None, "other", false, Vec::new(), None).await
             };
             shared.rpc.send(json!({ "type": "extension_ui_response", "id": id, "confirmed": confirmed }));
         });
@@ -541,11 +541,17 @@ impl Shared {
                 false
             }
             Verdict::Allow => true,
-            Verdict::Ask => self.ask_user(ask_title(name, &view, input), diff, view.kind, is_edit, paths).await,
+            Verdict::Ask => {
+                let tool = (view.kind == "other").then(|| name.to_string());
+                if self.state.tool_approved(tool.as_deref()) {
+                    return true;
+                }
+                self.ask_user(ask_title(name, &view, input), diff, view.kind, is_edit, paths, tool).await
+            }
         }
     }
 
-    async fn ask_user(&self, title: String, diff: Option<PermissionDiff>, kind: &str, is_edit: bool, paths: Vec<PathBuf>) -> bool {
+    async fn ask_user(&self, title: String, diff: Option<PermissionDiff>, kind: &str, is_edit: bool, paths: Vec<PathBuf>, tool: Option<String>) -> bool {
         if policy::permission_decision(self.state.mode, self.state.run(), kind) == policy::PermissionDecision::AutoDeny {
             return false;
         }
@@ -557,10 +563,14 @@ impl Shared {
             title,
             options: run_state::allow_reject_options(),
             diff,
+            tool: tool.clone(),
         });
         let answer = rx.await.unwrap_or_default();
         let allowed = answer.option.as_deref() == Some("allow");
         self.state.settle(&request_id, allowed, &answer, is_edit, paths);
+        if allowed {
+            self.state.approve_tool(tool.as_deref(), &answer);
+        }
         allowed
     }
 }

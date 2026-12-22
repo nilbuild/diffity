@@ -271,6 +271,8 @@ pub enum AgentEvent {
         options: Vec<PermissionOption>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         diff: Option<PermissionDiff>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool: Option<String>,
     },
     Done {
         stop_reason: String,
@@ -332,6 +334,7 @@ mod tests {
             title: "t".into(),
             options: vec![],
             diff: None,
+            tool: None,
         };
         assert_eq!(
             serde_json::to_string(&ev).unwrap(),

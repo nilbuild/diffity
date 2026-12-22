@@ -229,6 +229,12 @@ async fn handle_permission(
         }
         Verdict::Ask => {}
     }
+    let tool = if is_edit { None } else { run_state::mcp_tool(&kind, title.as_deref()) };
+    if shared.state.tool_approved(tool.as_deref()) {
+        if let Some(allow) = pick_option(&req, "allow_once", "allow") {
+            return responder.respond(permission_response(Some(allow)));
+        }
+    }
     let options: Vec<(String, String)> = req
         .options
         .iter()
@@ -247,6 +253,7 @@ async fn handle_permission(
             })
             .collect(),
         diff,
+        tool: tool.clone(),
     });
     let shared = shared.clone();
     cx.spawn(async move {
@@ -257,6 +264,9 @@ async fn handle_permission(
             .and_then(|id| options.iter().find(|(oid, _)| oid == id))
             .is_some_and(|(_, kind)| kind.starts_with("allow"));
         shared.state.settle(&request_id, allowed, &answer, is_edit, write_paths);
+        if allowed {
+            shared.state.approve_tool(tool.as_deref(), &answer);
+        }
         responder.respond(permission_response(answer.option))
     })
 }
@@ -331,6 +341,7 @@ async fn handle_write(
             old_text,
             new_text: req.content.clone(),
         }),
+        tool: None,
     });
     let shared = shared.clone();
     cx.spawn(async move {

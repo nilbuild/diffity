@@ -90,6 +90,7 @@ pub struct Ask {
     pub title: String,
     pub options: Vec<PermissionOption>,
     pub diff: Option<PermissionDiff>,
+    pub tool: Option<String>,
 }
 
 pub fn merge_event(events: &mut Vec<AgentEvent>, ev: AgentEvent) {
@@ -121,6 +122,7 @@ pub struct RunState {
     pub edit_rejected: Arc<AtomicBool>,
     run: Mutex<RunPermissions>,
     run_approved: AtomicBool,
+    approved_tools: Mutex<HashSet<String>>,
 }
 
 impl RunState {
@@ -140,6 +142,7 @@ impl RunState {
                 RunPermissions::ReadOnly
             }),
             run_approved: AtomicBool::new(false),
+            approved_tools: Mutex::new(HashSet::new()),
         }
     }
 
@@ -176,6 +179,9 @@ impl RunState {
         }
         self.edit_rejected.store(false, Ordering::SeqCst);
         self.run_approved.store(false, Ordering::SeqCst);
+        if let Ok(mut tools) = self.approved_tools.lock() {
+            tools.clear();
+        }
         if let Ok(mut current) = self.run.lock() {
             *current = if policy::can_write_files(self.mode) || run == RunPermissions::ReadOnlyQuiet {
                 run
@@ -289,8 +295,25 @@ impl RunState {
             title: ask.title,
             options: ask.options,
             diff: ask.diff,
+            tool: ask.tool,
         });
         (request_id, rx)
+    }
+
+    pub fn tool_approved(&self, tool: Option<&str>) -> bool {
+        let Some(tool) = tool else {
+            return false;
+        };
+        self.approved_tools.lock().is_ok_and(|tools| tools.contains(tool))
+    }
+
+    pub fn approve_tool(&self, tool: Option<&str>, answer: &Choice) {
+        let Some(tool) = tool.filter(|_| answer.for_run) else {
+            return;
+        };
+        if let Ok(mut tools) = self.approved_tools.lock() {
+            tools.insert(tool.to_string());
+        }
     }
 
     /// Records the user's answer to a request from `ask`.
@@ -348,6 +371,12 @@ pub fn is_own_tool(title: Option<&str>) -> bool {
     };
     let name = rest.split(|c: char| c.is_whitespace() || c == '(').next().unwrap_or_default();
     policy::READ_TOOLS.iter().chain(policy::WRITE_TOOLS).any(|t| *t == name)
+}
+
+pub fn mcp_tool(kind: &str, title: Option<&str>) -> Option<String> {
+    let title = title?;
+    let bare = title.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
+    (kind == "other" && bare && title.starts_with("mcp__")).then(|| title.to_string())
 }
 
 #[cfg(test)]
@@ -408,6 +437,33 @@ mod tests {
         assert_eq!(s.verdict("edit", true, &[]), Verdict::Allow);
         assert!(s.take_approved_write(Path::new("/repo/a")));
         s.end_turn();
+    }
+
+    #[test]
+    fn allowing_a_tool_covers_only_that_tool_and_run() {
+        let s = state(AgentMode::Resolve);
+        let sink: EventSink = Arc::new(|_| {});
+        let for_run = Choice { for_run: true, ..Choice::default() };
+        s.begin_turn(RunPermissions::Untrusted, sink.clone()).unwrap();
+        s.approve_tool(Some("lookup"), &Choice::default());
+        assert!(!s.tool_approved(Some("lookup")), "allowing once covers one call");
+        s.approve_tool(Some("lookup"), &for_run);
+        s.approve_tool(None, &for_run);
+        assert!(s.tool_approved(Some("lookup")));
+        assert!(!s.tool_approved(Some("todo")) && !s.tool_approved(None));
+        assert_eq!(s.verdict("execute", false, &[]), Verdict::Deny);
+        s.end_turn();
+        s.begin_turn(RunPermissions::Untrusted, sink).unwrap();
+        assert!(!s.tool_approved(Some("lookup")));
+    }
+
+    #[test]
+    fn mcp_tools_are_named_only_by_a_bare_name() {
+        assert_eq!(mcp_tool("other", Some("mcp__github__get_issue")).as_deref(), Some("mcp__github__get_issue"));
+        assert_eq!(mcp_tool("execute", Some("mcp__github__get_issue")), None);
+        assert_eq!(mcp_tool("other", Some("mcp__a__b; rm -rf .")), None);
+        assert_eq!(mcp_tool("other", Some("Switch mode")), None);
+        assert_eq!(mcp_tool("other", None), None);
     }
 
     #[test]

@@ -596,7 +596,7 @@ export type AgentEvent =
   | { type: 'toolCall'; id: string; title: string; kind: string; status: string; locations: string[] }
   | { type: 'toolCallUpdate'; id: string; status: string; title?: string; kind?: string; locations?: string[] }
   | { type: 'plan'; entries: PlanEntry[] }
-  | { type: 'permissionRequest'; requestId: string; title: string; options: PermissionOption[]; diff?: PermissionDiff }
+  | { type: 'permissionRequest'; requestId: string; title: string; options: PermissionOption[]; diff?: PermissionDiff; tool?: string }
   | { type: 'done'; stopReason: string }
   | { type: 'error'; code?: string; message: string }
   /** Another turn holds the project's working tree (from another window); this one starts after it. */
