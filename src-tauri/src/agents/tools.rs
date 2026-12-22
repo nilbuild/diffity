@@ -15,7 +15,7 @@ use crate::core::{AppError, Result};
 
 use crate::agents::backend::ReviewBackend;
 use crate::agents::patch;
-use crate::agents::types::AgentMode;
+use crate::agents::types::{AgentEvent, AgentMode, Chat, ChatMessage, ChatMessageContent, ChatRole};
 
 #[derive(Debug, Clone)]
 pub struct Binding {
@@ -71,7 +71,7 @@ Do not retry the edit and do not call `resolve`. Use `reply` on the thread to ex
 const MAX_SUMMARY_CHARS: usize = 60_000;
 
 pub fn is_mutating(tool: &str) -> bool {
-    crate::agents::policy::WRITE_TOOLS.contains(&tool) || crate::agents::policy::TERMINAL_TOOLS.contains(&tool)
+    crate::agents::policy::WRITE_TOOLS.contains(&tool) || tool == "set_review_summary"
 }
 
 #[derive(Deserialize, Default)]
@@ -790,6 +790,129 @@ async fn set_guide(backend: &dyn ReviewBackend, b: &Binding, a: GuideArgs) -> Re
     Ok(json!({ "saved": true, "chapters": chapters, "filesAddedToEverythingElse": leftover }))
 }
 
+const MAX_CHATS: usize = 30;
+const MAX_CHAT_CHARS: usize = 40_000;
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct ChatArgs {
+    #[serde(rename = "ref")]
+    r#ref: Option<String>,
+    chat_id: String,
+    before: Option<String>,
+    steps: bool,
+}
+
+fn chat_json(chat: &Chat) -> Value {
+    json!({
+        "id": chat.id,
+        "title": chat.title,
+        "agent": chat.agent_id,
+        "mode": chat.mode,
+        "ref": chat.r#ref,
+        "createdAt": chat.created_at,
+        "updatedAt": chat.updated_at,
+    })
+}
+
+async fn list_chats(backend: &dyn ReviewBackend, b: &Binding, a: ChatArgs) -> Result<Value> {
+    let view = a.r#ref.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    let chats = backend.chats(&b.repo_path, view).await?;
+    Ok(json!({
+        "chats": chats.iter().take(MAX_CHATS).map(chat_json).collect::<Vec<_>>(),
+        "olderChatsLeftOut": chats.len().saturating_sub(MAX_CHATS),
+    }))
+}
+
+fn agent_text(events: &[AgentEvent]) -> String {
+    let mut text = String::new();
+    let mut last: Option<&str> = None;
+    for event in events {
+        match event {
+            AgentEvent::Text { message_id, delta } => {
+                if last.is_some_and(|id| id != message_id) {
+                    text.push_str("\n\n");
+                }
+                last = Some(message_id);
+                text.push_str(delta);
+            }
+            AgentEvent::Error { message, .. } => {
+                text.push_str(&format!("\n\n[stopped with an error: {message}]"));
+            }
+            _ => {}
+        }
+    }
+    text.trim().to_string()
+}
+
+fn agent_steps(events: &[AgentEvent]) -> Vec<String> {
+    let mut steps: Vec<(&str, &str)> = Vec::new();
+    for event in events {
+        match event {
+            AgentEvent::ToolCall { id, title, .. } => steps.push((id, title)),
+            AgentEvent::ToolCallUpdate { id, title: Some(title), .. } => {
+                if let Some(step) = steps.iter_mut().find(|(known, _)| known == id) {
+                    step.1 = title;
+                }
+            }
+            _ => {}
+        }
+    }
+    steps.into_iter().map(|(_, title)| title.to_string()).collect()
+}
+
+fn message_json(message: &ChatMessage, with_steps: bool) -> Value {
+    let text = match &message.content {
+        ChatMessageContent::User(user) => user.text.trim().to_string(),
+        ChatMessageContent::Agent(events) => agent_text(events),
+    };
+    let text = match text.char_indices().nth(MAX_CHAT_CHARS) {
+        Some((end, _)) => format!("{}… (cut)", &text[..end]),
+        None => text,
+    };
+    let mut out = json!({ "id": message.id, "role": message.role, "text": text, "createdAt": message.created_at });
+    if let (true, ChatMessageContent::Agent(events)) = (with_steps, &message.content) {
+        out["steps"] = json!(agent_steps(events));
+    }
+    out
+}
+
+async fn get_chat(backend: &dyn ReviewBackend, b: &Binding, a: ChatArgs) -> Result<Value> {
+    let wanted = a.chat_id.trim();
+    if wanted.is_empty() {
+        return Err(AppError::invalid("chatId is required; call list_chats for the ids"));
+    }
+    let chats = backend.chats(&b.repo_path, None).await?;
+    let Some(chat) = chats.iter().find(|c| c.id == wanted) else {
+        return Err(AppError::not_found(format!("no chat `{wanted}` in this repository; call list_chats for the ids")));
+    };
+    let mut messages = backend.chat_messages(&chat.id).await?;
+    let unanswered = messages.last().is_some_and(|m| m.role == ChatRole::User);
+    if let Some(before) = a.before.as_deref() {
+        let Some(at) = messages.iter().position(|m| m.id == before) else {
+            return Err(AppError::invalid(format!("no message `{before}` in this chat")));
+        };
+        messages.truncate(at);
+    }
+    let mut shown = Vec::new();
+    let mut size = 0;
+    for message in messages.iter().rev() {
+        let value = message_json(message, a.steps);
+        size += value.to_string().chars().count();
+        if size > MAX_CHAT_CHARS && !shown.is_empty() {
+            break;
+        }
+        shown.push(value);
+    }
+    shown.reverse();
+    Ok(json!({
+        "chat": chat_json(chat),
+        "olderMessagesLeftOut": messages.len() - shown.len(),
+        "messages": shown,
+        "unanswered": unanswered,
+    }))
+}
+
 async fn set_review_summary(backend: &dyn ReviewBackend, b: &Binding, a: GeneralArgs) -> Result<Value> {
     let body = a.body.trim();
     if body.is_empty() {
@@ -941,6 +1064,8 @@ pub async fn call(
         }
         "add_comment" => add_comment(backend, b, args(raw)?).await,
         "set_guide" => set_guide(backend, b, args(raw)?).await,
+        "list_chats" => list_chats(backend, b, args(raw)?).await,
+        "get_chat" => get_chat(backend, b, args(raw)?).await,
         "set_review_summary" => set_review_summary(backend, b, args(raw)?).await,
         "add_general_comment" => {
             let a: GeneralArgs = args(raw)?;
@@ -1432,6 +1557,51 @@ mod tests {
         call(&backend, &b, "reply", json!({ "threadId": t.id, "body": "yes" })).await.unwrap();
         let listed = call(&backend, &b, "list_threads", args).await.unwrap();
         assert!(listed["threads"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn chats_are_read_per_repo_without_tool_steps() {
+        use crate::agents::chats;
+        use crate::agents::types::{ChatKind, UserMessageContent};
+        let (store, backend, b) = setup();
+        chats::init(&store).unwrap();
+        let add = |repo: &str, title: &str| chats::insert(&store, repo, "claude", AgentMode::Ask, ChatKind::Conversation, title, &b.session_id).unwrap();
+        let (mine, other) = (add("/repo", "Mine"), add("/other", "Other"));
+        let user = |text: &str| ChatMessageContent::User(UserMessageContent { text: text.into(), context: vec![], model: None, sent_as: None });
+        let text = |id: &str, delta: &str| AgentEvent::Text { message_id: id.into(), delta: delta.into() };
+        let events = vec![
+            AgentEvent::Thought { delta: "private".into() },
+            text("1", "Look"),
+            text("1", "ing"),
+            AgentEvent::ToolCall { id: "t".into(), title: "Read".into(), kind: "read".into(), status: "pending".into(), locations: vec![] },
+            AgentEvent::ToolCallUpdate { id: "t".into(), status: "completed".into(), title: Some("Read a.rs".into()), kind: None, locations: None },
+            text("2", "Fine"),
+        ];
+        chats::add_message(&store, &mine.id, ChatRole::User, &user("ok?")).unwrap();
+        chats::add_message(&store, &mine.id, ChatRole::Agent, &ChatMessageContent::Agent(events)).unwrap();
+
+        let listed = call(&backend, &b, "list_chats", json!({})).await.unwrap();
+        assert_eq!(listed["chats"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["chats"][0]["id"], mine.id);
+        assert!(call(&backend, &b, "get_chat", json!({ "chatId": other.id })).await.is_err());
+
+        let read = call(&backend, &b, "get_chat", json!({ "chatId": mine.id })).await.unwrap();
+        assert_eq!(read["messages"][0]["text"], "ok?");
+        assert_eq!(read["messages"][1]["text"], "Looking\n\nFine");
+        assert!(read["messages"][1].get("steps").is_none());
+        assert!(!read.to_string().contains("private"));
+        assert_eq!(read["unanswered"], false);
+        let read = call(&backend, &b, "get_chat", json!({ "chatId": mine.id, "steps": true })).await.unwrap();
+        assert_eq!(read["messages"][1]["steps"], json!(["Read a.rs"]));
+
+        chats::add_message(&store, &mine.id, ChatRole::User, &user(&"é".repeat(MAX_CHAT_CHARS + 1))).unwrap();
+        let read = call(&backend, &b, "get_chat", json!({ "chatId": mine.id })).await.unwrap();
+        assert_eq!((read["messages"].as_array().unwrap().len(), &read["olderMessagesLeftOut"]), (1, &json!(2)));
+        assert_eq!(read["unanswered"], true);
+        let before = read["messages"][0]["id"].clone();
+        let read = call(&backend, &b, "get_chat", json!({ "chatId": mine.id, "before": before })).await.unwrap();
+        assert_eq!(read["messages"].as_array().unwrap().len(), 2);
+        assert!(!is_mutating("get_chat") && !is_mutating("list_chats") && is_mutating("set_review_summary"));
     }
 
     #[tokio::test]

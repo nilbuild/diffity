@@ -17,7 +17,7 @@ pub const WRITE_TOOLS: &[&str] = &[
     "set_guide",
 ];
 
-pub const TERMINAL_TOOLS: &[&str] = &["set_review_summary", REFRESH_PR];
+pub const TERMINAL_TOOLS: &[&str] = &["set_review_summary", REFRESH_PR, "list_chats", "get_chat"];
 pub const REFRESH_PR: &str = "refresh_pr";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -111,7 +111,7 @@ export function TerminalPane() {
           />
         }
       >
-        <p className="pt-1 pb-0.5 text-[11.5px] leading-snug text-text-muted">Agents you run in a terminal can read and answer the comments you leave here.</p>
+        <p className="pt-1 pb-0.5 text-[11.5px] leading-snug text-text-muted">Agents you run in a terminal can read and answer the comments you leave here, and read your chats with agents in Diffity.</p>
         <div className={cn('transition-opacity', status && !allowed && 'opacity-55')}>
           {(['claude', 'codex', 'pi'] as TerminalAgent[]).map((agent) => {
             const info = status?.agents.find((item) => item.agent === agent);

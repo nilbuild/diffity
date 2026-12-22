@@ -305,7 +305,7 @@ impl ServerHandler for Server {
              answer those comments for the repository you are working in. When the user asks you to address their \
              Diffity review (or their review comments), list the threads, make the changes, then reply to and resolve \
              each one. When the user asks you to check for replies, call list_threads with `repliesToYou: true` and \
-             answer those. To pick up new GitHub comments on a pull request, call refresh_pr first. Each answer starts with a line naming the repository and the Diffity view it read; mention it \
+             answer those. To pick up new GitHub comments on a pull request, call refresh_pr first. To see what the user already discussed with Diffity's own agent, use list_chats and get_chat. Each answer starts with a line naming the repository and the Diffity view it read; mention it \
              when it isn't what the user expects."
         } else {
             "Tools for the Diffity code-review session the user has open: read the diff under review, \

@@ -8,6 +8,8 @@ use crate::core::types::{
 use crate::core::{AppError, Result};
 
 use crate::agents::backend::{BoxFut, ReviewBackend};
+use crate::agents::chats;
+use crate::agents::types::{Chat, ChatMessage};
 
 pub struct CoreBackend {
     store: Arc<Store>,
@@ -39,6 +41,16 @@ impl ReviewBackend for CoreBackend {
     fn range_views(&self, repo_path: &str) -> BoxFut<'_, Vec<String>> {
         let (store, repo) = (self.store.clone(), repo_path.to_string());
         Box::pin(blocking(move || store.range_views(&repo)))
+    }
+
+    fn chats(&self, repo_path: &str, r#ref: Option<&str>) -> BoxFut<'_, Vec<Chat>> {
+        let (store, repo, r) = (self.store.clone(), repo_path.to_string(), r#ref.map(String::from));
+        Box::pin(blocking(move || chats::list(&store, &repo, r.as_deref())))
+    }
+
+    fn chat_messages(&self, chat_id: &str) -> BoxFut<'_, Vec<ChatMessage>> {
+        let (store, id) = (self.store.clone(), chat_id.to_string());
+        Box::pin(blocking(move || chats::messages(&store, &id)))
     }
 
     fn session(&self, session_id: &str) -> BoxFut<'_, ReviewSession> {
