@@ -1636,7 +1636,7 @@ async fn checkout_origin(store: &Store, repo_path: &str) -> CheckoutOrigin {
     let Ok(Some(branch)) = gitcli::current_branch(repo_path).await else {
         return CheckoutOrigin::Trusted;
     };
-    if let Some(number) = linked_pr_number(repo_path, &branch).await {
+    if let Some(number) = configured_pr_number(repo_path, &branch).await {
         return match store.get_setting(&pr_fork_key(repo_path, number)).ok().flatten() {
             Some(flag) => known(flag == "1"),
             None => CheckoutOrigin::UnknownPr(number),
@@ -1647,6 +1647,9 @@ async fn checkout_origin(store: &Store, repo_path: &str) -> CheckoutOrigin {
         gitcli::run(repo_path, &args).await.ok().filter(|out| out.ok).map(|out| out.output.trim().to_string()).unwrap_or_default()
     };
     let remote = config(vec!["config".into(), "--get".into(), format!("branch.{branch}.remote")]).await;
+    if remote.is_empty() && branch_name_pr_number(&branch).is_some() {
+        return CheckoutOrigin::Fork;
+    }
     let names = config(vec!["remote".into()]).await;
     if remote.is_empty() || remote == "." || names.lines().any(|name| name == remote) {
         return CheckoutOrigin::Trusted;
@@ -1759,6 +1762,14 @@ async fn branch_head_repo(repo_path: &str, branch: &str) -> Option<RepoSlug> {
 }
 
 async fn linked_pr_number(repo_path: &str, branch: &str) -> Option<u64> {
+    configured_pr_number(repo_path, branch).await.or_else(|| branch_name_pr_number(branch))
+}
+
+fn branch_name_pr_number(branch: &str) -> Option<u64> {
+    branch.strip_prefix("pr-").and_then(|n| n.parse::<u64>().ok())
+}
+
+async fn configured_pr_number(repo_path: &str, branch: &str) -> Option<u64> {
     let merge_key = format!("branch.{branch}.merge");
     let merge = gitcli::run(repo_path, &["config", "--get", &merge_key])
         .await
@@ -1774,15 +1785,11 @@ async fn linked_pr_number(repo_path: &str, branch: &str) -> Option<u64> {
         return Some(n);
     }
     let key = format!("branch.{branch}.{PR_BRANCH_CONFIG}");
-    let configured = gitcli::run(repo_path, &["config", "--get", &key])
+    gitcli::run(repo_path, &["config", "--get", &key])
         .await
         .ok()
         .filter(|out| out.ok)
-        .and_then(|out| out.output.trim().parse::<u64>().ok());
-    if configured.is_some() {
-        return configured;
-    }
-    branch.strip_prefix("pr-").and_then(|n| n.parse::<u64>().ok())
+        .and_then(|out| out.output.trim().parse::<u64>().ok())
 }
 
 /// Anchors for threads left in another view of their session's review (`main` in the review of `main...HEAD`).
@@ -1979,5 +1986,15 @@ mod thread_sync_tests {
         assert_eq!(origin().await, CheckoutOrigin::Trusted);
         store.set_setting(&pr_fork_key(&repo, 7), "1").unwrap();
         assert_eq!(origin().await, CheckoutOrigin::Fork);
+
+        git(&["checkout", "-q", "-b", "pr-8"]);
+        assert_eq!(origin().await, CheckoutOrigin::Fork);
+        store.set_setting(&pr_fork_key(&repo, 8), "0").unwrap();
+        assert_eq!(origin().await, CheckoutOrigin::Fork, "a name alone doesn't link a branch to a pull request");
+        set("branch.pr-8.diffityPr", "8");
+        assert_eq!(origin().await, CheckoutOrigin::Trusted);
+        git(&["checkout", "-q", "-b", "pr-9"]);
+        set("branch.pr-9.remote", "origin");
+        assert_eq!(origin().await, CheckoutOrigin::Trusted);
     }
 }
