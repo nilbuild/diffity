@@ -323,7 +323,9 @@ impl ServerHandler for Server {
     ) -> Result<ListToolsResult, ErrorData> {
         // Agents list tools at every session start; a terminal agent must not start Diffity just for that.
         if self.terminal {
-            return Ok(ListToolsResult::with_all_items(tools::terminal()));
+            return Ok(ListToolsResult::with_all_items(tools::terminal())
+                .with_ttl_ms(0)
+                .with_cache_scope(CacheScope::Private));
         }
         let allowed: Option<Vec<String>> = self
             .bridge
@@ -349,11 +351,14 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListPromptsResult, ErrorData> {
-        if !self.terminal {
-            return Ok(ListPromptsResult::default());
-        }
-        let address = Prompt::new(ADDRESS_PROMPT, Some("Address your open Diffity review comments"), None);
-        Ok(ListPromptsResult::with_all_items(vec![address]))
+        let prompts = if self.terminal {
+            vec![Prompt::new(ADDRESS_PROMPT, Some("Address your open Diffity review comments"), None)]
+        } else {
+            Vec::new()
+        };
+        Ok(ListPromptsResult::with_all_items(prompts)
+            .with_ttl_ms(0)
+            .with_cache_scope(CacheScope::Private))
     }
 
     async fn get_prompt(
