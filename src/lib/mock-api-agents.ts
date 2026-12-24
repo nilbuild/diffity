@@ -41,8 +41,9 @@ const PI_XHIGH = efforts([['off', 'Off'], ['minimal', 'Minimal'], ['low', 'Low']
 const MODEL_CATALOGS: Record<string, ModelCatalog> = {
   claude: {
     models: [
-      { value: 'default', name: 'Default (Opus 5.5)', efforts: CLAUDE_EFFORTS },
-      { value: 'sonnet', name: 'Sonnet 5.5', efforts: CLAUDE_EFFORTS },
+      { value: 'default', name: 'Default (Opus 5.6)', efforts: CLAUDE_EFFORTS },
+      { value: 'fable', name: 'Fable 5.2', efforts: CLAUDE_EFFORTS },
+      { value: 'sonnet', name: 'Sonnet 5.6', efforts: CLAUDE_EFFORTS },
       { value: 'haiku', name: 'Haiku 5.5', efforts: [] },
     ],
     currentModel: 'default',
@@ -50,8 +51,9 @@ const MODEL_CATALOGS: Record<string, ModelCatalog> = {
   },
   pi: {
     models: [
-      { value: 'anthropic/claude-opus-5-5', name: 'anthropic/Claude Opus 5.5', efforts: PI_XHIGH },
-      { value: 'anthropic/claude-sonnet-5-5', name: 'anthropic/Claude Sonnet 5.5', efforts: PI_EFFORTS },
+      { value: 'anthropic/claude-fable-5-2', name: 'anthropic/Claude Fable 5.2', efforts: PI_XHIGH },
+      { value: 'anthropic/claude-opus-5-6', name: 'anthropic/Claude Opus 5.6', efforts: PI_XHIGH },
+      { value: 'anthropic/claude-sonnet-5-6', name: 'anthropic/Claude Sonnet 5.6', efforts: PI_EFFORTS },
       { value: 'anthropic/claude-haiku-5-5', name: 'anthropic/Claude Haiku 5.5', efforts: PI_EFFORTS },
       { value: 'openai/gpt-6.2-sol', name: 'openai/GPT-6.2 Sol', efforts: PI_XHIGH },
       { value: 'openai/gpt-5.5', name: 'openai/GPT-5.5', efforts: PI_EFFORTS },
@@ -59,7 +61,7 @@ const MODEL_CATALOGS: Record<string, ModelCatalog> = {
       { value: 'google/gemini-3-pro', name: 'google/Gemini 3 Pro', efforts: PI_EFFORTS },
       { value: 'openrouter/deepseek/deepseek-v4', name: 'openrouter/DeepSeek V4', efforts: PI_EFFORTS },
     ],
-    currentModel: 'anthropic/claude-sonnet-5-5',
+    currentModel: 'anthropic/claude-sonnet-5-6',
     fetchedAt: new Date().toISOString(),
   },
 };
