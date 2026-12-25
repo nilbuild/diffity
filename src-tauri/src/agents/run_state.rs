@@ -369,7 +369,16 @@ pub fn is_own_tool(title: Option<&str>) -> bool {
     else {
         return false;
     };
-    let name = rest.split(|c: char| c.is_whitespace() || c == '(').next().unwrap_or_default();
+    let end = rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(rest.len());
+    let (name, detail) = rest.split_at(end);
+    let detail = detail.trim();
+    let labelled = detail
+        .strip_prefix('(')
+        .and_then(|d| d.strip_suffix(')'))
+        .is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.' | ',')));
+    if !detail.is_empty() && !labelled {
+        return false;
+    }
     policy::READ_TOOLS.iter().chain(policy::WRITE_TOOLS).any(|t| *t == name)
 }
 
@@ -410,6 +419,10 @@ mod tests {
         assert!(is_own_tool(Some("mcp.diffity_app.get_diff")));
         assert!(is_own_tool(Some("diffity_app.reply (thread)")));
         assert!(!is_own_tool(Some("mcp__diffity_app__rm_rf")));
+        assert!(!is_own_tool(Some("mcp__diffity_app__reply ; rm -rf .")));
+        assert!(!is_own_tool(Some("mcp__diffity_app__reply || rm -rf .")));
+        assert!(!is_own_tool(Some("diffity_app.reply (thread); rm -rf .")));
+        assert!(!is_own_tool(Some("diffity_app.reply () { :; }\nrm -rf .")));
         assert!(!is_own_tool(Some("mcp__diffity__add_comment")));
         assert!(!is_own_tool(Some("mcp__other__add_comment")));
         assert!(!is_own_tool(Some("Edit diffity.rs")));
