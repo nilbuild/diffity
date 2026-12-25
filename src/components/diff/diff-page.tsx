@@ -554,6 +554,7 @@ export function DiffPage(props: DiffPageProps) {
     setSearchParams(next, { replace: true });
 
     if (!targetThreadId && targetFile) {
+      setActiveFile(targetFile);
       requestAnimationFrame(() => diffViewRef.current?.scrollToFile(targetFile));
       return;
     }
@@ -568,7 +569,7 @@ export function DiffPage(props: DiffPageProps) {
       return;
     }
     requestAnimationFrame(() => handleScrollToThread(thread.id, thread.filePath));
-  }, [targetThreadId, targetFile, diff, threads, threadsFetched, reviewsEnabled, searchParams, setSearchParams, handleScrollToThread, guideOpen]);
+  }, [targetThreadId, targetFile, diff, threads, threadsFetched, reviewsEnabled, searchParams, setSearchParams, handleScrollToThread, guideOpen, setActiveFile]);
 
   const handleSidebarCommentedFileClick = useCallback((path: string) => {
     const threadId = firstOpenThreadByFile.get(path);

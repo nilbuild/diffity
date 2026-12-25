@@ -2,11 +2,14 @@ import type { TreeNode } from '../../lib/file-tree';
 import { cn } from '../../lib/cn';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronIcon, CollapseAllIcon, CopyIcon, EditorIcon, FileIcon, FileTextIcon, FolderIcon, HistoryIcon } from '../ui/icon';
+import { ChangesIcon, ChevronIcon, CollapseAllIcon, CopyIcon, EditorIcon, FileIcon, FilesIcon, FileTextIcon, FolderIcon, HistoryIcon, RevealIcon } from '../ui/icon';
 import { useLocation, useSearchParams } from 'react-router';
 import { contentsLabel, copyAbsolutePath, copyFileContents, copyRelativePath } from '../../lib/file-copy';
 import { ContextMenu, MenuItem, MenuSeparator } from '../ui/popover';
-import { errorMessage, openInEditor } from '../../lib/api';
+import { errorMessage, openInEditor, revealInFileManager } from '../../lib/api';
+import { fileManagerName } from '../../lib/platform';
+import { usePrNotOnDisk } from '../../hooks/use-repo-state';
+import { useTreePr } from './tree-source';
 import { useEditorName } from '../../hooks/use-editor-name';
 import { AgentReadingDot } from '../../features/claude/run-details';
 import { UncommittedMark } from '../diff/uncommitted-mark';
@@ -111,16 +114,23 @@ interface TreeItemMenuProps {
   onFocusFolder?: () => void;
   isFile?: boolean;
   binary?: boolean;
+  deleted?: boolean;
+  uncommitted?: boolean;
   viewRef?: string;
 }
 
 export function TreeItemMenu(props: TreeItemMenuProps) {
-  const { path, position, onClose, onFocusFolder, isFile = false, binary = false } = props;
+  const { path, position, onClose, onFocusFolder, isFile = false, binary = false, deleted = false, uncommitted = false } = props;
   const location = useLocation();
   const editor = useEditorName();
   const [params] = useSearchParams();
   const viewRef = props.viewRef ?? (location.pathname.endsWith('/diff') ? params.get('ref') ?? 'work' : 'work');
   const nav = useRepoNav();
+  const treePr = useTreePr();
+  const prNotOnDisk = usePrNotOnDisk(viewRef);
+  const onDisk = !deleted && treePr === null && prNotOnDisk === null;
+  const showInFiles = isFile && !deleted && location.pathname.endsWith('/diff');
+  const showInDiff = isFile && uncommitted && location.pathname.endsWith('/tree');
 
   const run = (action: () => void) => () => {
     onClose();
@@ -136,6 +146,17 @@ export function TreeItemMenu(props: TreeItemMenuProps) {
           openInEditor(path).catch((error) => toast.error('Could not open the editor', { description: errorMessage(error) }));
         })}
       />
+      {onDisk && (
+        <MenuItem
+          icon={<RevealIcon size="sm" />}
+          label={`Reveal in ${fileManagerName}`}
+          onSelect={run(() => {
+            revealInFileManager(path).catch(() => toast.error(`Could not reveal it in ${fileManagerName}`, { description: `${path} may not be on disk.` }));
+          })}
+        />
+      )}
+      {showInFiles && <MenuItem icon={<FilesIcon size="sm" />} label="Open in Files" onSelect={run(() => nav.toTree(path, 'file'))} />}
+      {showInDiff && <MenuItem icon={<ChangesIcon size="sm" />} label="Open in Diff" onSelect={run(() => nav.toDiff('work', path))} />}
       <MenuSeparator />
       <MenuItem icon={<CopyIcon size="sm" />} label="Copy relative path" hint={chord('C', { alt: true })} onSelect={run(() => copyRelativePath(path))} />
       <MenuItem icon={<CopyIcon size="sm" />} label="Copy absolute path" onSelect={run(() => copyAbsolutePath(path))} />
@@ -263,6 +284,8 @@ export function FileTreeRow(props: FileTreeRowProps) {
           path={node.path}
           isFile
           binary={!!node.file?.isBinary}
+          deleted={fileStatus === 'deleted'}
+          uncommitted={!!status}
           viewRef={menuRef}
           position={menu}
           onClose={() => setMenu(null)}

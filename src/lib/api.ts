@@ -1,3 +1,4 @@
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { parseDiff, type DiffFile, type ParsedDiff } from '@/lib/diff-parser';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -241,6 +242,10 @@ export async function fetchRepoInfo(ref?: string): Promise<RepoInfo> {
 export async function openInEditor(filePath: string, line?: number): Promise<{ ok: boolean }> {
   await tauri.openInEditor(getRepoPath(), filePath, line ?? null);
   return { ok: true };
+}
+
+export function revealInFileManager(path: string): Promise<void> {
+  return revealItemInDir(`${getRepoPath().replace(/\/$/, '')}/${path}`);
 }
 
 export async function fetchOverview(): Promise<Overview> {

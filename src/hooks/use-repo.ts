@@ -37,8 +37,9 @@ export function useRepoNav() {
   const repoPath = useRepoPath();
   const base = repoBase(repoPath);
 
-  const toDiff = useCallback((ref: string) => {
-    navigate(`${base}/diff?ref=${encodeURIComponent(ref)}`);
+  const toDiff = useCallback((ref: string, file?: string) => {
+    const target = file ? `&view=files&file=${encodeURIComponent(file)}` : '';
+    navigate(`${base}/diff?ref=${encodeURIComponent(ref)}${target}`);
   }, [navigate, base]);
 
   /** Changes as you left it: the same ref (commit, PR, compare), falling back to uncommitted changes. `view` opens its diff or its guide. */
