@@ -127,7 +127,11 @@ impl RunPermissions {
 /// (and any a project defines) skip the permissions Diffity's launch config sets on `build`, so
 /// prompting there could edit files in a review.
 pub fn mode_required(agent: AgentKind, run: RunPermissions) -> bool {
-    agent == AgentKind::OpenCode || run == RunPermissions::Untrusted
+    match agent {
+        AgentKind::OpenCode => true,
+        AgentKind::Claude => run != RunPermissions::Bypass,
+        _ => run == RunPermissions::Untrusted,
+    }
 }
 
 /// Actions that are expected to change code. Read-style actions never get bypass, even in a writable chat.
@@ -454,6 +458,21 @@ mod tests {
         assert!(!worktree_allows(run, true, &[], root), "an edit with no known path asks");
         assert!(!worktree_allows(RunPermissions::AskEach, true, &[PathBuf::from("/w/demo/task/a")], root));
         assert_eq!(run.skipping_prompts_if(true), RunPermissions::Bypass);
+    }
+
+    #[test]
+    fn claude_never_runs_in_a_mode_that_skips_prompts() {
+        for run in [
+            RunPermissions::ReadOnly,
+            RunPermissions::ReadOnlyQuiet,
+            RunPermissions::AskOnce,
+            RunPermissions::AskEach,
+            RunPermissions::Worktree,
+            RunPermissions::Untrusted,
+        ] {
+            assert!(mode_required(AgentKind::Claude, run), "{run:?}");
+        }
+        assert!(!mode_required(AgentKind::Claude, RunPermissions::Bypass));
     }
 
     #[test]
