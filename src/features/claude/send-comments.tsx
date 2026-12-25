@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { cn } from '../../lib/cn';
+import { threadPlace } from '../../lib/comment-navigation';
 import { goToThread } from '../../lib/thread-location';
 import * as tauri from '../../lib/tauri';
 import { getRepoPath } from '../../lib/api';
@@ -92,15 +93,6 @@ export function useSendCandidates(threads: CommentThread[], includeGitHub: boole
   const pendingCount = prMode ? 0 : pendingReview?.pendingCount ?? 0;
 
   return { local, remote, fromClaude, pendingCount, count: local.length + remote.length + fromClaude.length + pendingCount };
-}
-
-function threadPlace(thread: CommentThread): string {
-  if (thread.filePath === GENERAL_THREAD_FILE_PATH) {
-    return 'General';
-  }
-  const name = thread.filePath.split('/').pop() ?? thread.filePath;
-  const lines = thread.startLine === thread.endLine ? `${thread.startLine}` : `${thread.startLine}–${thread.endLine}`;
-  return `${name}:${lines}`;
 }
 
 /** A comment's place, as a link that shows it in the diff without ticking its box. */

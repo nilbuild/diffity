@@ -11,6 +11,7 @@ import { agentMeta } from './agents';
 import { runViewLabel } from './claude-runner';
 import { ChatComposer } from './chat-composer';
 import { ChatStream } from './chat-stream';
+import { CommentRuns } from './comment-run';
 import { addChip, focusComposer } from './composer-state';
 import { continueConversation, isConversation, sameView, startNewConversation } from './conversation';
 import { useRunPick } from './model-setting';
@@ -150,6 +151,7 @@ function ClaudePanelBody() {
       {showChat && viewRef && (
         <>
           <ChatStream repoPath={repoPath} viewRef={viewRef} chats={chats} loading={chatsQuery.isPending && !!viewRef} agentName={agent.short} />
+          <CommentRuns repoPath={repoPath} viewRef={viewRef} />
           <ChatComposer repoPath={repoPath} viewRef={viewRef} />
         </>
       )}

@@ -420,7 +420,8 @@ function RunTurn(props: { repoPath: string; viewRef: string; chat: Chat | null; 
   });
   const saved = useMemo(() => (messages ? logFromMessages(messages) : null), [messages]);
   const running = live?.outcome === 'running';
-  const commentIds = !live || running ? [] : live.items.filter((item) => item.kind === 'comment').map((item) => item.id);
+  const workingOn = useClaude((state) => (running ? state.runs.find((run) => run.id === live?.runId)?.threadIds : undefined)) ?? [];
+  const commentIds = !live ? [] : running ? workingOn : live.items.filter((item) => item.kind === 'comment').map((item) => item.id);
   const ref = live?.ref ?? chat?.ref ?? null;
   const loadingReply = !live && !!chat && messages === undefined;
   const reply = live ? (

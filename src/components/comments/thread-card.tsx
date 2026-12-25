@@ -7,6 +7,7 @@ import { enqueueClaude, useThreadActivity, useThreadRunLabel } from '../../featu
 import { agentByName, agentMeta } from '../../features/claude/agents';
 import { pickForAgent, useRunPick } from '../../features/claude/model-setting';
 import { agentCommentToAnswer, isTerminalAgent, useAutoReply, withoutTerminalSuffix } from '../../features/claude/auto-reply-setting';
+import { ThreadRun } from '../../features/claude/comment-run';
 import { AskClaudeThreadButton } from '../../features/claude/ask-claude-thread';
 import { useReviewState } from '../../features/review/review-state';
 import { EllipsisVerticalIcon, GitHubIcon, GitPullRequestIcon, SparkleIcon } from '../ui/icon';
@@ -15,7 +16,6 @@ import * as api from '../../lib/api';
 import { useDiffPr } from '../../hooks/use-repo-state';
 import { hasDraft } from './comment-form';
 import { useViewState } from '../../lib/view-state';
-import { Spinner } from '../icons/spinner';
 import { useState } from 'react';
 import { SuggestionThreadContext } from '../../features/suggestions/suggestion-block';
 import { PromoteForm } from '../../features/review/promote-form';
@@ -272,15 +272,10 @@ export function ThreadCard(props: ThreadCardProps) {
         ))}
       </SuggestionThreadContext.Provider>
       {lastByClaude && activity === 'idle' && <UncommittedChangeNote filePath={thread.filePath} />}
-      {activity !== 'idle' && (
+      {activity === 'working' && <ThreadRun threadId={thread.id} label={runLabel} />}
+      {activity === 'queued' && (
         <div className="flex items-center gap-2 pl-10 pr-3 pb-2 text-xs text-text-muted">
-          <span className="flex justify-center shrink-0">
-            {activity === 'working' ? (
-              <Spinner className="text-claude" />
-            ) : (
-              <SparkleIcon className="w-3 h-3 text-claude" />
-            )}
-          </span>
+          <SparkleIcon className="w-3 h-3 shrink-0 text-claude" />
           {runLabel}
         </div>
       )}
