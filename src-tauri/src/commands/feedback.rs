@@ -39,19 +39,15 @@ fn chip() -> &'static str {
 
 /// A bug-report link with the version fields of `.github/ISSUE_TEMPLATE/bug_report.yml` pre-filled.
 fn bug_report_url(version: &str, macos: &str, arch: &str) -> String {
-    feedback_url("bug", "", version, macos, arch)
+    feedback_url("bug", version, macos, arch)
 }
 
-/// A new-issue link on the matching template: an idea fills `feature_request.yml`'s proposal, a bug fills
-/// `bug_report.yml`'s "what happened" plus the version fields.
-fn feedback_url(kind: &str, text: &str, version: &str, macos: &str, arch: &str) -> String {
-    let text = text.trim();
+fn feedback_url(kind: &str, version: &str, macos: &str, arch: &str) -> String {
     let params: Vec<(&str, &str)> = if kind == "idea" {
-        vec![("template", "feature_request.yml"), ("proposal", text)]
+        vec![("template", "feature_request.yml")]
     } else {
         vec![
             ("template", "bug_report.yml"),
-            ("what-happened", text),
             ("version", version),
             ("macos", macos),
             ("arch", arch),
@@ -73,11 +69,10 @@ pub fn report_issue(app: AppHandle) -> Result<(), AppError> {
     open_bug_report(&app)
 }
 
-/// Opens a pre-filled GitHub issue for an idea or a bug written in the app's feedback form.
 #[tauri::command]
-pub fn send_feedback(app: AppHandle, kind: String, text: String) -> Result<(), AppError> {
+pub fn send_feedback(app: AppHandle, kind: String) -> Result<(), AppError> {
     let version = app.package_info().version.to_string();
-    let url = feedback_url(&kind, &text, &version, &os_version(), chip());
+    let url = feedback_url(&kind, &version, &os_version(), chip());
     super::links::open_url(&app, &url)
 }
 
@@ -102,14 +97,14 @@ mod tests {
     }
 
     #[test]
-    fn prefills_an_idea_and_a_bug() {
+    fn feedback_text_is_never_in_the_link() {
         assert_eq!(
-            feedback_url("idea", "  Stage with S  ", "0.11.3", "15.5", "Intel"),
-            "https://github.com/nilbuild/diffity/issues/new?template=feature_request.yml&proposal=Stage+with+S"
+            feedback_url("idea", "0.11.3", "15.5", "Intel"),
+            "https://github.com/nilbuild/diffity/issues/new?template=feature_request.yml"
         );
         assert_eq!(
-            feedback_url("bug", "Crash & burn", "0.11.3", "15.5", "Intel"),
-            "https://github.com/nilbuild/diffity/issues/new?template=bug_report.yml&what-happened=Crash+%26+burn&version=0.11.3&macos=15.5&arch=Intel"
+            feedback_url("bug", "0.11.3", "15.5", "Intel"),
+            "https://github.com/nilbuild/diffity/issues/new?template=bug_report.yml&version=0.11.3&macos=15.5&arch=Intel"
         );
     }
 }
