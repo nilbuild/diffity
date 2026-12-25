@@ -6,6 +6,7 @@ use std::process::Output;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tauri::State;
 
 use crate::agents::detect::find_in_path;
@@ -73,6 +74,7 @@ pub struct TerminalAgentStatus {
     /// The agent's command was found on PATH.
     found: bool,
     connected: bool,
+    outdated: bool,
 }
 
 #[derive(Serialize)]
@@ -139,16 +141,59 @@ fn run(program: &Path, args: &[&str]) -> Result<Output, AppError> {
     }
 }
 
-fn agent_status(agent: TerminalAgent) -> TerminalAgentStatus {
+#[derive(Debug, PartialEq, Eq)]
+enum Registration {
+    Missing,
+    Unreadable,
+    Command(String),
+}
+
+impl Registration {
+    fn outdated(&self, expected: &[String]) -> bool {
+        matches!(self, Self::Command(line) if *line != expected.join(" "))
+    }
+}
+
+fn json_registration(server: &Value) -> Registration {
+    let Some(command) = server["command"].as_str() else {
+        return Registration::Unreadable;
+    };
+    let args = server["args"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    Registration::Command(std::iter::once(command).chain(args).collect::<Vec<_>>().join(" "))
+}
+
+fn claude_registration(output: &str) -> Registration {
+    let field = |name: &str| output.lines().find_map(|line| line.trim().strip_prefix(name)).map(str::trim);
+    let Some(command) = field("Command:").filter(|command| !command.is_empty()) else {
+        return Registration::Unreadable;
+    };
+    let args = field("Args:").unwrap_or_default();
+    Registration::Command(format!("{command} {args}").trim().to_string())
+}
+
+fn registration(agent: TerminalAgent, cli: &Path) -> Registration {
+    let get = |extra: &[&str]| {
+        let args = [&["mcp", "get", agent.server()], extra].concat();
+        let out = run(cli, &args).ok().filter(|out| out.status.success())?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    match agent {
+        // pi has no `mcp get`, and `mcp list` connects to every server, so its config file is read instead.
+        TerminalAgent::Pi => crate::agents::pi::user_mcp_server(agent.server()).map_or(Registration::Missing, |server| json_registration(&server)),
+        TerminalAgent::Claude => get(&[]).map_or(Registration::Missing, |out| claude_registration(&out)),
+        TerminalAgent::Codex => match get(&["--json"]) {
+            Some(out) => serde_json::from_str::<Value>(&out).map_or(Registration::Unreadable, |json| json_registration(&json["transport"])),
+            None => get(&[]).map_or(Registration::Missing, |_| Registration::Unreadable),
+        },
+    }
+}
+
+fn agent_status(agent: TerminalAgent, command: &[String]) -> TerminalAgentStatus {
     let Some(cli) = find_in_path(agent.cli()) else {
-        return TerminalAgentStatus { agent, found: false, connected: false };
+        return TerminalAgentStatus { agent, found: false, connected: false, outdated: false };
     };
-    // pi has no `mcp get`, and `mcp list` connects to every server, so its config file is read instead.
-    let connected = match agent {
-        TerminalAgent::Pi => crate::agents::pi::user_has_mcp_server(agent.server()),
-        _ => run(&cli, &["mcp", "get", agent.server()]).is_ok_and(|out| out.status.success()),
-    };
-    TerminalAgentStatus { agent, found: true, connected }
+    let registered = registration(agent, &cli);
+    TerminalAgentStatus { agent, found: true, connected: registered != Registration::Missing, outdated: registered.outdated(command) }
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, AppError> + Send + 'static) -> Result<T, AppError> {
@@ -159,8 +204,15 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, AppError> + S
 pub async fn terminal_status(state: State<'_, AppState>) -> Result<TerminalStatus, AppError> {
     let allowed = state.agents.terminal_allowed();
     let command = mcp_command(&state);
-    let agents = blocking(|| {
-        let handles: Vec<_> = TerminalAgent::ALL.into_iter().map(|agent| std::thread::spawn(move || agent_status(agent))).collect();
+    let expected = command.clone();
+    let agents = blocking(move || {
+        let handles: Vec<_> = TerminalAgent::ALL
+            .into_iter()
+            .map(|agent| {
+                let expected = expected.clone();
+                std::thread::spawn(move || agent_status(agent, &expected))
+            })
+            .collect();
         Ok(handles.into_iter().filter_map(|h| h.join().ok()).collect())
     })
     .await?;
@@ -205,7 +257,7 @@ pub async fn terminal_disconnect(agent: TerminalAgent) -> Result<(), AppError> {
     blocking(move || {
         let cli = find_in_path(agent.cli()).ok_or_else(|| AppError::new("not_found", format!("`{}` isn't on your PATH.", agent.cli())))?;
         let out = run(&cli, &agent.remove_args(agent.server()))?;
-        if !out.status.success() && agent_status(agent).connected {
+        if !out.status.success() && registration(agent, &cli) != Registration::Missing {
             return Err(AppError::internal(format!("`{} mcp remove` failed: {}", agent.cli(), String::from_utf8_lossy(&out.stderr).trim())));
         }
         Ok(())
@@ -221,4 +273,41 @@ pub async fn terminal_install_cli() -> Result<String, AppError> {
 #[tauri::command]
 pub async fn terminal_uninstall_cli() -> Result<(), AppError> {
     blocking(|| cli_install::uninstall().map_err(AppError::internal)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn expected() -> Vec<String> {
+        ["/Applications/Diffity.app/Contents/MacOS/diffity-mcp", "--terminal", "--socket", "/Users/a/Library/Application Support/x/mcp.sock"]
+            .map(String::from)
+            .to_vec()
+    }
+
+    #[test]
+    fn claude_is_outdated_when_it_runs_another_binary() {
+        let output = |command: &str| {
+            format!("diffity:\n  Scope: User config\n  Type: stdio\n  Command: {command}\n  Args: --terminal --socket /Users/a/Library/Application Support/x/mcp.sock\n\nTo remove this server, run: claude mcp remove diffity -s user\n")
+        };
+        assert!(!claude_registration(&output("/Applications/Diffity.app/Contents/MacOS/diffity-mcp")).outdated(&expected()));
+        assert!(claude_registration(&output("/old/diffity-mcp")).outdated(&expected()));
+        assert_eq!(claude_registration("diffity:\n  Type: http\n  URL: http://x\n"), Registration::Unreadable);
+    }
+
+    #[test]
+    fn json_configs_are_compared_with_their_arguments() {
+        let all = expected();
+        let server = |command: &str, args: &[String]| serde_json::json!({ "command": command, "args": args });
+        assert!(!json_registration(&server(&all[0], &all[1..])).outdated(&all));
+        assert!(json_registration(&server("/old/diffity-mcp", &all[1..])).outdated(&all));
+        assert!(json_registration(&server(&all[0], &[])).outdated(&all));
+        assert_eq!(json_registration(&Value::Null), Registration::Unreadable);
+    }
+
+    #[test]
+    fn an_unknown_setup_is_left_alone() {
+        assert!(!Registration::Unreadable.outdated(&expected()));
+        assert!(!Registration::Missing.outdated(&expected()));
+    }
 }

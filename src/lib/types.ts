@@ -822,6 +822,6 @@ export interface TerminalStatus {
   serverName: string;
   /** The command a terminal agent runs, then its arguments. */
   command: string[];
-  agents: { agent: TerminalAgent; found: boolean; connected: boolean }[];
+  agents: { agent: TerminalAgent; found: boolean; connected: boolean; outdated: boolean }[];
   cli: { name: string; path: string; installed: boolean; broken: boolean };
 }

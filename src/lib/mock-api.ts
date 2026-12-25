@@ -452,9 +452,9 @@ const terminalMock: TerminalStatus = {
   serverName: 'diffity',
   command: ['/Applications/Diffity.app/Contents/MacOS/diffity-mcp', '--terminal', '--socket', '/Users/demo/Library/Application Support/com.diffity.app/mcp.sock'],
   agents: [
-    { agent: 'claude', found: true, connected: false },
-    { agent: 'codex', found: false, connected: false },
-    { agent: 'pi', found: true, connected: false },
+    { agent: 'claude', found: true, connected: false, outdated: false },
+    { agent: 'codex', found: false, connected: false, outdated: false },
+    { agent: 'pi', found: true, connected: true, outdated: true },
   ],
   cli: { name: 'diffity', path: '/usr/local/bin/diffity', installed: false, broken: false },
 };
@@ -579,12 +579,12 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return null;
   },
   terminal_connect: (args: Args) => {
-    terminalMock.agents = terminalMock.agents.map((agent) => (agent.agent === args.agent ? { ...agent, connected: true } : agent));
+    terminalMock.agents = terminalMock.agents.map((agent) => (agent.agent === args.agent ? { ...agent, connected: true, outdated: false } : agent));
     terminalMock.allowed = true;
     return null;
   },
   terminal_disconnect: (args: Args) => {
-    terminalMock.agents = terminalMock.agents.map((agent) => (agent.agent === args.agent ? { ...agent, connected: false } : agent));
+    terminalMock.agents = terminalMock.agents.map((agent) => (agent.agent === args.agent ? { ...agent, connected: false, outdated: false } : agent));
     return null;
   },
   terminal_install_cli: () => {

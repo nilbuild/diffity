@@ -46,6 +46,19 @@ function setupJson(status: TerminalStatus, format: 'opencode' | 'mcp'): string {
   return JSON.stringify({ mcpServers: { [status.serverName]: { command, args } } }, null, 2);
 }
 
+function agentHint(agent: TerminalAgent, info: TerminalStatus['agents'][number] | undefined) {
+  if (!info) {
+    return undefined;
+  }
+  if (!info.found) {
+    return <><code className="font-mono">{agent}</code> isn’t on your PATH.</>;
+  }
+  if (info.outdated) {
+    return 'Set up for a different copy of Diffity. Reconnect to use this one.';
+  }
+  return undefined;
+}
+
 export function TerminalPane() {
   const { data: status } = useTerminalStatus();
   const queryClient = useQueryClient();
@@ -77,7 +90,7 @@ export function TerminalPane() {
   const setConnected = (agent: TerminalAgent, connected: boolean) => (current: TerminalStatus): TerminalStatus => ({
     ...current,
     allowed: connected ? true : current.allowed,
-    agents: current.agents.map((item) => (item.agent === agent ? { ...item, connected } : item)),
+    agents: current.agents.map((item) => (item.agent === agent ? { ...item, connected, outdated: false } : item)),
   });
 
   const connect = (agent: TerminalAgent) =>
@@ -121,17 +134,25 @@ export function TerminalPane() {
                 label={
                   <span className="flex items-center gap-2">
                     {AGENT_NAMES[agent]}
-                    {info?.connected && <StatusBadge tone={allowed ? 'success' : 'neutral'}>{allowed ? 'Connected' : 'Off'}</StatusBadge>}
+                    {info?.outdated && <StatusBadge tone="warning">Out of date</StatusBadge>}
+                    {info?.connected && !info.outdated && <StatusBadge tone={allowed ? 'success' : 'neutral'}>{allowed ? 'Connected' : 'Off'}</StatusBadge>}
                   </span>
                 }
-                hint={info && !info.found ? <><code className="font-mono">{agent}</code> isn’t on your PATH.</> : undefined}
+                hint={agentHint(agent, info)}
               >
                 {!info ? (
                   <span className="text-[11.5px] text-text-muted">Checking…</span>
                 ) : info.connected ? (
-                  <SettingsButton variant="destructive" busy={busy === `disconnect-${agent}`} disabled={busy !== null} onClick={() => void disconnect(agent)}>
-                    Disconnect
-                  </SettingsButton>
+                  <>
+                    {info.outdated && (
+                      <SettingsButton variant="primary" busy={busy === `connect-${agent}`} disabled={busy !== null} onClick={() => void connect(agent)}>
+                        Reconnect
+                      </SettingsButton>
+                    )}
+                    <SettingsButton variant="destructive" busy={busy === `disconnect-${agent}`} disabled={busy !== null} onClick={() => void disconnect(agent)}>
+                      Disconnect
+                    </SettingsButton>
+                  </>
                 ) : (
                   <SettingsButton variant="primary" busy={busy === `connect-${agent}`} disabled={busy !== null || !info.found} onClick={() => void connect(agent)}>
                     Connect

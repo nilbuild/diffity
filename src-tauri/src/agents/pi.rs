@@ -67,12 +67,12 @@ pub fn has_credentials() -> bool {
 }
 
 /// Whether pi's user-level `mcp.json` defines `server`.
-pub fn user_has_mcp_server(server: &str) -> bool {
-    let Some(config) = agent_dir().and_then(|dir| std::fs::read_to_string(dir.join("mcp.json")).ok()) else {
-        return false;
-    };
-    serde_json::from_str::<Value>(&config).is_ok_and(|json| json["mcpServers"].get(server).is_some())
+pub fn user_mcp_server(server: &str) -> Option<Value> {
+    let config = std::fs::read_to_string(agent_dir()?.join("mcp.json")).ok()?;
+    let json: Value = serde_json::from_str(&config).ok()?;
+    json["mcpServers"].get(server).cloned()
 }
+
 /// An allowlist, so a review never gets pi's shell, edits, or an extension's own tools. MCP tools must be named in
 /// it to be offered at all; the extension still asks Diffity before any MCP tool other than Diffity's runs.
 const READ_ONLY_TOOLS: &str = "read,grep,find,ls,mcp__*";
