@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::agents::types::AgentInfo;
 
-pub const CLAUDE_ACP_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.84.0";
+pub const CLAUDE_ACP_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.119.2";
 pub const CODEX_ACP_PACKAGE: &str = "@agentclientprotocol/codex-acp@2.0.0";
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
