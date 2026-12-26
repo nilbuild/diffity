@@ -196,7 +196,8 @@ jobs:
     needs: linux
     permissions:
       contents: write
-    runs-on: ubuntu-22.04
+    # 22.04 has FreeType 2.11. The AppImage uses the host's FreeType, and 2.13 changed structs that WebKit draws color emoji with.
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
