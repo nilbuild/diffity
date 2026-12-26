@@ -212,21 +212,28 @@ fn own_bundle() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// Runs the app installed next to this binary with the link: a running Diffity gets it from that second copy
-/// (single-instance), so this install's app opens it rather than whichever one is registered for the scheme.
+/// Opens the link through the desktop's registered handler first: from a container or sandbox this install's
+/// app may not start (an AppImage needs FUSE), while the handler reaches the app the user runs. Falls back to
+/// the app installed next to this binary when no handler is registered.
 #[cfg(not(target_os = "macos"))]
 fn launch(url: &str) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
-    let Some(app) = linux_app::installed_app() else {
-        let status = Command::new("xdg-open").arg(url).status().map_err(|e| format!("could not run xdg-open: {e}"))?;
-        if !status.success() {
-            return Err("could not open Diffity. Is it installed?".into());
-        }
+    if Command::new("xdg-open")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+    {
         return Ok(());
+    }
+    let Some(app) = linux_app::installed_app() else {
+        return Err("could not open Diffity. Is it installed?".into());
     };
-    Command::new(&app)
+    let mut child = Command::new(&app)
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -234,6 +241,21 @@ fn launch(url: &str) -> Result<(), String> {
         .process_group(0)
         .spawn()
         .map_err(|e| format!("could not start {}: {e}", app.display()))?;
+    started(&mut child).map_err(|e| format!("could not start {}: {e}", app.display()))
+}
+
+/// A second copy of the app hands the link to the running one and quits; one that keeps running is the app.
+/// One that quits with an error never started, e.g. an AppImage in a container without FUSE.
+#[cfg(not(target_os = "macos"))]
+fn started(child: &mut std::process::Child) -> Result<(), String> {
+    for _ in 0..30 {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(format!("it quit with {status}")),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
     Ok(())
 }
 
@@ -275,6 +297,14 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn started_reports_how_the_app_quit() {
+        let run = |program: &str| Command::new(program).spawn().unwrap();
+        assert!(started(&mut run("/bin/true")).is_ok());
+        assert!(started(&mut run("/bin/false")).is_err());
+    }
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
