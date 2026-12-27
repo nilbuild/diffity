@@ -22,7 +22,7 @@ Diffity is a desktop app for Mac and Linux for reviewing code changes, yours or 
   sudo dnf install ./Diffity-*.x86_64.rpm    # Fedora
   ```
 
-  On immutable distros like Fedora Silverblue or Bazzite, or any other distro with Git, use the `.AppImage`. Make it executable and run it; it updates itself in place:
+  On immutable distros like Fedora Silverblue or Bazzite, or any other recent distro with Git (glibc 2.39+, e.g. Ubuntu 24.04), use the `.AppImage`. Make it executable and run it; it updates itself in place:
 
   ```sh
   chmod +x Diffity_*_amd64.AppImage && ./Diffity_*_amd64.AppImage
