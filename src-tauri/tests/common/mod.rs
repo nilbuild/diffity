@@ -29,7 +29,14 @@ pub fn git(repo: &Path, args: &[&str]) -> String {
 
 impl Repo {
     pub fn empty() -> Repo {
-        let dir = tempfile::tempdir().expect("tempdir");
+        Repo::empty_in(tempfile::tempdir().expect("tempdir"))
+    }
+
+    pub fn outside_temp() -> Repo {
+        Repo::empty_in(tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("tempdir"))
+    }
+
+    fn empty_in(dir: tempfile::TempDir) -> Repo {
         let path = dir.path().canonicalize().expect("canonical");
         git(&path, &["init", "-q", "-b", "main"]);
         git(&path, &["config", "commit.gpgsign", "false"]);

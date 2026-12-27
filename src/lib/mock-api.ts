@@ -458,6 +458,7 @@ const terminalMock: TerminalStatus = {
     { agent: 'claude', found: true, connected: false, outdated: false },
     { agent: 'codex', found: false, connected: false, outdated: false },
     { agent: 'pi', found: true, connected: true, outdated: true },
+    { agent: 'antigravity', found: true, connected: false, outdated: false },
   ],
   cli: { name: 'diffity', path: '/usr/local/bin/diffity', installed: false, broken: false },
 };
@@ -860,6 +861,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     { id: 'codex', name: 'Codex', installed: false, binaryPath: null, authenticated: null, note: '`codex` not found on PATH' },
     { id: 'opencode', name: 'OpenCode', installed: false, binaryPath: null, authenticated: null, note: '`opencode` not found on PATH' },
     { id: 'pi', name: 'Pi', installed: false, binaryPath: null, authenticated: null, note: '`pi` not found on PATH' },
+    { id: 'antigravity', name: 'Antigravity', installed: false, binaryPath: null, authenticated: null, note: '`agy` not found on PATH' },
   ],
   list_chats: () => [],
   start_chat: (args) => {

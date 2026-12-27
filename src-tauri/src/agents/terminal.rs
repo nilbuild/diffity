@@ -41,6 +41,8 @@ pub fn display_name(client: &str) -> String {
         "OpenCode"
     } else if lower.contains("cursor") {
         "Cursor"
+    } else if lower.contains("antigravity") {
+        "Antigravity"
     } else if lower.trim() == "pi" {
         "Pi"
     } else if client.trim().is_empty() {
@@ -132,6 +134,7 @@ pub async fn resolve(backend: &dyn ReviewBackend, client: &TerminalClient, args:
             paths: Vec::new(),
             work_dir: None,
             from_terminal: true,
+            file_tools: false,
         },
         header,
     })
@@ -145,6 +148,7 @@ mod tests {
     fn names_known_clients_and_keeps_others() {
         assert_eq!(display_name("claude-code"), "Claude Code (terminal)");
         assert_eq!(display_name("codex-mcp-client"), "Codex (terminal)");
+        assert_eq!(display_name("antigravity-client"), "Antigravity (terminal)");
         assert_eq!(display_name("zed"), "zed (terminal)");
         assert_eq!(display_name("pi"), "Pi (terminal)");
         assert_eq!(display_name("copilot"), "copilot (terminal)");

@@ -209,7 +209,11 @@ impl McpBridge {
         };
         tracing::debug!(tool = %req.tool, mode = ?binding.mode, "mcp bridge call");
         if req.tool == LIST_TOOLS {
-            return Ok(json!(policy::allowed_tools(binding.mode)));
+            let mut allowed = policy::allowed_tools(binding.mode);
+            if binding.file_tools {
+                allowed.extend_from_slice(policy::FILE_TOOLS);
+            }
+            return Ok(json!(allowed));
         }
         self.run(&binding, &req.tool, req.args).await
     }
@@ -228,7 +232,8 @@ impl McpBridge {
 
     async fn run(&self, binding: &Binding, tool: &str, args: Value) -> Result<Value> {
         let terminal_tool = binding.from_terminal && policy::TERMINAL_TOOLS.contains(&tool);
-        if !terminal_tool && !policy::tool_allowed(binding.mode, tool) {
+        let file_tool = binding.file_tools && policy::FILE_TOOLS.contains(&tool);
+        if !terminal_tool && !file_tool && !policy::tool_allowed(binding.mode, tool) {
             return Err(AppError::new(
                 "forbidden",
                 format!("tool `{tool}` is not available in {:?} mode", binding.mode).to_lowercase(),

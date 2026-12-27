@@ -1,4 +1,5 @@
 pub mod acp;
+pub mod antigravity;
 pub mod backend;
 pub mod bridge;
 mod chats;

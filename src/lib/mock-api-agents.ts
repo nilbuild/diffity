@@ -64,9 +64,17 @@ const MODEL_CATALOGS: Record<string, ModelCatalog> = {
     currentModel: 'anthropic/claude-sonnet-5-6',
     fetchedAt: new Date().toISOString(),
   },
+  antigravity: {
+    models: [
+      { value: 'gemini-helium', name: 'Gemini Helium', efforts: CLAUDE_EFFORTS },
+      { value: 'gemini-4-hydrogen', name: 'Gemini Hydrogen', efforts: CLAUDE_EFFORTS },
+    ],
+    currentModel: 'gemini-helium',
+    fetchedAt: new Date().toISOString(),
+  },
 };
 
-const AGENT_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi' };
+const AGENT_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity' };
 
 /** What the mock agent writes for the fixture diff (tiny-serve gains an in-memory cache). */
 function fixtureGuide(sessionId: string, ref: string, fingerprint: string): Guide {
@@ -575,6 +583,7 @@ export function createAgentMockHandlers(deps: AgentMockDeps): Record<string, (ar
       { id: 'codex', name: 'Codex', installed: false, binaryPath: null, authenticated: null, note: '`codex` not found on PATH' },
       { id: 'opencode', name: 'OpenCode', installed: false, binaryPath: null, authenticated: null, note: '`opencode` not found on PATH' },
       { id: 'pi', name: 'Pi', installed: true, binaryPath: '/opt/homebrew/bin/pi', authenticated: true, note: null },
+      { id: 'antigravity', name: 'Antigravity', installed: true, binaryPath: '/opt/homebrew/bin/agy', authenticated: false, note: 'Run `agy login` in a terminal to sign in' },
     ],
     list_chats: (args) =>
       [...chats.values()]

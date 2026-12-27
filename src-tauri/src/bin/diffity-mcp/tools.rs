@@ -47,6 +47,32 @@ pub fn all() -> Vec<Tool> {
             true,
         ),
         tool(
+            "search_code",
+            "Search the project's files (tracked and untracked, not ignored) for text. Returns `path:line: text` per match.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Text to find, or a regular expression with `regex`." },
+                    "regex": { "type": "boolean", "description": "Treat query as a regular expression." },
+                    "caseSensitive": { "type": "boolean", "description": "Match case. Off by default." },
+                    "folder": { "type": "string", "description": "Search only this folder or file, relative to the project." }
+                },
+                "required": ["query"]
+            }),
+            true,
+        ),
+        tool(
+            "list_files",
+            "List the project's files (tracked and untracked, not ignored), one path per line.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "folder": { "type": "string", "description": "List only this folder, relative to the project." }
+                }
+            }),
+            true,
+        ),
+        tool(
             "add_comment",
             "Leave an inline review comment on lines of a file in the current diff. The file must be part of the diff and the \
              lines must exist on the chosen side. Put the finding in body and its category in severity (not in the body).",
@@ -203,6 +229,7 @@ pub fn all() -> Vec<Tool> {
 pub fn terminal() -> Vec<Tool> {
     let mut tools: Vec<Tool> = all()
         .into_iter()
+        .filter(|tool| !matches!(tool.name.as_ref(), "search_code" | "list_files"))
         .map(|mut tool| {
             let mut input = (*tool.input_schema).clone();
             let properties = input.entry("properties").or_insert_with(|| json!({}));
@@ -315,6 +342,8 @@ mod tests {
             [
                 "get_diff",
                 "list_threads",
+                "search_code",
+                "list_files",
                 "add_comment",
                 "add_general_comment",
                 "reply",

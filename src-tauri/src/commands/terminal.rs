@@ -21,16 +21,18 @@ pub enum TerminalAgent {
     Claude,
     Codex,
     Pi,
+    Antigravity,
 }
 
 impl TerminalAgent {
-    const ALL: [TerminalAgent; 3] = [TerminalAgent::Claude, TerminalAgent::Codex, TerminalAgent::Pi];
+    const ALL: [TerminalAgent; 4] = [TerminalAgent::Claude, TerminalAgent::Codex, TerminalAgent::Pi, TerminalAgent::Antigravity];
 
     fn cli(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Pi => "pi",
+            Self::Antigravity => "agy",
         }
     }
 
@@ -40,7 +42,7 @@ impl TerminalAgent {
         let mut args = vec!["mcp", "add"];
         match self {
             Self::Claude => args.extend(["--scope", "user", server]),
-            Self::Codex => args.push(server),
+            Self::Codex | Self::Antigravity => args.push(server),
             Self::Pi => args.extend([server, "--exposure", "direct"]),
         }
         args.push("--");
@@ -60,7 +62,7 @@ impl TerminalAgent {
     fn remove_args(self, server: &str) -> Vec<&str> {
         match self {
             Self::Claude => vec!["mcp", "remove", "--scope", "user", server],
-            Self::Codex | Self::Pi => vec!["mcp", "remove", server],
+            Self::Codex | Self::Pi | Self::Antigravity => vec!["mcp", "remove", server],
         }
     }
 }
@@ -180,6 +182,9 @@ fn registration(agent: TerminalAgent, cli: &Path) -> Registration {
     match agent {
         // pi has no `mcp get`, and `mcp list` connects to every server, so its config file is read instead.
         TerminalAgent::Pi => crate::agents::pi::user_mcp_server(agent.server()).map_or(Registration::Missing, |server| json_registration(&server)),
+        TerminalAgent::Antigravity => {
+            crate::agents::antigravity::user_mcp_server(agent.server()).map_or(Registration::Missing, |server| json_registration(&server))
+        }
         TerminalAgent::Claude => get(&[]).map_or(Registration::Missing, |out| claude_registration(&out)),
         TerminalAgent::Codex => match get(&["--json"]) {
             Some(out) => serde_json::from_str::<Value>(&out).map_or(Registration::Unreadable, |json| json_registration(&json["transport"])),

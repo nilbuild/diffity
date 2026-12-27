@@ -379,7 +379,7 @@ pub fn is_own_tool(title: Option<&str>) -> bool {
     if !detail.is_empty() && !labelled {
         return false;
     }
-    policy::READ_TOOLS.iter().chain(policy::WRITE_TOOLS).any(|t| *t == name)
+    policy::is_diffity_tool(name)
 }
 
 pub fn mcp_tool(kind: &str, title: Option<&str>) -> Option<String> {

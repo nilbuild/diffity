@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 
 use crate::core::scan::Importer;
 use crate::core::store::{current_scope, now};
-use crate::core::types::{CodeState, 
-    AuthorType, DiffResult, Guide, GuideAttention, GuideChapter, GuideContent, GuideFlowStep, GuideImpact, GuideNote,
+use crate::core::types::{
+    AuthorType, CodeState, DiffResult, Guide, GuideAttention, GuideChapter, GuideContent, GuideFlowStep, GuideImpact, GuideNote,
     NewThread, Severity, Side, SummaryDraft,
     Thread, ThreadStatus, GENERAL_FILE_PATH,
 };
@@ -30,6 +30,7 @@ pub struct Binding {
     pub paths: Vec<String>,
     pub work_dir: Option<String>,
     pub from_terminal: bool,
+    pub file_tools: bool,
 }
 
 fn repo_relative(b: &Binding, file: &str) -> String {
@@ -971,13 +972,92 @@ async fn ensure_on_session_branch(backend: &dyn ReviewBackend, b: &Binding) -> R
     ))
 }
 
+const MAX_LISTED: usize = 1_000;
+const MAX_MATCHES: usize = 300;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchArgs {
+    query: String,
+    #[serde(default)]
+    regex: bool,
+    #[serde(default)]
+    case_sensitive: bool,
+    folder: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct ListFilesArgs {
+    folder: Option<String>,
+}
+
+fn in_folder(path: &str, folder: &str) -> bool {
+    folder.is_empty() || path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn project_root(b: &Binding) -> std::path::PathBuf {
+    std::path::PathBuf::from(b.work_dir.as_deref().unwrap_or(&b.repo_path))
+}
+
+fn folder_arg(b: &Binding, folder: Option<String>) -> String {
+    let folder = folder.unwrap_or_default();
+    let root = project_root(b);
+    let trimmed = folder.trim().trim_end_matches('/');
+    if trimmed == "." || std::path::Path::new(trimmed) == root || trimmed == b.repo_path {
+        return String::new();
+    }
+    repo_relative(b, trimmed)
+}
+
+async fn search_code(b: &Binding, a: SearchArgs) -> Result<Value> {
+    if a.query.trim().is_empty() {
+        return Err(AppError::invalid("query is required"));
+    }
+    let (root, folder) = (project_root(b), folder_arg(b, a.folder));
+    let options = crate::core::search::SearchOptions {
+        query: a.query,
+        regex: a.regex,
+        case_sensitive: a.case_sensitive,
+        ..Default::default()
+    };
+    let found = tokio::task::spawn_blocking(move || {
+        crate::core::search::search_project(&root, &options, |path| in_folder(path, &folder))
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("task failed: {e}")))??;
+    let lines: Vec<String> = found
+        .files
+        .iter()
+        .flat_map(|file| file.matches.iter().map(move |m| format!("{}:{}: {}", file.path, m.line, m.text.trim_end())))
+        .take(MAX_MATCHES)
+        .collect();
+    if lines.is_empty() {
+        return Ok(Value::String("No matches.".into()));
+    }
+    let more = if found.truncated || found.total > lines.len() { "\n\nThere are more matches. Narrow the query or pass a folder." } else { "" };
+    Ok(Value::String(format!("{}{more}", lines.join("\n"))))
+}
+
+async fn list_files(b: &Binding, a: ListFilesArgs) -> Result<Value> {
+    let (root, folder) = (project_root(b), folder_arg(b, a.folder));
+    let files = tokio::task::spawn_blocking(move || crate::core::search::project_files(&root))
+        .await
+        .map_err(|e| AppError::internal(format!("task failed: {e}")))??;
+    let inside: Vec<&str> = files.iter().map(String::as_str).filter(|path| in_folder(path, &folder)).collect();
+    if inside.is_empty() {
+        return Ok(Value::String("No files there.".into()));
+    }
+    let more = if inside.len() > MAX_LISTED { format!("\n\n{} more files. Pass a folder to see them.", inside.len() - MAX_LISTED) } else { String::new() };
+    Ok(Value::String(format!("{}{more}", inside.iter().take(MAX_LISTED).copied().collect::<Vec<_>>().join("\n"))))
+}
+
 pub async fn call(
     backend: &dyn ReviewBackend,
     b: &Binding,
     tool: &str,
     raw: Value,
 ) -> Result<Value> {
-    if matches!(tool, "get_diff" | "add_comment" | "add_general_comment" | "set_guide" | "set_review_summary") {
+    if matches!(tool, "get_diff" | "search_code" | "list_files" | "add_comment" | "add_general_comment" | "set_guide" | "set_review_summary") {
         ensure_on_session_branch(backend, b).await?;
     }
     match tool {
@@ -1065,6 +1145,8 @@ pub async fn call(
                 .collect();
             Ok(json!({ "threads": list }))
         }
+        "search_code" => search_code(b, args(raw)?).await,
+        "list_files" => list_files(b, args(raw)?).await,
         "add_comment" => add_comment(backend, b, args(raw)?).await,
         "set_guide" => set_guide(backend, b, args(raw)?).await,
         "list_chats" => list_chats(backend, b, args(raw)?).await,
@@ -1466,6 +1548,7 @@ mod tests {
             paths: Vec::new(),
             work_dir: None,
             from_terminal: false,
+            file_tools: false,
         };
         (store, backend, binding)
     }
@@ -1676,5 +1759,27 @@ mod tests {
         b.edit_rejected.store(false, Ordering::SeqCst);
         call(&backend, &b, "resolve", json!({ "threadId": t.id })).await.unwrap();
         assert_eq!(store.get_thread(&t.id).unwrap().addressed_by.as_deref(), Some("Claude Code"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn file_tools_stay_in_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("copy");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "fn needle() {}\n").unwrap();
+        std::fs::write(root.join("b.rs"), "needle();\n").unwrap();
+        std::fs::write(dir.path().join("secret"), "needle secret\n").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("secret"), root.join("link")).unwrap();
+        let (_store, _backend, binding) = setup();
+        let binding = Binding { work_dir: Some(root.to_string_lossy().into_owned()), ..binding };
+        let search = |folder: Option<&str>| SearchArgs { query: "needle".into(), regex: false, case_sensitive: false, folder: folder.map(String::from) };
+        let all = search_code(&binding, search(None)).await.unwrap();
+        assert_eq!(all, "b.rs:1: needle();\nsrc/a.rs:1: fn needle() {}");
+        assert_eq!(search_code(&binding, search(Some("src/"))).await.unwrap(), "src/a.rs:1: fn needle() {}");
+        assert_eq!(search_code(&binding, search(Some(root.to_str().unwrap()))).await.unwrap(), all);
+        assert_eq!(search_code(&binding, search(Some("../"))).await.unwrap(), "No matches.");
+        let listed = list_files(&binding, ListFilesArgs { folder: Some("src".into()) }).await.unwrap();
+        assert_eq!(listed, "src/a.rs");
     }
 }

@@ -125,6 +125,17 @@ pub fn project_instructions(agents_md: &str) -> String {
 
 pub const REVIEW_COPY_NOTE: &str = "\n## Your working folder\n\nYour working folder is a read-only copy of this pull request at its latest commit, made for this review. Read any file there for context. You can't edit files or run commands in it. Give file paths relative to it, as they appear in the diff.\n";
 
+pub fn antigravity_note(project: &Path, read_only: bool) -> String {
+    let names = "The Diffity tools named `mcp__diffity_app__<tool>` below are called `mcp_diffity_app_<tool>` here.";
+    if !read_only {
+        return format!("## Tools here\n\n{names}");
+    }
+    format!(
+        "## Tools here\n\n{names}\n\nThe project is at `{}`. Your working folder is empty: read the project's files with `read_file` and absolute paths. This chat can't change anything, so the shell and file edits are off, for subagents too: don't call them. Use `mcp_diffity_app_search_code` to search the project and `mcp_diffity_app_list_files` to list its files instead of shell commands. In comments and answers give paths relative to the project.",
+        project.display()
+    )
+}
+
 pub fn review_copy_instructions(text: &str) -> String {
     let text = text.trim();
     if text.is_empty() {

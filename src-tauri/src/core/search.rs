@@ -259,6 +259,21 @@ pub fn search_code(repo: &Path, options: &SearchOptions) -> Result<SearchResult>
     Ok(result)
 }
 
+pub fn search_project(root: &Path, options: &SearchOptions, include: impl Fn(&str) -> bool) -> Result<SearchResult> {
+    let re = build_regex(options)?;
+    let listed = list_files(root)?;
+    let files: Vec<&str> = listed.iter().map(String::as_str).filter(|path| include(path) && is_plain_file(root, path)).collect();
+    Ok(search_files(root, &files, &re, &AtomicBool::new(false)))
+}
+
+pub fn project_files(root: &Path) -> Result<Vec<String>> {
+    Ok(list_files(root)?.iter().filter(|path| is_plain_file(root, path)).cloned().collect())
+}
+
+fn is_plain_file(root: &Path, path: &str) -> bool {
+    std::fs::symlink_metadata(root.join(path)).is_ok_and(|meta| meta.is_file())
+}
+
 /// Per repository: when its files were listed, and the list.
 type ListCache = Mutex<HashMap<String, (Instant, Arc<Vec<String>>)>>;
 

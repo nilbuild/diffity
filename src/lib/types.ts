@@ -819,7 +819,7 @@ export interface OpenRequest {
   newWindow: boolean;
 }
 
-export type TerminalAgent = 'claude' | 'codex' | 'pi';
+export type TerminalAgent = 'claude' | 'codex' | 'pi' | 'antigravity';
 
 export interface TerminalStatus {
   allowed: boolean;
