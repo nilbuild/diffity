@@ -106,6 +106,7 @@ export const FEATURES: Feature[] = [
     rows: [
       { term: '@claude', text: 'asks Claude Code' },
       { term: '@codex', text: 'asks Codex' },
+      { term: '@antigravity', text: 'asks Antigravity' },
       { term: 'Reply to an agent', text: 'your reply goes back to the same agent' },
     ],
     shot: { src: '/screenshots/claude-reply.gif', alt: 'Mentioning @claude in a comment and Claude replying in the thread' },
@@ -144,7 +145,7 @@ export const FEATURES: Feature[] = [
     group: 'with-agents',
     scene: { id: 'diffity-agents', label: 'You turn a dial to pick Claude or Codex, the chosen agent gets a new model and more effort, and it powers up.' },
     title: 'Pick your agent and model',
-    lead: 'Use Claude Code, Codex or both. The model menu lists the models of every agent you have installed, grouped by agent, so picking a model also picks the agent. You can also pick how much effort it puts in.',
+    lead: 'Use Claude Code, Codex, OpenCode, Pi or Antigravity. The model menu lists the models of every agent you have installed, grouped by agent, so picking a model also picks the agent. You can also pick how much effort it puts in.',
     isNew: true,
     navLabel: 'Agents and models',
     rows: [
@@ -160,6 +161,7 @@ export const FEATURES: Feature[] = [
       lines: [
         { command: 'npm i -g @anthropic-ai/claude-code', text: 'Claude Code, then run claude to log in' },
         { command: 'npm i -g @openai/codex', text: 'Codex, then run codex login' },
+        { command: 'brew install --cask antigravity-cli', text: 'Antigravity, then run agy to log in' },
       ],
     },
   },
@@ -183,7 +185,7 @@ export const FEATURES: Feature[] = [
     group: 'with-agents',
     navLabel: 'Hand off',
     title: 'Hand comments to your terminal agent',
-    lead: 'The agent that wrote the change has the context to fix it. Connect Claude Code or Codex from {Settings → Terminal}, then ask it to address your review. It reads your comments, makes the changes, replies in each thread and resolves the fixed ones.',
+    lead: 'The agent that wrote the change has the context to fix it. Connect Claude Code, Codex or Antigravity from {Settings → Terminal}, then ask it to address your review. It reads your comments, makes the changes, replies in each thread and resolves the fixed ones.',
     rows: [
       { term: 'Any MCP agent', text: 'OpenCode, Cursor and others, with the setup from the same place' },
       { term: 'Live', text: 'threads update in Diffity as it works, labelled with its name' },
@@ -191,7 +193,7 @@ export const FEATURES: Feature[] = [
     ],
     terminal: {
       title: 'In your agent',
-      meta: 'Claude Code or Codex',
+      meta: 'Claude Code, Codex or Antigravity',
       lines: [
         { command: 'address my Diffity review', text: 'reads, fixes, replies and resolves' },
         { command: "open it in Diffity when you're done", text: 'opens its changes for you to review' },
