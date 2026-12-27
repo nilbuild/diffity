@@ -13,6 +13,7 @@ import {
   treeEntriesOptions,
 } from '../../queries/tree';
 import { useTheme } from '../../hooks/use-theme';
+import { useHeldPositions } from '../../hooks/use-held-positions';
 import { useReviewDataReady, useReviewThreads } from '../../hooks/use-review-threads';
 import { useCommentActions } from '../../hooks/use-comment-actions';
 import { isThreadResolved, GENERAL_THREAD_FILE_PATH } from '../comments/types';
@@ -54,6 +55,8 @@ import { CopyPathButton } from '../ui/copy-path-button';
 import { TREE_REF } from '../../lib/types';
 import { useGitHubPr } from '../../hooks/use-repo-state';
 import { TreePrContext } from './tree-source';
+
+const NO_THREADS: CommentThread[] = [];
 
 function formatTreeThreadsForCopy(threads: CommentThread[]): string {
   const unresolvedThreads = threads.filter(
@@ -188,7 +191,8 @@ export function TreePage() {
     toast.info(`#${pr}’s files aren’t available`, { description: 'Open the pull request again to browse them.' });
     showPrFiles(null);
   }, [pr, treeData.missing, showPrFiles]);
-  const { data: threads = [], isFetched: threadsFetched } = useReviewThreads(sessionId);
+  const { data: serverThreads = NO_THREADS, isFetched: threadsFetched } = useReviewThreads(sessionId);
+  const threads = useHeldPositions(serverThreads, isStale);
   const commentActions = useCommentActions(sessionId, !!sessionId);
 
   const isFileMode = navType === 'file' && !!navPath;
@@ -380,6 +384,7 @@ export function TreePage() {
     queryClient.invalidateQueries({ queryKey: ['tree-entries'] });
     queryClient.invalidateQueries({ queryKey: ['tree-file-content'] });
     queryClient.invalidateQueries({ queryKey: ['raw-file'] });
+    queryClient.invalidateQueries({ queryKey: ['threads'] });
     resetStaleness();
   }, [queryClient, resetStaleness]);
 

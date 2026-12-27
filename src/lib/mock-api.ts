@@ -170,6 +170,7 @@ function insertThread(input: NewThread): Thread {
     updatedAt: now(),
     pending: reviewId !== null,
     reviewId,
+    code: 'same',
     viewRef: input.viewRef ?? [...sessions.values()].find((session) => session.id === input.sessionId)?.ref ?? null,
   };
   threads.set(id, thread);
@@ -198,6 +199,8 @@ function seedThreads() {
     body: 'This changes the return shape of `pluralize` — callers that concatenated the count will now print it twice.',
     severity: 'suggestion',
   });
+  reply.anchorContent = 'export function pluralize(count: number, word: string) {\n  return count === 1 ? word : `${word}s`;';
+  reply.code = 'changed';
   reply.comments.push(makeComment(reply.id, 'Good catch, I checked and there is only one caller. Updating it.', 'github', 'octocat'));
   insertThread({
     sessionId,

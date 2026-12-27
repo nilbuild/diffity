@@ -1,3 +1,5 @@
+import type { CodeState } from '../../lib/types';
+
 export const GENERAL_THREAD_FILE_PATH = '__general__';
 
 export const SEVERITY_LABELS: Record<string, string> = {
@@ -56,6 +58,7 @@ export interface CommentThread {
   promotedFrom?: string | null;
   /** The agent that addressed this thread; it stays open until you resolve it. */
   addressedBy?: string | null;
+  code?: CodeState;
 }
 
 export const DEFAULT_AUTHOR: CommentAuthor = { name: 'You', type: 'user' };

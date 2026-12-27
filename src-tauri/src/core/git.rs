@@ -106,6 +106,36 @@ pub fn run_with_stdin_bytes(repo: &Path, args: &[&str], input: &[u8]) -> Result<
     Ok(out.stdout)
 }
 
+pub fn read_objects(repo: &Path, specs: &[String]) -> Result<Vec<(String, Vec<u8>)>> {
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let input = specs.iter().map(|s| format!("{s}\n")).collect::<String>();
+    let out = run_with_stdin_bytes(repo, &["cat-file", "--batch"], input.as_bytes())?;
+    let mut found = Vec::new();
+    let mut at = 0;
+    for spec in specs {
+        let Some(len) = out[at..].iter().position(|b| *b == b'\n') else {
+            break;
+        };
+        let header = String::from_utf8_lossy(&out[at..at + len]).into_owned();
+        at += len + 1;
+        let mut fields = header.rsplit(' ');
+        let Some(size) = fields.next().and_then(|s| s.parse::<usize>().ok()) else {
+            continue;
+        };
+        let is_blob = fields.next() == Some("blob");
+        let Some(data) = out.get(at..at + size) else {
+            break;
+        };
+        if is_blob {
+            found.push((spec.clone(), data.to_vec()));
+        }
+        at += size + 1;
+    }
+    Ok(found)
+}
+
 pub fn split_nul(bytes: &[u8]) -> Vec<String> {
     bytes
         .split(|b| *b == 0)

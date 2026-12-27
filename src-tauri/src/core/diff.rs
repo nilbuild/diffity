@@ -837,7 +837,7 @@ fn fill_old_line_counts(repo: &Path, plan: &DiffPlan, files: &mut [DiffFileSumma
     Ok(())
 }
 
-fn read_source(repo: &Path, source: &Source, path: &str) -> Result<Option<Vec<u8>>> {
+pub(crate) fn read_source(repo: &Path, source: &Source, path: &str) -> Result<Option<Vec<u8>>> {
     match source {
         Source::EmptyTree => Ok(None),
         Source::Commit(sha) => git::show_file(repo, sha, path),
@@ -1042,7 +1042,7 @@ pub fn unstage_file(repo: &Path, paths: &[&str]) -> Result<()> {
 /// Files bigger than this get no "viewed" snapshot (the since-viewed diff is then unavailable).
 pub const VIEWED_SNAPSHOT_MAX_BYTES: usize = 1024 * 1024;
 
-fn write_blob(repo: &Path, data: &[u8]) -> Result<String> {
+pub(crate) fn write_blob(repo: &Path, data: &[u8]) -> Result<String> {
     Ok(git::run_with_stdin(repo, &["hash-object", "-w", "--stdin"], data)?.trim().to_string())
 }
 

@@ -21,6 +21,7 @@ fn thread(session_id: &str, file: &str, side: Side, lines: (u32, u32), anchor: O
         pending: None,
         view_ref: None,
         promoted_from: None,
+        anchor_blob: None,
     }
 }
 

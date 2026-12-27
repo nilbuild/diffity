@@ -9,6 +9,7 @@ import { useDiff } from '../../hooks/use-diff';
 import { useInfo } from '../../hooks/use-info';
 import { useTheme } from '../../hooks/use-theme';
 import { useKeyboard } from '../../hooks/use-keyboard';
+import { useHeldPositions } from '../../hooks/use-held-positions';
 import { useReviewDataReady, useReviewThreads } from '../../hooks/use-review-threads';
 import { useCommentActions } from '../../hooks/use-comment-actions';
 import { Toolbar, formatThreadsForCopy } from '../layout/toolbar';
@@ -138,7 +139,8 @@ export function DiffPage(props: DiffPageProps) {
   useReviewDataReady(reviewsEnabled ? sessionId : null, sessionId, reviewsEnabled ? sessionId : null);
   useUncommittedPathsReady(!!uncommittedTwin(refParam));
   const { data: serverThreads, isFetched: threadsFetched } = useReviewThreads(reviewsEnabled ? sessionId : null);
-  const allThreads = reviewsEnabled && serverThreads ? serverThreads : NO_THREADS;
+  const { isStale, resetStaleness } = useDiffStaleness(rawDiff?.fingerprint, refParam, showIgnored, !!info?.capabilities?.staleness);
+  const allThreads = useHeldPositions(reviewsEnabled && serverThreads ? serverThreads : NO_THREADS, isStale);
   const twin = uncommittedTwin(refParam);
   const uncommittedPaths = useUncommittedPaths();
   const diffPaths = useMemo(() => new Set(diff?.files.map(getFilePath) ?? []), [diff]);
@@ -158,7 +160,6 @@ export function DiffPage(props: DiffPageProps) {
   const canRevert = !!info?.capabilities?.revert;
   const canEdit = !!info?.capabilities?.edit;
   const suggestionTarget = useMemo(() => ({ canEdit }), [canEdit]);
-  const { isStale, resetStaleness } = useDiffStaleness(rawDiff?.fingerprint, refParam, showIgnored, !!info?.capabilities?.staleness);
   const { details: githubDetails, viewing: viewingPr } = useDiffPr(refParam);
   const ownPr = useOwnPr(githubDetails);
   const prNotOnDisk = usePrNotOnDisk(refParam);
@@ -440,12 +441,14 @@ export function DiffPage(props: DiffPageProps) {
 
   const handleRevert = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['diff'] });
+    queryClient.invalidateQueries({ queryKey: ['threads'] });
     queryClient.invalidateQueries({ queryKey: ['binary-versions'] });
   }, [queryClient]);
 
   const handleRefreshDiff = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['diff'] });
     queryClient.invalidateQueries({ queryKey: ['binary-versions'] });
+    queryClient.invalidateQueries({ queryKey: ['threads'] });
     resetStaleness();
   }, [queryClient, resetStaleness]);
 

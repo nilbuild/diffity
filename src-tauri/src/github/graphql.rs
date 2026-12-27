@@ -401,7 +401,7 @@ const COMMENT_FIELDS: &str = "databaseId body createdAt author{login __typename}
 pub fn threads_query() -> String {
     format!(
         "query($owner:String!,$name:String!,$number:Int!,$after:String){{repository(owner:$owner,name:$name){{\
-         pullRequest(number:$number){{reviewThreads(first:100,after:$after){{pageInfo{{hasNextPage endCursor}} nodes{{\
+         pullRequest(number:$number){{headRefOid reviewThreads(first:100,after:$after){{pageInfo{{hasNextPage endCursor}} nodes{{\
          id isResolved isOutdated path line startLine originalLine originalStartLine diffSide startDiffSide \
          comments(first:100){{pageInfo{{hasNextPage endCursor}} nodes{{{COMMENT_FIELDS}}}}}}}}}}}}}}}"
     )
@@ -515,6 +515,8 @@ pub struct FileNode {
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadsField {
+    #[serde(default)]
+    pub head_ref_oid: Option<String>,
     pub review_threads: Connection<RemoteThread>,
 }
 

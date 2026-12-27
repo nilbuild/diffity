@@ -424,6 +424,15 @@ pub struct Comment {
     pub mentions_agent: bool,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CodeState {
+    #[default]
+    Same,
+    Changed,
+    Removed,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Thread {
@@ -455,6 +464,10 @@ pub struct Thread {
     /// The agent that addressed this reviewer's thread; it stays open until the reviewer resolves it.
     #[serde(default)]
     pub addressed_by: Option<String>,
+    #[serde(default)]
+    pub anchor_blob: Option<String>,
+    #[serde(default)]
+    pub code: CodeState,
 }
 
 /// A deleted thread as it was, so Undo can put it back with the same ids.
@@ -493,6 +506,8 @@ pub struct NewThread {
     /// The agent's comment this draft is made from; one draft per comment.
     #[serde(default)]
     pub promoted_from: Option<String>,
+    #[serde(skip)]
+    pub anchor_blob: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -621,4 +636,6 @@ pub struct RepoThread {
     /// Left on uncommitted changes before those were kept per branch, so its branch is unknown (`is_legacy_session`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unassigned: bool,
+    #[serde(default)]
+    pub code: CodeState,
 }

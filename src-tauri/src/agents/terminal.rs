@@ -166,6 +166,7 @@ mod tests {
             pending: Some(pending),
             view_ref: None,
             promoted_from: None,
+            anchor_blob: None,
         }
     }
 

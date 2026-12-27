@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::core::placement;
 use crate::core::store::Store;
 use crate::core::types::{
     AuthorType, DiffResult, Guide, NewThread, Review, ReviewSession, Side, SummaryDraft, Thread, ThreadStatus,
@@ -95,12 +96,12 @@ impl ReviewBackend for CoreBackend {
         status: Option<ThreadStatus>,
     ) -> BoxFut<'_, Vec<Thread>> {
         let (store, id) = (self.store.clone(), session_id.to_string());
-        Box::pin(blocking(move || store.list_threads(&id, status)))
+        Box::pin(blocking(move || placement::list_threads(&store, &id, status)))
     }
 
     fn repo_threads(&self, repo_path: &str) -> BoxFut<'_, Vec<(ReviewSession, Thread)>> {
         let (store, repo) = (self.store.clone(), repo_path.to_string());
-        Box::pin(blocking(move || store.list_repo_threads(&repo)))
+        Box::pin(blocking(move || placement::list_repo_threads(&store, &repo)))
     }
 
     fn find_thread(&self, session_id: &str, id_or_prefix: &str) -> BoxFut<'_, Thread> {
@@ -110,13 +111,13 @@ impl ReviewBackend for CoreBackend {
             id_or_prefix.to_string(),
         );
         Box::pin(blocking(move || {
-            store.find_thread_by_prefix(&prefix, Some(&sid))
+            placement::placed_thread(&store, store.find_thread_by_prefix(&prefix, Some(&sid))?)
         }))
     }
 
     fn get_thread(&self, thread_id: &str) -> BoxFut<'_, Thread> {
         let (store, id) = (self.store.clone(), thread_id.to_string());
-        Box::pin(blocking(move || store.get_thread(&id)))
+        Box::pin(blocking(move || placement::placed_thread(&store, store.get_thread(&id)?)))
     }
 
     fn get_review(&self, review_id: &str) -> BoxFut<'_, Review> {
@@ -126,7 +127,7 @@ impl ReviewBackend for CoreBackend {
 
     fn create_thread(&self, input: NewThread) -> BoxFut<'_, Thread> {
         let store = self.store.clone();
-        Box::pin(blocking(move || store.create_thread(&input)))
+        Box::pin(blocking(move || placement::create_thread(&store, input)))
     }
 
     fn add_reply(
@@ -143,7 +144,7 @@ impl ReviewBackend for CoreBackend {
             author_name.to_string(),
         );
         Box::pin(blocking(move || {
-            store.add_reply(&id, &body, author_type, Some(&name))
+            placement::placed_thread(&store, store.add_reply(&id, &body, author_type, Some(&name))?)
         }))
     }
 
@@ -161,13 +162,14 @@ impl ReviewBackend for CoreBackend {
             author_name.to_string(),
         );
         Box::pin(blocking(move || {
-            store.set_thread_status_as(
+            let thread = store.set_thread_status_as(
                 &id,
                 status,
                 summary.as_deref(),
                 AuthorType::Agent,
                 Some(&name),
-            )
+            )?;
+            placement::placed_thread(&store, thread)
         }))
     }
 
@@ -178,6 +180,6 @@ impl ReviewBackend for CoreBackend {
             summary.map(String::from),
             author_name.to_string(),
         );
-        Box::pin(blocking(move || store.mark_addressed(&id, summary.as_deref(), &name)))
+        Box::pin(blocking(move || placement::placed_thread(&store, store.mark_addressed(&id, summary.as_deref(), &name)?)))
     }
 }

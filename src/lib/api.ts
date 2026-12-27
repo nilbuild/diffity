@@ -348,6 +348,7 @@ export function toCommentThread(thread: Thread): CommentThread {
     severity: thread.severity,
     promotedFrom: thread.promotedFrom ?? null,
     addressedBy: thread.addressedBy ?? null,
+    code: thread.code ?? 'same',
   };
 }
 

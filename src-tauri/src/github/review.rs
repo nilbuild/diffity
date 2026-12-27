@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::core::repo_threads::FileLines;
-use crate::core::types::{AuthorType, Comment, Severity, Side, Thread, ThreadStatus, GENERAL_FILE_PATH};
+use crate::core::types::{CodeState, AuthorType, Comment, Severity, Side, Thread, ThreadStatus, GENERAL_FILE_PATH};
 use serde::Serialize;
 
 use crate::github::graphql::{Actor, RemoteThread};
@@ -176,6 +176,7 @@ pub const REASON_OTHER_COMMIT: &str = "Can't be posted: left on a different comm
 pub const REASON_OTHER_BASE: &str = "Can't be posted: left on the old side of a different comparison than the PR";
 pub const REASON_LOCAL_CHANGES: &str =
     "Can't be posted: your local files differ from the PR head — commit & push or discard your changes first";
+pub const REASON_CODE_REMOVED: &str = "Can't be posted: the code it was left on was removed";
 pub const REASON_NO_VIEW: &str = "Can't be posted: the view it was left in no longer exists";
 
 /// What the PR diff looks like, for deciding whether a local comment can become a GitHub review comment.
@@ -230,6 +231,9 @@ pub fn postable_reason(thread: &Thread, anchor: Option<&SessionAnchor>, pr: &PrD
     }
     if thread.side == Side::New && anchor.new_is_local && pr.locally_changed.contains(&thread.file_path) {
         return Some(REASON_LOCAL_CHANGES);
+    }
+    if thread.code == CodeState::Removed {
+        return Some(REASON_CODE_REMOVED);
     }
     let start = if thread.start_line > 0 { thread.start_line } else { thread.end_line };
     let covered = pr
@@ -308,6 +312,9 @@ pub fn select_pushable(
             }
             if t.start_line == 0 {
                 return anchor.new_matches || anchor.old_matches;
+            }
+            if t.code == CodeState::Removed {
+                return false;
             }
             match t.side {
                 Side::New => anchor.new_matches,
@@ -496,6 +503,8 @@ mod pushable_tests {
             review_id: None,
             view_ref: None,
             promoted_from: None,
+            anchor_blob: None,
+            code: Default::default(),
             addressed_by: None,
         }
     }
@@ -660,6 +669,8 @@ mod candidate_tests {
             review_id: None,
             view_ref: None,
             promoted_from: None,
+            anchor_blob: None,
+            code: Default::default(),
             addressed_by: None,
         }
     }

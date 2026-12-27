@@ -4,13 +4,13 @@ import type { CommentAuthor, CommentSide, SubmitOptions } from './types';
 import { isThreadResolved } from './types';
 import { ThreadBadge } from '../ui/thread-badge';
 import { ThreadCard, ThreadMenu } from './thread-card';
-import { CheckCircleIcon, CommentIcon, FoldIcon, UnfoldIcon } from '../ui/icon';
+import { CheckCircleIcon, ChevronRightIcon, CommentIcon, FoldIcon, UnfoldIcon } from '../ui/icon';
 import { cn } from '../../lib/cn';
 import { commentPreview } from './comment-preview';
 import { threadLocation } from '../../lib/comment-navigation';
 import { AuthorAvatar } from './comment-bubble';
 import { useViewState } from '../../lib/view-state';
-import { appliedSuggestion } from '../../features/suggestions/suggestion';
+import { appliedSuggestion, sameCode } from '../../features/suggestions/suggestion';
 
 interface CommentThreadProps {
   thread: CommentThreadType;
@@ -38,6 +38,25 @@ function StatusBadge(props: { status: string }) {
     default:
       return null;
   }
+}
+
+function OriginalCode(props: { code: string }) {
+  const { code } = props;
+  const [shown, setShown] = useState(false);
+
+  return (
+    <div className="border-b border-border-muted">
+      <button
+        onClick={() => setShown(!shown)}
+        aria-expanded={shown}
+        className="flex items-center gap-1 px-3 h-7 text-xs text-text-muted hover:text-text transition-colors cursor-pointer"
+      >
+        <ChevronRightIcon size="xs" className={cn('transition-transform', shown && 'rotate-90')} />
+        Code when this was written
+      </button>
+      {shown && <pre className="px-3 pb-2 text-[12px] leading-5 font-mono text-text-secondary whitespace-pre overflow-x-auto max-h-48 overflow-y-auto select-text">{code}</pre>}
+    </div>
+  );
 }
 
 export function CommentThread(props: CommentThreadProps) {
@@ -81,8 +100,10 @@ export function CommentThread(props: CommentThreadProps) {
   }, [setIsCollapsed]);
 
   const isOutdated =
-    thread.anchorContent && currentCode && thread.anchorContent !== currentCode
+    !!thread.anchorContent && (thread.code === 'removed' || (!!currentCode && !sameCode(thread.anchorContent, currentCode)))
     && !appliedSuggestion(thread.comments.map((comment) => comment.body), currentCode);
+
+  const outdatedLabel = thread.code === 'removed' ? 'Code removed' : 'Code changed';
 
   if (isCollapsed) {
     const first = thread.comments[0];
@@ -94,7 +115,7 @@ export function CommentThread(props: CommentThreadProps) {
             ? <CheckCircleIcon className={cn('w-3.5 h-3.5 shrink-0', thread.status === 'resolved' ? 'text-added' : 'text-text-muted')} />
             : <CommentIcon className="w-3.5 h-3.5 shrink-0 text-text-muted" />}
           {thread.status === 'dismissed' && <ThreadBadge variant='dismissed' />}
-          {isOutdated && <ThreadBadge variant='outdated' />}
+          {isOutdated && <ThreadBadge variant='outdated'>{outdatedLabel}</ThreadBadge>}
           {first && (
             <span className="shrink-0" title={first.author.name}>
               <AuthorAvatar name={first.author.name} avatarUrl={first.author.avatarUrl} type={first.author.type} />
@@ -163,7 +184,7 @@ export function CommentThread(props: CommentThreadProps) {
         headerLeft={
           <>
             <StatusBadge status={thread.status} />
-            {isOutdated && <ThreadBadge variant='outdated' />}
+            {isOutdated && <ThreadBadge variant='outdated'>{outdatedLabel}</ThreadBadge>}
           </>
         }
         headerRight={resolved && (
@@ -177,7 +198,9 @@ export function CommentThread(props: CommentThreadProps) {
         )}
         menuItems={resolved ? [] : [{ label: 'Collapse', onSelect: () => setIsCollapsed(true) }]}
         currentCode={currentCode}
-      />
+      >
+        {isOutdated && <OriginalCode code={thread.anchorContent ?? ''} />}
+      </ThreadCard>
     </td>
   );
 

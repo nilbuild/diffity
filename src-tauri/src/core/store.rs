@@ -7,7 +7,7 @@ use crate::core::diff::WORKING_TREE_REFS;
 use crate::core::error::{AppError, Result};
 use crate::core::git;
 use crate::core::mentions;
-use crate::core::types::{
+use crate::core::types::{CodeState, 
     AuthorType, ClearedReview, Comment, Guide, GuideContent, NewThread, ProjectData, RecentRepo, Review, ReviewSession, ReviewState, ReviewVerdict, Severity, Side, SummaryDraft,
     Thread, ThreadSnapshot, ThreadStatus, ViewedFile, TREE_REF,
 };
@@ -463,7 +463,17 @@ fn migrate_v14(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-const SCHEMA_VERSION: i64 = 15;
+fn migrate_v16(conn: &Connection) -> Result<()> {
+    let has_column = conn
+        .prepare("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'anchor_blob'")?
+        .exists([])?;
+    if !has_column {
+        conn.execute_batch("ALTER TABLE threads ADD COLUMN anchor_blob TEXT NULL;")?;
+    }
+    Ok(())
+}
+
+const SCHEMA_VERSION: i64 = 16;
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -546,6 +556,9 @@ impl Store {
             }
             if version < 15 {
                 conn.execute_batch(MIGRATION_V15)?;
+            }
+            if version < 16 {
+                migrate_v16(conn)?;
             }
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             Ok(())
@@ -656,7 +669,7 @@ pub enum UpsertOutcome {
     Unchanged,
 }
 
-const THREAD_COLS: &str = "id, session_id, file_path, side, start_line, end_line, status, severity, anchor_content, github_thread_id, created_at, updated_at, review_id, view_ref, promoted_from, addressed_by";
+const THREAD_COLS: &str = "id, session_id, file_path, side, start_line, end_line, status, severity, anchor_content, github_thread_id, created_at, updated_at, review_id, view_ref, promoted_from, addressed_by, anchor_blob";
 const COMMENT_COLS: &str = "id, thread_id, author_type, author_name, body, github_comment_id, created_at, pending, review_id";
 const REVIEW_COLS: &str = "id, session_id, state, body, verdict, created_at, submitted_at";
 
@@ -683,6 +696,8 @@ fn row_to_thread(r: &Row) -> rusqlite::Result<Thread> {
         view_ref: r.get(13)?,
         promoted_from: r.get(14)?,
         addressed_by: r.get(15)?,
+        anchor_blob: r.get(16)?,
+        code: CodeState::Same,
     })
 }
 
@@ -1155,7 +1170,7 @@ impl Store {
              WHERE s.repo_path = ?1 ORDER BY t.updated_at DESC, t.rowid DESC"
         ))?;
         let rows = stmt
-            .query_map([repo_path], |r| Ok((row_to_thread(r)?, r.get::<_, String>(16)?, r.get::<_, String>(17)?)))?
+            .query_map([repo_path], |r| Ok((row_to_thread(r)?, r.get::<_, String>(17)?, r.get::<_, String>(18)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows.into_iter()
             .map(|(thread, r#ref, scope)| {
@@ -1247,8 +1262,8 @@ impl Store {
             None
         };
         tx.execute(
-            "INSERT INTO threads (id, session_id, file_path, side, start_line, end_line, status, severity, anchor_content, created_at, updated_at, review_id, view_ref, promoted_from)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'open', ?7, ?8, ?9, ?9, ?10, COALESCE(?11, (SELECT ref FROM review_sessions WHERE id = ?2)), ?12)",
+            "INSERT INTO threads (id, session_id, file_path, side, start_line, end_line, status, severity, anchor_content, created_at, updated_at, review_id, view_ref, promoted_from, anchor_blob)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'open', ?7, ?8, ?9, ?9, ?10, COALESCE(?11, (SELECT ref FROM review_sessions WHERE id = ?2)), ?12, ?13)",
             params![
                 id,
                 input.session_id,
@@ -1261,7 +1276,8 @@ impl Store {
                 ts,
                 review_id,
                 input.view_ref,
-                input.promoted_from
+                input.promoted_from,
+                input.anchor_blob
             ],
         )?;
         let author_name = input
@@ -1456,8 +1472,8 @@ impl Store {
         let promoted_from = t.promoted_from.as_deref().filter(|id| exists("threads", Some(id)).unwrap_or(false));
         tx.execute(
             "INSERT INTO threads (id, session_id, file_path, side, start_line, end_line, status, severity, anchor_content,
-               github_thread_id, github_comment_id, created_at, updated_at, review_id, view_ref, promoted_from, addressed_by)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+               github_thread_id, github_comment_id, created_at, updated_at, review_id, view_ref, promoted_from, addressed_by, anchor_blob)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
             params![
                 t.id,
                 t.session_id,
@@ -1476,6 +1492,7 @@ impl Store {
                 t.view_ref,
                 promoted_from,
                 t.addressed_by,
+                t.anchor_blob,
             ],
         )?;
         for c in &t.comments {

@@ -51,6 +51,7 @@ app = [
   "dep:tracing",
   "dep:tracing-subscriber",
   "dep:rusqlite",
+  "dep:similar",
   "dep:notify",
   "dep:ignore",
   "dep:regex",
@@ -104,6 +105,7 @@ tauri-plugin-process = { version = "2.4.0", optional = true }
 tauri-plugin-system-fonts = { version = "2.0.2", optional = true }
 tauri-plugin-deep-link = { version = "2", optional = true }
 tauri-plugin-notification = { version = "2.5.0", optional = true }
+similar = { version = "3.3.0", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6.4", optional = true }

@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::core::scan::Importer;
 use crate::core::store::{current_scope, now};
-use crate::core::types::{
+use crate::core::types::{CodeState, 
     AuthorType, DiffResult, Guide, GuideAttention, GuideChapter, GuideContent, GuideFlowStep, GuideImpact, GuideNote,
     NewThread, Severity, Side, SummaryDraft,
     Thread, ThreadStatus, GENERAL_FILE_PATH,
@@ -304,6 +304,8 @@ fn thread_json(t: &Thread) -> Value {
         "side": t.side,
         "startLine": t.start_line,
         "endLine": t.end_line,
+        "codeState": t.code,
+        "commentedCode": if t.code == CodeState::Same { None } else { t.anchor_content.as_deref() },
         "status": t.status,
         "addressedBy": t.addressed_by,
         "severity": t.severity,
@@ -451,6 +453,7 @@ async fn add_comment(backend: &dyn ReviewBackend, b: &Binding, a: CommentArgs) -
             pending: None,
             view_ref: Some(b.r#ref.clone()),
             promoted_from: None,
+            anchor_blob: None,
         })
         .await?;
     Ok(json!({ "created": thread_json(&thread) }))
@@ -1087,6 +1090,7 @@ pub async fn call(
                     pending: None,
                     view_ref: Some(b.r#ref.clone()),
                     promoted_from: None,
+                    anchor_blob: None,
                 })
                 .await?;
             Ok(json!({ "created": thread_json(&thread) }))
@@ -1481,6 +1485,7 @@ mod tests {
             pending: Some(pending),
             view_ref: None,
             promoted_from: None,
+            anchor_blob: None,
         }
     }
 

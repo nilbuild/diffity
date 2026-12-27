@@ -18,6 +18,7 @@ use crate::github::review::{self, PushCandidate, PushComment};
 use crate::github::types::*;
 
 struct FullThread {
+    head: Option<String>,
     thread: RemoteThread,
     comments: Vec<RemoteComment>,
 }
@@ -318,11 +319,12 @@ impl GithubService {
                     json!({ "owner": slug.owner, "name": slug.name, "number": number, "after": after }),
                 )
                 .await?;
-            let conn = data
+            let field = data
                 .repository
                 .and_then(|r| r.pull_request)
-                .ok_or_else(|| AppError::not_found(format!("PR #{number} not found")))?
-                .review_threads;
+                .ok_or_else(|| AppError::not_found(format!("PR #{number} not found")))?;
+            let head = field.head_ref_oid;
+            let conn = field.review_threads;
             let next = conn.next_cursor();
             for mut thread in conn.into_items() {
                 let comments_conn = std::mem::replace(
@@ -339,7 +341,7 @@ impl GithubService {
                     cursor = more.next_cursor();
                     comments.extend(more.into_items());
                 }
-                out.push(FullThread { thread, comments });
+                out.push(FullThread { head: head.clone(), thread, comments });
             }
             match next {
                 Some(cursor) => after = Some(cursor),
@@ -812,7 +814,7 @@ impl GithubService {
                 anchors.insert(session_id.clone(), anchor);
                 sessions.insert(session_id, session_ref);
             }
-            let threads = db::list_repo_threads(&store, &repo)?;
+            let threads = db::list_placed_threads(&store, &repo)?;
             add_view_anchors(&mut anchors, &sessions, &threads, |view| {
                 session_anchor(repo_dir, view, &pr_ref, &head_for_anchor, pr_base.as_deref())
             });
@@ -1180,7 +1182,7 @@ impl GithubService {
                 anchors.insert(session_id.clone(), anchor);
                 sessions.insert(session_id, session_ref);
             }
-            let threads = db::list_repo_threads(&store, &repo)?;
+            let threads = db::list_placed_threads(&store, &repo)?;
             add_view_anchors(&mut anchors, &sessions, &threads, |view| {
                 session_anchor(repo_dir, view, &pr_ref, &head, pr_base.as_deref())
             });
@@ -1255,6 +1257,7 @@ impl GithubService {
             .filter_map(|t| t.github_thread_id.clone().map(|id| (id, t)))
             .collect();
         let deleted = db::deleted_github_threads(&self.store)?;
+        let codes = remote_codes(repo_path, &remote_threads).await?;
         let mut result = PullResult::default();
 
         for full in &remote_threads {
@@ -1262,7 +1265,11 @@ impl GithubService {
                 result.skipped += 1;
                 continue;
             }
+            let code = codes.get(&full.thread.id);
             if let Some(existing) = local.get(&full.thread.id) {
+                if let (None, Some(code), Some(spec)) = (&existing.anchor_blob, code, review::map_remote_thread(&full.thread)) {
+                    db::set_thread_position(&self.store, &existing.id, spec.start_line, spec.end_line, code)?;
+                }
                 if self.merge_into_existing(existing, full)? {
                     result.updated += 1;
                 } else {
@@ -1282,6 +1289,7 @@ impl GithubService {
             let thread_id = db::insert_remote_thread(
                 &self.store,
                 &NewRemoteThread {
+                    code,
                     session_id,
                     file_path: &spec.file_path,
                     side: spec.side,
@@ -1810,6 +1818,34 @@ fn add_view_anchors(
             .entry(review::view_anchor_key(&thread.session_id, view))
             .or_insert_with(|| anchor_of(view));
     }
+}
+
+async fn remote_codes(repo_path: &str, threads: &[FullThread]) -> Result<HashMap<String, db::RemoteCode>> {
+    let wanted: Vec<(String, String, u32, u32)> = threads
+        .iter()
+        .filter(|full| full.thread.line.is_some())
+        .filter_map(|full| {
+            let spec = review::map_remote_thread(&full.thread).filter(|spec| spec.side == crate::core::types::Side::New)?;
+            let head = full.head.as_ref()?;
+            Some((full.thread.id.clone(), format!("{head}:{}", spec.file_path), spec.start_line, spec.end_line))
+        })
+        .collect();
+    let repo = repo_path.to_string();
+    tokio::task::spawn_blocking(move || {
+        let repo = std::path::Path::new(&repo);
+        let specs: Vec<String> = wanted.iter().map(|(_, spec, _, _)| spec.clone()).collect::<HashSet<_>>().into_iter().collect();
+        let files = crate::core::placement::snapshots(repo, &specs);
+        wanted
+            .into_iter()
+            .filter_map(|(id, spec, start, end)| {
+                let (blob, content) = files.get(&spec)?;
+                let snippet = crate::core::placement::lines_at(content, start, end)?;
+                Some((id, db::RemoteCode { blob: blob.clone(), snippet }))
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))
 }
 
 fn session_anchor(

@@ -4,7 +4,7 @@ use crate::core::types::{
     AuthorType, ClearedReview, Guide, NewThread, RepoThread, Review, ReviewSession, ReviewVerdict, SummaryDraft, Thread, ThreadSnapshot, ThreadStatus, ViewedFile,
     TREE_REF,
 };
-use crate::core::{diff, repo_threads};
+use crate::core::{diff, placement, repo_threads};
 use crate::core::AppError;
 use tauri::{AppHandle, State};
 
@@ -22,7 +22,8 @@ pub async fn get_session(
 
 #[tauri::command]
 pub async fn list_threads(state: State<'_, AppState>, session_id: String) -> Result<Vec<Thread>, AppError> {
-    state.store.list_threads(&session_id, None)
+    let store = state.store.clone();
+    blocking(move || placement::list_threads(&store, &session_id, None)).await
 }
 
 /// Every thread of the repo across its views (uncommitted, commits, ranges, file browser), with a label for
@@ -44,7 +45,8 @@ pub async fn create_thread(
     state: State<'_, AppState>,
     input: NewThread,
 ) -> Result<Thread, AppError> {
-    let thread = state.store.create_thread(&input)?;
+    let store = state.store.clone();
+    let thread = blocking(move || placement::create_thread(&store, input)).await?;
     emit_threads_changed(&app, &thread.session_id);
     Ok(thread)
 }

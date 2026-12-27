@@ -329,6 +329,7 @@ mod terminal_e2e {
                 pending: Some(false),
                 view_ref: None,
                 promoted_from: None,
+                anchor_blob: None,
             })
             .unwrap();
         let backend: Arc<dyn ReviewBackend> = Arc::new(crate::agents::core_backend::CoreBackend::new(store.clone()));

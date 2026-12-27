@@ -313,6 +313,8 @@ export interface Comment {
   mentionsAgent: boolean;
 }
 
+export type CodeState = 'same' | 'changed' | 'removed';
+
 export interface Thread {
   id: string;
   sessionId: string;
@@ -336,6 +338,8 @@ export interface Thread {
   promotedFrom?: string | null;
   /** The agent that addressed this reviewer's thread; it stays open until the reviewer resolves it. */
   addressedBy?: string | null;
+  anchorBlob?: string | null;
+  code?: CodeState;
 }
 
 /** A deleted thread as it was, for Undo. */
@@ -793,6 +797,7 @@ export interface RepoThread {
   otherBranch?: string;
   /** Left on uncommitted changes before those were kept per branch, so which branch it belongs to is unknown. */
   unassigned?: boolean;
+  code?: CodeState;
 }
 
 export interface PrRefreshedPayload {
