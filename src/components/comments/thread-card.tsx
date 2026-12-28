@@ -6,6 +6,8 @@ import { cn } from '../../lib/cn';
 import { enqueueClaude, useThreadActivity, useThreadRunLabel } from '../../features/claude/claude-runner';
 import { agentByName, agentMeta } from '../../features/claude/agents';
 import { pickForAgent, useRunPick } from '../../features/claude/model-setting';
+import { agentCommentToAnswer, isTerminalAgent, useAutoReply, withoutTerminalSuffix } from '../../features/claude/auto-reply-setting';
+import { ThreadRun } from '../../features/claude/comment-run';
 import { AskClaudeThreadButton } from '../../features/claude/ask-claude-thread';
 import { useReviewState } from '../../features/review/review-state';
 import { EllipsisVerticalIcon, GitHubIcon, GitPullRequestIcon, SparkleIcon } from '../ui/icon';
@@ -14,7 +16,6 @@ import * as api from '../../lib/api';
 import { useDiffPr } from '../../hooks/use-repo-state';
 import { hasDraft } from './comment-form';
 import { useViewState } from '../../lib/view-state';
-import { Spinner } from '../icons/spinner';
 import { useState } from 'react';
 import { SuggestionThreadContext } from '../../features/suggestions/suggestion-block';
 import { PromoteForm } from '../../features/review/promote-form';
@@ -175,10 +176,14 @@ export function ThreadCard(props: ThreadCardProps) {
   const canAskClaude = review.enabled && !resolved && !thread.pending && activity === 'idle' && !!onReply;
   const last = thread.comments[thread.comments.length - 1];
   const lastByClaude = last?.author.type === 'agent';
-  const lastAgentName = lastByClaude ? agentByName(last.author.name)?.short ?? last.author.name : null;
+  const lastAgentName = lastByClaude ? agentByName(last.author.name)?.short ?? withoutTerminalSuffix(last.author.name) : null;
   const fixPick = useRunPick('fix', api.getRepoPath());
   const askPick = pickForAgent(fixPick, (lastByClaude ? agentByName(last.author.name)?.id : null) ?? fixPick.agent);
   const askAgent = agentMeta(askPick.agent);
+  const autoReply = useAutoReply() ?? false;
+  const answered = agentCommentToAnswer(thread.comments, autoReply);
+  const answeredAgent = answered ? agentByName(answered.author.name) : undefined;
+  const terminalAgent = answered && isTerminalAgent(answered.author.name) ? answeredAgent?.short ?? withoutTerminalSuffix(answered.author.name) : null;
   const runLabel = useThreadRunLabel(thread.id);
   const showAskClaude = canAskClaude && !lastByClaude;
   const addressedBy = !resolved && thread.addressedBy ? agentByName(thread.addressedBy)?.short ?? thread.addressedBy : null;
@@ -267,15 +272,10 @@ export function ThreadCard(props: ThreadCardProps) {
         ))}
       </SuggestionThreadContext.Provider>
       {lastByClaude && activity === 'idle' && <UncommittedChangeNote filePath={thread.filePath} />}
-      {activity !== 'idle' && (
+      {activity === 'working' && <ThreadRun threadId={thread.id} label={runLabel} />}
+      {activity === 'queued' && (
         <div className="flex items-center gap-2 pl-10 pr-3 pb-2 text-xs text-text-muted">
-          <span className="flex justify-center shrink-0">
-            {activity === 'working' ? (
-              <Spinner className="text-claude" />
-            ) : (
-              <SparkleIcon className="w-3 h-3 text-claude" />
-            )}
-          </span>
+          <SparkleIcon className="w-3 h-3 shrink-0 text-claude" />
           {runLabel}
         </div>
       )}
@@ -304,7 +304,9 @@ export function ThreadCard(props: ThreadCardProps) {
               draftKey={replyKey}
               threadPending={!!thread.pending}
               suggestionCode={thread.side === 'new' ? currentCode ?? thread.anchorContent ?? undefined : undefined}
-              replyAgent={review.enabled ? lastAgentName : null}
+              replyAgent={review.enabled && answered ? agentMeta(answeredAgent?.id ?? fixPick.agent).short : null}
+              onGitHub={!!thread.githubThreadId}
+              terminalAgent={terminalAgent}
             />
           </div>
         ) : (

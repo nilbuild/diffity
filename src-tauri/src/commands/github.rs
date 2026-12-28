@@ -1,7 +1,7 @@
 use crate::core::types::Thread;
 use crate::core::AppError;
 use crate::github::{
-    DeviceCode, GitOpResult, GithubAuthStatus, GithubPendingAction, PrInbox, PullRequest, PullResult, PushResult, ReviewCandidates,
+    DeviceCode, GitOpResult, GithubAuthStatus, GithubPendingAction, HeldPr, PrHead, PrInbox, PullRequest, PullResult, PushResult, ReviewCandidates,
     ReviewEvent, StashResult,
 };
 use serde_json::json;
@@ -227,6 +227,34 @@ pub async fn git_stash_restore(
     result
 }
 
+/// Moves local `branch` and, with `carry`, its uncommitted changes from the worktree at `from` to `to`. Holds both
+/// folders against agent runs in every window while it works.
+#[tauri::command]
+pub async fn git_move_branch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+    branch: String,
+    carry: bool,
+    label: String,
+) -> Result<crate::github::gitcli::BranchMove, AppError> {
+    let busy = || AppError::new("busy", "An agent is working in one of these folders. Stop it first, then try again.");
+    let _from = state.agents.try_hold_repo(&from).ok_or_else(busy)?;
+    let _to = state.agents.try_hold_repo(&to).ok_or_else(busy)?;
+    let result = crate::github::gitcli::move_branch(&from, &to, &branch, carry, &label).await;
+    for repo_path in [&from, &to] {
+        let _ = app.emit("repo-changed", json!({ "repoPath": repo_path }));
+    }
+    result
+}
+
+/// The PRs among `heads` whose branch is checked out in another worktree of `repo_path`.
+#[tauri::command]
+pub async fn git_held_prs(state: State<'_, AppState>, repo_path: String, heads: Vec<PrHead>) -> Result<Vec<HeldPr>, AppError> {
+    state.github.held_prs(&repo_path, heads).await
+}
+
 /// Switches to a local branch (or commit); refuses when tracked files are dirty (code `dirty`).
 #[tauri::command]
 pub async fn git_checkout(
@@ -278,7 +306,7 @@ pub async fn push_review(
             }
         }
     }
-    emit_repo_threads_changed(&app, &state, &repo_path);
+    emit_repo_threads_changed(&app, &state.store, &repo_path);
     result
 }
 
@@ -291,7 +319,7 @@ pub async fn pull_review(
     pr_number: u64,
 ) -> Result<PullResult, AppError> {
     let result = state.github.pull_review(&repo_path, &session_id, pr_number).await;
-    emit_repo_threads_changed(&app, &state, &repo_path);
+    emit_repo_threads_changed(&app, &state.store, &repo_path);
     result
 }
 
@@ -315,8 +343,8 @@ pub async fn github_review_candidates(
     state.github.review_candidates(&repo_path, pr_number).await
 }
 
-fn emit_repo_threads_changed(app: &AppHandle, state: &AppState, repo_path: &str) {
-    let sessions = crate::github::db::list_repo_sessions(&state.store, repo_path).unwrap_or_default();
+pub(crate) fn emit_repo_threads_changed(app: &AppHandle, store: &crate::core::Store, repo_path: &str) {
+    let sessions = crate::github::db::list_repo_sessions(store, repo_path).unwrap_or_default();
     for (session_id, _) in sessions {
         emit_threads_changed(app, &session_id);
     }

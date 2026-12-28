@@ -1,8 +1,9 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use crate::agents::types::{Chat, ChatMessage};
 use crate::core::types::{
-    AuthorType, DiffResult, Guide, NewThread, Review, ReviewSession, Side, Thread, ThreadStatus,
+    AuthorType, DiffResult, Guide, NewThread, Review, ReviewSession, Side, SummaryDraft, Thread, ThreadStatus,
 };
 use crate::core::Result;
 
@@ -43,6 +44,10 @@ pub trait ReviewBackend: Send + Sync + 'static {
     ) -> BoxFut<'_, Thread>;
     /// Replaces the session's guide.
     fn save_guide(&self, guide: Guide) -> BoxFut<'_, ()>;
+    fn save_summary_draft(&self, draft: SummaryDraft) -> BoxFut<'_, ()>;
+    fn range_views(&self, repo_path: &str) -> BoxFut<'_, Vec<String>>;
+    fn chats(&self, repo_path: &str, r#ref: Option<&str>) -> BoxFut<'_, Vec<Chat>>;
+    fn chat_messages(&self, chat_id: &str) -> BoxFut<'_, Vec<ChatMessage>>;
     fn set_thread_status(
         &self,
         thread_id: &str,

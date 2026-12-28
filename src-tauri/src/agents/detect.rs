@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::agents::types::AgentInfo;
 
-pub const CLAUDE_ACP_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.84.0";
+pub const CLAUDE_ACP_PACKAGE: &str = "@agentclientprotocol/claude-agent-acp@0.119.2";
 pub const CODEX_ACP_PACKAGE: &str = "@agentclientprotocol/codex-acp@2.0.0";
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
@@ -22,6 +22,8 @@ pub const OPENCODE_CONFIG: &str = r#"{"permission":{"edit":"ask","bash":"ask","w
 /// `--tools` (1.0.4), `--tools +name` and `aborted` on `agent_settled` (1.1.0).
 pub const PI_MIN_VERSION: (u64, u64, u64) = (1, 1, 0);
 
+pub const ANTIGRAVITY_MIN_VERSION: (u64, u64, u64) = (1, 5, 26);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentKind {
     Claude,
@@ -29,6 +31,7 @@ pub enum AgentKind {
     Gemini,
     OpenCode,
     Pi,
+    Antigravity,
 }
 
 /// How Diffity talks to an agent.
@@ -41,9 +44,9 @@ pub enum Transport {
 }
 
 impl AgentKind {
-    pub const ALL: [AgentKind; 5] = [AgentKind::Claude, AgentKind::Codex, AgentKind::Gemini, AgentKind::OpenCode, AgentKind::Pi];
+    pub const ALL: [AgentKind; 6] = [AgentKind::Claude, AgentKind::Codex, AgentKind::Gemini, AgentKind::OpenCode, AgentKind::Pi, AgentKind::Antigravity];
     /// Agents exposed to the app. Gemini launch code is kept intact — add it here to enable it.
-    pub const ENABLED: [AgentKind; 4] = [AgentKind::Claude, AgentKind::Codex, AgentKind::OpenCode, AgentKind::Pi];
+    pub const ENABLED: [AgentKind; 5] = [AgentKind::Claude, AgentKind::Codex, AgentKind::OpenCode, AgentKind::Pi, AgentKind::Antigravity];
 
     pub fn transport(self) -> Transport {
         match self {
@@ -73,6 +76,7 @@ impl AgentKind {
             "gemini" => Some(Self::Gemini),
             "opencode" => Some(Self::OpenCode),
             "pi" => Some(Self::Pi),
+            "antigravity" => Some(Self::Antigravity),
             _ => None,
         }
     }
@@ -84,6 +88,7 @@ impl AgentKind {
             Self::Gemini => "gemini",
             Self::OpenCode => "opencode",
             Self::Pi => "pi",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -94,6 +99,7 @@ impl AgentKind {
             Self::Gemini => "Gemini",
             Self::OpenCode => "OpenCode",
             Self::Pi => "Pi",
+            Self::Antigravity => "Antigravity",
         }
     }
 
@@ -104,6 +110,7 @@ impl AgentKind {
             Self::Gemini => "gemini",
             Self::OpenCode => "opencode",
             Self::Pi => "pi",
+            Self::Antigravity => "agy",
         }
     }
 
@@ -111,7 +118,7 @@ impl AgentKind {
         match self {
             Self::Claude => Some(("claude-agent-acp", CLAUDE_ACP_PACKAGE)),
             Self::Codex => Some(("codex-acp", CODEX_ACP_PACKAGE)),
-            Self::Gemini | Self::OpenCode | Self::Pi => None,
+            Self::Gemini | Self::OpenCode | Self::Pi | Self::Antigravity => None,
         }
     }
 }
@@ -186,6 +193,36 @@ async fn claude_authenticated(bin: &Path) -> Option<bool> {
 
 async fn codex_authenticated(bin: &Path) -> Option<bool> {
     probe(bin, &["login", "status"]).await.map(|o| o.success)
+}
+
+async fn antigravity_authenticated(bin: &Path) -> Option<bool> {
+    if crate::agents::antigravity::uses_api_key() {
+        return None;
+    }
+    probe(bin, &["login", "--status"]).await.map(|o| o.success)
+}
+
+fn antigravity_launch(bin: &Path) -> LaunchSpec {
+    LaunchSpec {
+        command: bin.to_path_buf(),
+        args: vec!["acp".into()],
+        env: vec![("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into())],
+    }
+}
+
+async fn antigravity_launch_checked(bin: &Path) -> Result<LaunchSpec, String> {
+    let Some(out) = probe(bin, &["--version"]).await.filter(|o| o.success) else {
+        return Err(format!("`{}` didn't answer `--version`. Is it the Antigravity CLI?", bin.display()));
+    };
+    let Some(version) = parse_version(&out.stdout) else {
+        return Err(format!("Couldn't read the Antigravity CLI version from `{}`.", out.stdout.trim()));
+    };
+    if version < ANTIGRAVITY_MIN_VERSION {
+        let (a, b, c) = version;
+        let (x, y, z) = ANTIGRAVITY_MIN_VERSION;
+        return Err(format!("Diffity needs the Antigravity CLI {x}.{y}.{z} or newer (found {a}.{b}.{c}). Run `agy update`, then click Re-detect."));
+    }
+    Ok(antigravity_launch(bin))
 }
 
 async fn gemini_acp_flag(bin: &Path) -> &'static str {
@@ -343,11 +380,13 @@ pub async fn detect_with(kind: AgentKind, custom_path: Option<&str>) -> Detected
         AgentKind::Claude => adapter_launch(kind, find_in_path("npx").as_deref()),
         AgentKind::OpenCode => Ok(opencode_launch(&cli)),
         AgentKind::Pi => pi_launch_checked(&cli).await,
+        AgentKind::Antigravity => antigravity_launch_checked(&cli).await,
     };
     info.authenticated = match kind {
         AgentKind::Claude => claude_authenticated(&cli).await,
         AgentKind::Codex => codex_authenticated(&cli).await,
         // Providers are signed in one by one (OpenCode also has free models); the model list shows which.
+        AgentKind::Antigravity => antigravity_authenticated(&cli).await,
         AgentKind::Gemini | AgentKind::OpenCode | AgentKind::Pi => None,
     };
 
@@ -434,6 +473,7 @@ async fn detect_custom(kind: AgentKind, custom: PathBuf) -> DetectedAgent {
             }),
             AgentKind::OpenCode => Ok(opencode_launch(&custom)),
             AgentKind::Pi => pi_launch_checked(&custom).await,
+            AgentKind::Antigravity => antigravity_launch_checked(&custom).await,
         };
         (launch, Some(custom.clone()))
     };
@@ -441,6 +481,7 @@ async fn detect_custom(kind: AgentKind, custom: PathBuf) -> DetectedAgent {
     info.authenticated = match (kind, auth_cli.as_deref()) {
         (AgentKind::Claude, Some(cli)) => claude_authenticated(cli).await,
         (AgentKind::Codex, Some(cli)) => codex_authenticated(cli).await,
+        (AgentKind::Antigravity, Some(cli)) => antigravity_authenticated(cli).await,
         _ => None,
     };
     let launch = match launch {
@@ -515,6 +556,16 @@ mod tests {
         assert_eq!(spec.args, vec!["--mode", "rpc", "--no-approve"]);
         assert_eq!(AgentKind::Pi.transport(), Transport::PiRpc);
         assert_eq!(AgentKind::Claude.transport(), Transport::Acp);
+    }
+
+    #[test]
+    fn antigravity_runs_its_own_acp_server() {
+        let spec = antigravity_launch(Path::new("/opt/homebrew/bin/agy"));
+        assert_eq!(spec.args, vec!["acp".to_string()]);
+        assert_eq!(AgentKind::Antigravity.transport(), Transport::Acp);
+        assert!(AgentKind::Antigravity.is_enabled());
+        assert!(parse_version("1.6.3").unwrap() >= ANTIGRAVITY_MIN_VERSION);
+        assert!(parse_version("1.5.4").unwrap() < ANTIGRAVITY_MIN_VERSION);
     }
 
     #[test]

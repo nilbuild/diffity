@@ -7,15 +7,15 @@ use serde_json::{json, Value};
 use crate::core::scan::Importer;
 use crate::core::store::{current_scope, now};
 use crate::core::types::{
-    AuthorType, DiffResult, Guide, GuideAttention, GuideChapter, GuideContent, GuideFlowStep, GuideImpact, GuideNote,
-    NewThread, Severity, Side,
+    AuthorType, CodeState, DiffResult, Guide, GuideAttention, GuideChapter, GuideContent, GuideFlowStep, GuideImpact, GuideNote,
+    NewThread, Severity, Side, SummaryDraft,
     Thread, ThreadStatus, GENERAL_FILE_PATH,
 };
 use crate::core::{AppError, Result};
 
 use crate::agents::backend::ReviewBackend;
 use crate::agents::patch;
-use crate::agents::types::AgentMode;
+use crate::agents::types::{AgentEvent, AgentMode, Chat, ChatMessage, ChatMessageContent, ChatRole};
 
 #[derive(Debug, Clone)]
 pub struct Binding {
@@ -29,6 +29,8 @@ pub struct Binding {
     /// When non-empty, `get_diff` returns only these files and comments elsewhere are rejected.
     pub paths: Vec<String>,
     pub work_dir: Option<String>,
+    pub from_terminal: bool,
+    pub file_tools: bool,
 }
 
 fn repo_relative(b: &Binding, file: &str) -> String {
@@ -67,14 +69,18 @@ pub const EDIT_REJECTED: &str = "The user rejected a file edit in this run, so t
 Do not retry the edit and do not call `resolve`. Use `reply` on the thread to explain what you would change \
 (and anything you did change) and leave it open for the user to decide.";
 
+const MAX_SUMMARY_CHARS: usize = 60_000;
+
 pub fn is_mutating(tool: &str) -> bool {
-    crate::agents::policy::WRITE_TOOLS.contains(&tool)
+    crate::agents::policy::WRITE_TOOLS.contains(&tool) || tool == "set_review_summary"
 }
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct ListArgs {
     status: Option<String>,
+    #[serde(default)]
+    replies_to_you: bool,
 }
 
 #[derive(Deserialize)]
@@ -299,6 +305,8 @@ fn thread_json(t: &Thread) -> Value {
         "side": t.side,
         "startLine": t.start_line,
         "endLine": t.end_line,
+        "codeState": t.code,
+        "commentedCode": if t.code == CodeState::Same { None } else { t.anchor_content.as_deref() },
         "status": t.status,
         "addressedBy": t.addressed_by,
         "severity": t.severity,
@@ -318,6 +326,17 @@ pub fn visible(thread: Thread) -> Option<Thread> {
     }
     let comments = thread.comments.into_iter().filter(|c| !c.pending).collect();
     Some(Thread { comments, ..thread })
+}
+
+fn awaits_reply_from(thread: &Thread, agent_name: &str) -> bool {
+    thread.status == ThreadStatus::Open
+        && thread.comments.last().is_some_and(|c| c.author_type == AuthorType::User)
+        && thread
+            .comments
+            .iter()
+            .rev()
+            .find(|c| c.author_type != AuthorType::User)
+            .is_some_and(|c| c.author_type == AuthorType::Agent && c.author_name == agent_name)
 }
 
 async fn find_thread(backend: &dyn ReviewBackend, session_id: &str, id: &str) -> Result<Thread> {
@@ -435,6 +454,7 @@ async fn add_comment(backend: &dyn ReviewBackend, b: &Binding, a: CommentArgs) -
             pending: None,
             view_ref: Some(b.r#ref.clone()),
             promoted_from: None,
+            anchor_blob: None,
         })
         .await?;
     Ok(json!({ "created": thread_json(&thread) }))
@@ -774,6 +794,160 @@ async fn set_guide(backend: &dyn ReviewBackend, b: &Binding, a: GuideArgs) -> Re
     Ok(json!({ "saved": true, "chapters": chapters, "filesAddedToEverythingElse": leftover }))
 }
 
+const MAX_CHATS: usize = 30;
+const MAX_CHAT_CHARS: usize = 40_000;
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct ChatArgs {
+    #[serde(rename = "ref")]
+    r#ref: Option<String>,
+    chat_id: String,
+    before: Option<String>,
+    steps: bool,
+}
+
+fn chat_json(chat: &Chat) -> Value {
+    json!({
+        "id": chat.id,
+        "title": chat.title,
+        "agent": chat.agent_id,
+        "mode": chat.mode,
+        "ref": chat.r#ref,
+        "createdAt": chat.created_at,
+        "updatedAt": chat.updated_at,
+    })
+}
+
+async fn list_chats(backend: &dyn ReviewBackend, b: &Binding, a: ChatArgs) -> Result<Value> {
+    let view = a.r#ref.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    let chats = backend.chats(&b.repo_path, view).await?;
+    Ok(json!({
+        "chats": chats.iter().take(MAX_CHATS).map(chat_json).collect::<Vec<_>>(),
+        "olderChatsLeftOut": chats.len().saturating_sub(MAX_CHATS),
+    }))
+}
+
+fn agent_text(events: &[AgentEvent]) -> String {
+    let mut text = String::new();
+    let mut last: Option<&str> = None;
+    for event in events {
+        match event {
+            AgentEvent::Text { message_id, delta } => {
+                if last.is_some_and(|id| id != message_id) {
+                    text.push_str("\n\n");
+                }
+                last = Some(message_id);
+                text.push_str(delta);
+            }
+            AgentEvent::Error { message, .. } => {
+                text.push_str(&format!("\n\n[stopped with an error: {message}]"));
+            }
+            _ => {}
+        }
+    }
+    text.trim().to_string()
+}
+
+fn agent_steps(events: &[AgentEvent]) -> Vec<String> {
+    let mut steps: Vec<(&str, &str)> = Vec::new();
+    for event in events {
+        match event {
+            AgentEvent::ToolCall { id, title, .. } => steps.push((id, title)),
+            AgentEvent::ToolCallUpdate { id, title: Some(title), .. } => {
+                if let Some(step) = steps.iter_mut().find(|(known, _)| known == id) {
+                    step.1 = title;
+                }
+            }
+            _ => {}
+        }
+    }
+    steps.into_iter().map(|(_, title)| title.to_string()).collect()
+}
+
+fn message_json(message: &ChatMessage, with_steps: bool) -> Value {
+    let text = match &message.content {
+        ChatMessageContent::User(user) => user.text.trim().to_string(),
+        ChatMessageContent::Agent(events) => agent_text(events),
+    };
+    let text = match text.char_indices().nth(MAX_CHAT_CHARS) {
+        Some((end, _)) => format!("{}… (cut)", &text[..end]),
+        None => text,
+    };
+    let mut out = json!({ "id": message.id, "role": message.role, "text": text, "createdAt": message.created_at });
+    if let (true, ChatMessageContent::Agent(events)) = (with_steps, &message.content) {
+        out["steps"] = json!(agent_steps(events));
+    }
+    out
+}
+
+async fn get_chat(backend: &dyn ReviewBackend, b: &Binding, a: ChatArgs) -> Result<Value> {
+    let wanted = a.chat_id.trim();
+    if wanted.is_empty() {
+        return Err(AppError::invalid("chatId is required; call list_chats for the ids"));
+    }
+    let chats = backend.chats(&b.repo_path, None).await?;
+    let Some(chat) = chats.iter().find(|c| c.id == wanted) else {
+        return Err(AppError::not_found(format!("no chat `{wanted}` in this repository; call list_chats for the ids")));
+    };
+    let mut messages = backend.chat_messages(&chat.id).await?;
+    let unanswered = messages.last().is_some_and(|m| m.role == ChatRole::User);
+    if let Some(before) = a.before.as_deref() {
+        let Some(at) = messages.iter().position(|m| m.id == before) else {
+            return Err(AppError::invalid(format!("no message `{before}` in this chat")));
+        };
+        messages.truncate(at);
+    }
+    let mut shown = Vec::new();
+    let mut size = 0;
+    for message in messages.iter().rev() {
+        let value = message_json(message, a.steps);
+        size += value.to_string().chars().count();
+        if size > MAX_CHAT_CHARS && !shown.is_empty() {
+            break;
+        }
+        shown.push(value);
+    }
+    shown.reverse();
+    Ok(json!({
+        "chat": chat_json(chat),
+        "olderMessagesLeftOut": messages.len() - shown.len(),
+        "messages": shown,
+        "unanswered": unanswered,
+    }))
+}
+
+async fn set_review_summary(backend: &dyn ReviewBackend, b: &Binding, a: GeneralArgs) -> Result<Value> {
+    let body = a.body.trim();
+    if body.is_empty() {
+        return Err(AppError::invalid("body is required"));
+    }
+    if body.chars().count() > MAX_SUMMARY_CHARS {
+        return Err(AppError::invalid(format!("the summary is too long: keep it under {MAX_SUMMARY_CHARS} characters")));
+    }
+    if !b.r#ref.contains("...") {
+        let views = backend.range_views(&b.repo_path).await?;
+        let hint = if views.is_empty() {
+            "Ask the user to open the pull request in Diffity first".to_string()
+        } else {
+            format!("Pass `ref` with the pull request's view, one of: {}", views.join(", "))
+        };
+        return Err(AppError::invalid(format!("a review summary belongs to a pull request, not to `{}`. {hint}.", b.r#ref)));
+    }
+    backend
+        .save_summary_draft(SummaryDraft {
+            session_id: b.session_id.clone(),
+            body: body.to_string(),
+            agent_name: b.agent_name.clone(),
+            created_at: now(),
+        })
+        .await?;
+    Ok(json!({
+        "saved": true,
+        "note": "The user sees it under Submit review for this view, where they can edit it, post it or drop it. Nothing was sent to GitHub.",
+    }))
+}
+
 /// Tools that read the diff or anchor to it see whatever is checked out, so they stop once the user leaves the branch
 /// the session belongs to: otherwise comments are checked against, and land on, another branch's lines.
 async fn ensure_on_session_branch(backend: &dyn ReviewBackend, b: &Binding) -> Result<()> {
@@ -798,13 +972,92 @@ async fn ensure_on_session_branch(backend: &dyn ReviewBackend, b: &Binding) -> R
     ))
 }
 
+const MAX_LISTED: usize = 1_000;
+const MAX_MATCHES: usize = 300;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchArgs {
+    query: String,
+    #[serde(default)]
+    regex: bool,
+    #[serde(default)]
+    case_sensitive: bool,
+    folder: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct ListFilesArgs {
+    folder: Option<String>,
+}
+
+fn in_folder(path: &str, folder: &str) -> bool {
+    folder.is_empty() || path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn project_root(b: &Binding) -> std::path::PathBuf {
+    std::path::PathBuf::from(b.work_dir.as_deref().unwrap_or(&b.repo_path))
+}
+
+fn folder_arg(b: &Binding, folder: Option<String>) -> String {
+    let folder = folder.unwrap_or_default();
+    let root = project_root(b);
+    let trimmed = folder.trim().trim_end_matches('/');
+    if trimmed == "." || std::path::Path::new(trimmed) == root || trimmed == b.repo_path {
+        return String::new();
+    }
+    repo_relative(b, trimmed)
+}
+
+async fn search_code(b: &Binding, a: SearchArgs) -> Result<Value> {
+    if a.query.trim().is_empty() {
+        return Err(AppError::invalid("query is required"));
+    }
+    let (root, folder) = (project_root(b), folder_arg(b, a.folder));
+    let options = crate::core::search::SearchOptions {
+        query: a.query,
+        regex: a.regex,
+        case_sensitive: a.case_sensitive,
+        ..Default::default()
+    };
+    let found = tokio::task::spawn_blocking(move || {
+        crate::core::search::search_project(&root, &options, |path| in_folder(path, &folder))
+    })
+    .await
+    .map_err(|e| AppError::internal(format!("task failed: {e}")))??;
+    let lines: Vec<String> = found
+        .files
+        .iter()
+        .flat_map(|file| file.matches.iter().map(move |m| format!("{}:{}: {}", file.path, m.line, m.text.trim_end())))
+        .take(MAX_MATCHES)
+        .collect();
+    if lines.is_empty() {
+        return Ok(Value::String("No matches.".into()));
+    }
+    let more = if found.truncated || found.total > lines.len() { "\n\nThere are more matches. Narrow the query or pass a folder." } else { "" };
+    Ok(Value::String(format!("{}{more}", lines.join("\n"))))
+}
+
+async fn list_files(b: &Binding, a: ListFilesArgs) -> Result<Value> {
+    let (root, folder) = (project_root(b), folder_arg(b, a.folder));
+    let files = tokio::task::spawn_blocking(move || crate::core::search::project_files(&root))
+        .await
+        .map_err(|e| AppError::internal(format!("task failed: {e}")))??;
+    let inside: Vec<&str> = files.iter().map(String::as_str).filter(|path| in_folder(path, &folder)).collect();
+    if inside.is_empty() {
+        return Ok(Value::String("No files there.".into()));
+    }
+    let more = if inside.len() > MAX_LISTED { format!("\n\n{} more files. Pass a folder to see them.", inside.len() - MAX_LISTED) } else { String::new() };
+    Ok(Value::String(format!("{}{more}", inside.iter().take(MAX_LISTED).copied().collect::<Vec<_>>().join("\n"))))
+}
+
 pub async fn call(
     backend: &dyn ReviewBackend,
     b: &Binding,
     tool: &str,
     raw: Value,
 ) -> Result<Value> {
-    if matches!(tool, "get_diff" | "add_comment" | "add_general_comment" | "set_guide") {
+    if matches!(tool, "get_diff" | "search_code" | "list_files" | "add_comment" | "add_general_comment" | "set_guide" | "set_review_summary") {
         ensure_on_session_branch(backend, b).await?;
     }
     match tool {
@@ -880,16 +1133,25 @@ pub async fn call(
         "list_threads" => {
             let a: ListArgs = args(raw)?;
             let status = parse_status(a.status.as_deref())?;
+            if a.replies_to_you && matches!(status, Some(ThreadStatus::Resolved | ThreadStatus::Dismissed)) {
+                return Err(AppError::invalid("repliesToYou only covers open threads; drop status or use \"open\""));
+            }
             let threads = backend.list_threads(&b.session_id, status).await?;
             let list: Vec<Value> = threads
                 .into_iter()
                 .filter_map(visible)
+                .filter(|t| !a.replies_to_you || awaits_reply_from(t, &b.agent_name))
                 .map(|t| thread_json(&t))
                 .collect();
             Ok(json!({ "threads": list }))
         }
+        "search_code" => search_code(b, args(raw)?).await,
+        "list_files" => list_files(b, args(raw)?).await,
         "add_comment" => add_comment(backend, b, args(raw)?).await,
         "set_guide" => set_guide(backend, b, args(raw)?).await,
+        "list_chats" => list_chats(backend, b, args(raw)?).await,
+        "get_chat" => get_chat(backend, b, args(raw)?).await,
+        "set_review_summary" => set_review_summary(backend, b, args(raw)?).await,
         "add_general_comment" => {
             let a: GeneralArgs = args(raw)?;
             if a.body.trim().is_empty() {
@@ -910,6 +1172,7 @@ pub async fn call(
                     pending: None,
                     view_ref: Some(b.r#ref.clone()),
                     promoted_from: None,
+                    anchor_blob: None,
                 })
                 .await?;
             Ok(json!({ "created": thread_json(&thread) }))
@@ -1284,6 +1547,8 @@ mod tests {
             edit_rejected: Default::default(),
             paths: Vec::new(),
             work_dir: None,
+            from_terminal: false,
+            file_tools: false,
         };
         (store, backend, binding)
     }
@@ -1303,6 +1568,7 @@ mod tests {
             pending: Some(pending),
             view_ref: None,
             promoted_from: None,
+            anchor_blob: None,
         }
     }
 
@@ -1353,6 +1619,99 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn replies_to_you_lists_only_the_callers_conversations() {
+        let (store, backend, mut b) = setup();
+        b.agent_name = "Pi (terminal)".into();
+        store.create_thread(&thread_input(&b.session_id, "never answered", false)).unwrap();
+        let other = NewThread { author_type: Some(AuthorType::Agent), author_name: Some("Pi".into()), ..thread_input(&b.session_id, "other", false) };
+        let other = store.create_thread(&other).unwrap();
+        store.add_reply(&other.id, "for the other agent", AuthorType::User, None).unwrap();
+        let input = NewThread { author_type: Some(AuthorType::Agent), author_name: Some("Pi (terminal)".into()), ..thread_input(&b.session_id, "typo", false) };
+        let t = store.create_thread(&input).unwrap();
+        let args = json!({ "repliesToYou": true });
+        let listed = call(&backend, &b, "list_threads", args.clone()).await.unwrap();
+        assert!(listed["threads"].as_array().unwrap().is_empty());
+
+        store.add_reply_with(&t.id, "draft", AuthorType::User, None, true).unwrap();
+        let listed = call(&backend, &b, "list_threads", args.clone()).await.unwrap();
+        assert!(listed["threads"].as_array().unwrap().is_empty());
+
+        store.add_reply(&t.id, "are you sure?", AuthorType::User, None).unwrap();
+        let listed = call(&backend, &b, "list_threads", args.clone()).await.unwrap();
+        assert_eq!(listed["threads"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["threads"][0]["id"], t.id);
+        assert!(call(&backend, &b, "list_threads", json!({ "repliesToYou": true, "status": "resolved" })).await.is_err());
+
+        call(&backend, &b, "reply", json!({ "threadId": t.id, "body": "yes" })).await.unwrap();
+        let listed = call(&backend, &b, "list_threads", args).await.unwrap();
+        assert!(listed["threads"].as_array().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn chats_are_read_per_repo_without_tool_steps() {
+        use crate::agents::chats;
+        use crate::agents::types::{ChatKind, UserMessageContent};
+        let (store, backend, b) = setup();
+        chats::init(&store).unwrap();
+        let add = |repo: &str, title: &str| chats::insert(&store, repo, "claude", AgentMode::Ask, ChatKind::Conversation, title, &b.session_id).unwrap();
+        let (mine, other) = (add("/repo", "Mine"), add("/other", "Other"));
+        let user = |text: &str| ChatMessageContent::User(UserMessageContent { text: text.into(), context: vec![], model: None, sent_as: None });
+        let text = |id: &str, delta: &str| AgentEvent::Text { message_id: id.into(), delta: delta.into() };
+        let events = vec![
+            AgentEvent::Thought { delta: "private".into() },
+            text("1", "Look"),
+            text("1", "ing"),
+            AgentEvent::ToolCall { id: "t".into(), title: "Read".into(), kind: "read".into(), status: "pending".into(), locations: vec![] },
+            AgentEvent::ToolCallUpdate { id: "t".into(), status: "completed".into(), title: Some("Read a.rs".into()), kind: None, locations: None },
+            text("2", "Fine"),
+        ];
+        chats::add_message(&store, &mine.id, ChatRole::User, &user("ok?")).unwrap();
+        chats::add_message(&store, &mine.id, ChatRole::Agent, &ChatMessageContent::Agent(events)).unwrap();
+
+        let listed = call(&backend, &b, "list_chats", json!({})).await.unwrap();
+        assert_eq!(listed["chats"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["chats"][0]["id"], mine.id);
+        assert!(call(&backend, &b, "get_chat", json!({ "chatId": other.id })).await.is_err());
+
+        let read = call(&backend, &b, "get_chat", json!({ "chatId": mine.id })).await.unwrap();
+        assert_eq!(read["messages"][0]["text"], "ok?");
+        assert_eq!(read["messages"][1]["text"], "Looking\n\nFine");
+        assert!(read["messages"][1].get("steps").is_none());
+        assert!(!read.to_string().contains("private"));
+        assert_eq!(read["unanswered"], false);
+        let read = call(&backend, &b, "get_chat", json!({ "chatId": mine.id, "steps": true })).await.unwrap();
+        assert_eq!(read["messages"][1]["steps"], json!(["Read a.rs"]));
+
+        chats::add_message(&store, &mine.id, ChatRole::User, &user(&"é".repeat(MAX_CHAT_CHARS + 1))).unwrap();
+        let read = call(&backend, &b, "get_chat", json!({ "chatId": mine.id })).await.unwrap();
+        assert_eq!((read["messages"].as_array().unwrap().len(), &read["olderMessagesLeftOut"]), (1, &json!(2)));
+        assert_eq!(read["unanswered"], true);
+        let before = read["messages"][0]["id"].clone();
+        let read = call(&backend, &b, "get_chat", json!({ "chatId": mine.id, "before": before })).await.unwrap();
+        assert_eq!(read["messages"].as_array().unwrap().len(), 2);
+        assert!(!is_mutating("get_chat") && !is_mutating("list_chats") && is_mutating("set_review_summary"));
+    }
+
+    #[tokio::test]
+    async fn review_summaries_need_a_pull_request_view() {
+        let (store, backend, mut b) = setup();
+        let args = json!({ "body": " Looks good " });
+        let err = call(&backend, &b, "set_review_summary", args.clone()).await.unwrap_err();
+        assert!(err.message.contains("Ask the user to open"), "{}", err.message);
+
+        let pr = store.get_or_create_session("/repo", "origin/main...refs/diffity/pr/12").unwrap();
+        let err = call(&backend, &b, "set_review_summary", args.clone()).await.unwrap_err();
+        assert!(err.message.contains("origin/main...refs/diffity/pr/12"), "{}", err.message);
+
+        b.session_id = pr.id.clone();
+        b.r#ref = pr.r#ref.clone();
+        call(&backend, &b, "set_review_summary", args).await.unwrap();
+        assert_eq!(store.get_summary_draft(&pr.id).unwrap().unwrap().body, "Looks good");
+        assert!(call(&backend, &b, "set_review_summary", json!({ "body": " " })).await.is_err());
+        assert!(store.list_threads(&pr.id, None).unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn resolve_leaves_reviewer_threads_open_and_addressed() {
         let (store, backend, b) = setup();
         let t = store.create_thread(&thread_input(&b.session_id, "rename this", false)).unwrap();
@@ -1400,5 +1759,27 @@ mod tests {
         b.edit_rejected.store(false, Ordering::SeqCst);
         call(&backend, &b, "resolve", json!({ "threadId": t.id })).await.unwrap();
         assert_eq!(store.get_thread(&t.id).unwrap().addressed_by.as_deref(), Some("Claude Code"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn file_tools_stay_in_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("copy");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/a.rs"), "fn needle() {}\n").unwrap();
+        std::fs::write(root.join("b.rs"), "needle();\n").unwrap();
+        std::fs::write(dir.path().join("secret"), "needle secret\n").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("secret"), root.join("link")).unwrap();
+        let (_store, _backend, binding) = setup();
+        let binding = Binding { work_dir: Some(root.to_string_lossy().into_owned()), ..binding };
+        let search = |folder: Option<&str>| SearchArgs { query: "needle".into(), regex: false, case_sensitive: false, folder: folder.map(String::from) };
+        let all = search_code(&binding, search(None)).await.unwrap();
+        assert_eq!(all, "b.rs:1: needle();\nsrc/a.rs:1: fn needle() {}");
+        assert_eq!(search_code(&binding, search(Some("src/"))).await.unwrap(), "src/a.rs:1: fn needle() {}");
+        assert_eq!(search_code(&binding, search(Some(root.to_str().unwrap()))).await.unwrap(), all);
+        assert_eq!(search_code(&binding, search(Some("../"))).await.unwrap(), "No matches.");
+        let listed = list_files(&binding, ListFilesArgs { folder: Some("src".into()) }).await.unwrap();
+        assert_eq!(listed, "src/a.rs");
     }
 }

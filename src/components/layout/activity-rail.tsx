@@ -644,7 +644,7 @@ export function RailFrame(props: { children: ReactNode }) {
 
   return (
     <RailContext.Provider value>
-      <div className="flex h-screen overflow-hidden bg-frame">
+      <div className="window-rail-frame flex h-screen overflow-hidden bg-frame">
         <ActivityRail />
         <div className="flex-1 min-w-0 relative">{children}</div>
       </div>
@@ -681,6 +681,14 @@ function ActivityRail() {
   const changedProjects = useLinkedChanges((state) => state.byPath);
   const wide = useUi((state) => state.projectNames);
   const [railWidth, setRailWidth] = useState(readRailWidth);
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--rail-width', `${wide ? railWidth : 52}px`);
+    return () => {
+      root.style.removeProperty('--rail-width');
+    };
+  }, [wide, railWidth]);
 
   useEffect(() => {
     setRailProjects(all);

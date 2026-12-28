@@ -9,6 +9,7 @@ import { useDiff } from '../../hooks/use-diff';
 import { useInfo } from '../../hooks/use-info';
 import { useTheme } from '../../hooks/use-theme';
 import { useKeyboard } from '../../hooks/use-keyboard';
+import { useHeldPositions } from '../../hooks/use-held-positions';
 import { useReviewDataReady, useReviewThreads } from '../../hooks/use-review-threads';
 import { useCommentActions } from '../../hooks/use-comment-actions';
 import { Toolbar, formatThreadsForCopy } from '../layout/toolbar';
@@ -37,7 +38,7 @@ import { requestSendToClaude } from '../../features/claude/send-comments';
 import { openPrInbox } from '../../features/palette/quick-open';
 import { OtherViewThreads, OutsideThreads, threadsOutside } from '../comments/outside-threads';
 import { splitThreadsByView } from '../../lib/thread-views';
-import { useUncommittedPaths, useUncommittedPathsReady } from '../layout/diff-context-bar';
+import { DiffBanner, useTrackShownUncommitted, useUncommittedPaths, useUncommittedPathsReady } from '../layout/diff-context-bar';
 import type { CommentThread, LineSelection } from '../comments/types';
 import { DiffBar, hiddenFilesLabel, SPLIT_NO_ROOM, SPLIT_NO_ROOM_HINT } from './view-options';
 import { ViewBar, ViewPicker } from '../layout/view-picker';
@@ -91,6 +92,20 @@ interface DiffPageProps {
   diffRef: string;
 }
 
+function CheckoutStatus(props: { title: string; step: string }) {
+  const { title, step } = props;
+
+  return (
+    <div className="flex flex-1 min-w-0 flex-col items-center justify-center gap-3 pb-24" role="status" aria-live="polite">
+      <Spinner className="w-5 h-5" />
+      <div className="flex flex-col items-center gap-1">
+        <h2 className="text-[15px] font-semibold text-text">{title}</h2>
+        <p className="text-[13px] text-text-muted">{step}</p>
+      </div>
+    </div>
+  );
+}
+
 export function DiffPage(props: DiffPageProps) {
   const { diffRef: refParam } = props;
 
@@ -124,10 +139,12 @@ export function DiffPage(props: DiffPageProps) {
   useReviewDataReady(reviewsEnabled ? sessionId : null, sessionId, reviewsEnabled ? sessionId : null);
   useUncommittedPathsReady(!!uncommittedTwin(refParam));
   const { data: serverThreads, isFetched: threadsFetched } = useReviewThreads(reviewsEnabled ? sessionId : null);
-  const allThreads = reviewsEnabled && serverThreads ? serverThreads : NO_THREADS;
+  const { isStale, resetStaleness } = useDiffStaleness(rawDiff?.fingerprint, refParam, showIgnored, !!info?.capabilities?.staleness);
+  const allThreads = useHeldPositions(reviewsEnabled && serverThreads ? serverThreads : NO_THREADS, isStale);
   const twin = uncommittedTwin(refParam);
   const uncommittedPaths = useUncommittedPaths();
   const diffPaths = useMemo(() => new Set(diff?.files.map(getFilePath) ?? []), [diff]);
+  useTrackShownUncommitted(refParam, diffPaths, uncommittedPaths);
   const { here: threads, elsewhere: otherViewThreads } = useMemo(
     () => (twin ? splitThreadsByView(allThreads, refParam, diffPaths, uncommittedPaths) : { here: allThreads, elsewhere: NO_THREADS }),
     [twin, allThreads, refParam, diffPaths, uncommittedPaths],
@@ -143,7 +160,6 @@ export function DiffPage(props: DiffPageProps) {
   const canRevert = !!info?.capabilities?.revert;
   const canEdit = !!info?.capabilities?.edit;
   const suggestionTarget = useMemo(() => ({ canEdit }), [canEdit]);
-  const { isStale, resetStaleness } = useDiffStaleness(rawDiff?.fingerprint, refParam, showIgnored, !!info?.capabilities?.staleness);
   const { details: githubDetails, viewing: viewingPr } = useDiffPr(refParam);
   const ownPr = useOwnPr(githubDetails);
   const prNotOnDisk = usePrNotOnDisk(refParam);
@@ -425,12 +441,14 @@ export function DiffPage(props: DiffPageProps) {
 
   const handleRevert = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['diff'] });
+    queryClient.invalidateQueries({ queryKey: ['threads'] });
     queryClient.invalidateQueries({ queryKey: ['binary-versions'] });
   }, [queryClient]);
 
   const handleRefreshDiff = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: ['diff'] });
     queryClient.invalidateQueries({ queryKey: ['binary-versions'] });
+    queryClient.invalidateQueries({ queryKey: ['threads'] });
     resetStaleness();
   }, [queryClient, resetStaleness]);
 
@@ -539,6 +557,7 @@ export function DiffPage(props: DiffPageProps) {
     setSearchParams(next, { replace: true });
 
     if (!targetThreadId && targetFile) {
+      setActiveFile(targetFile);
       requestAnimationFrame(() => diffViewRef.current?.scrollToFile(targetFile));
       return;
     }
@@ -553,7 +572,7 @@ export function DiffPage(props: DiffPageProps) {
       return;
     }
     requestAnimationFrame(() => handleScrollToThread(thread.id, thread.filePath));
-  }, [targetThreadId, targetFile, diff, threads, threadsFetched, reviewsEnabled, searchParams, setSearchParams, handleScrollToThread, guideOpen]);
+  }, [targetThreadId, targetFile, diff, threads, threadsFetched, reviewsEnabled, searchParams, setSearchParams, handleScrollToThread, guideOpen, setActiveFile]);
 
   const handleSidebarCommentedFileClick = useCallback((path: string) => {
     const threadId = firstOpenThreadByFile.get(path);
@@ -698,6 +717,14 @@ export function DiffPage(props: DiffPageProps) {
     }
   }, [diff, activeFile]);
 
+  if (error && checkout) {
+    return (
+      <div className="flex flex-col min-h-screen bg-bg text-text font-sans">
+        <CheckoutStatus title={checkout.title} step={checkout.step} />
+      </div>
+    );
+  }
+
   if (error) {
     return (
       <div className="flex flex-col min-h-screen bg-bg text-text font-sans">
@@ -788,17 +815,12 @@ export function DiffPage(props: DiffPageProps) {
         />
         )}
         {checkout ? (
-          <div className="flex flex-1 min-w-0 flex-col items-center justify-center gap-3 pb-24" role="status" aria-live="polite">
-            <Spinner className="w-5 h-5" />
-            <div className="flex flex-col items-center gap-1">
-              <h2 className="text-[15px] font-semibold text-text">{checkout.title}</h2>
-              <p className="text-[13px] text-text-muted">{checkout.step}</p>
-            </div>
-          </div>
+          <CheckoutStatus title={checkout.title} step={checkout.step} />
         ) : isEmpty ? (
           <div className="flex flex-1 min-w-0 flex-col overflow-y-auto">
             <TaskRunBar />
             <ViewBar diffRef={refParam} branch={info?.branch || null} />
+            <DiffBanner diffRef={refParam} />
             <DiffEmptyState
               diffRef={refParam}
               hideWhitespace={hideWhitespace}
@@ -861,6 +883,7 @@ export function DiffPage(props: DiffPageProps) {
                 onClearReview={reviewsEnabled && sessionId && hasReview ? handleClearReview : undefined}
               />
             )}
+            <DiffBanner diffRef={refParam} />
             {composerMoved && pendingSelection && (
               <MovedComposer selection={pendingSelection} onSubmit={handleAddThread} onCancel={() => setPendingSelection(null)} />
             )}

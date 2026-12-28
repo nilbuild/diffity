@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { useLocation } from 'react-router';
 import { cn } from '../../lib/cn';
-import { fileManagerName, isLinux, isMac, isTauri, modKey } from '../../lib/platform';
+import { fileManagerName, isMac, isTauri, modKey } from '../../lib/platform';
 import { chord } from '../../lib/shortcuts';
 import { toggleProjectNames, toggleSidebar, useUi } from '../../lib/ui-store';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
@@ -25,8 +25,8 @@ interface TitleBarProps {
   sidebarToggle?: boolean;
 }
 
-/** The window buttons sit over the title bar's left end: macOS's traffic lights, or ours on Linux (window-controls.tsx). */
-export const hasOverlayTitleBar = isTauri && (isMac || isLinux);
+/** macOS's traffic lights sit over the title bar's left end. */
+export const hasOverlayTitleBar = isTauri && isMac;
 
 function isTextField(target: EventTarget | null) {
   const el = target as HTMLElement | null;
@@ -104,7 +104,7 @@ export function TitleBar(props: TitleBarProps) {
     <div
       data-tauri-drag-region
       className={cn(
-        '@container/titlebar flex items-center gap-2 h-11 shrink-0 min-w-0 pr-2.5 bg-frame font-sans text-[13px] select-none',
+        'window-top @container/titlebar flex items-center gap-2 h-11 shrink-0 min-w-0 pr-2.5 bg-frame font-sans text-[13px] select-none',
         buttonsInRow && !insideRail && 'pl-[86px]',
         insideRail && (buttonsInRow && !projectNames ? (sidebarToggle ? 'pl-[26px]' : 'pl-[34px]') : 'pl-2'),
         !buttonsInRow && !insideRail && 'pl-3',

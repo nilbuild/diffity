@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::core::store::Store;
 use crate::core::task::PR_BRANCH_CONFIG;
@@ -17,9 +18,15 @@ use crate::github::review::{self, PushCandidate, PushComment};
 use crate::github::types::*;
 
 struct FullThread {
+    head: Option<String>,
     thread: RemoteThread,
     comments: Vec<RemoteComment>,
 }
+
+const MAX_MESSAGE_CHARS: usize = 4_000;
+const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+
+const FORK_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 const DIFFITY_REPO: &str = "nilbuild/diffity";
 
@@ -28,6 +35,9 @@ pub struct GithubService {
     http: Http,
     token: Mutex<Option<String>>,
     login: Mutex<Option<String>>,
+    thread_syncs: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    refreshes: Mutex<HashMap<(String, String), (Instant, PrRefresh)>>,
+    refreshing: tokio::sync::Mutex<()>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>> {
@@ -41,7 +51,15 @@ impl GithubService {
             http: Http::new(),
             token: Mutex::new(None),
             login: Mutex::new(None),
+            thread_syncs: Mutex::new(HashMap::new()),
+            refreshes: Mutex::new(HashMap::new()),
+            refreshing: tokio::sync::Mutex::new(()),
         }
+    }
+
+    async fn thread_sync(&self, repo_path: &str) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+        let gate = lock(&self.thread_syncs)?.entry(repo_path.to_string()).or_default().clone();
+        Ok(gate.lock_owned().await)
     }
 
     fn client_id(&self) -> Option<String> {
@@ -224,6 +242,31 @@ impl GithubService {
             .ok_or_else(|| AppError::not_found(format!("PR #{number} not found in {}", slug.full_name())))
     }
 
+    pub async fn untrusted_checkout(&self, repo_path: &str) -> bool {
+        match checkout_origin(&self.store, repo_path).await {
+            CheckoutOrigin::Trusted => false,
+            CheckoutOrigin::Fork => true,
+            CheckoutOrigin::UnknownPr(number) => {
+                let looked_up = tokio::time::timeout(FORK_LOOKUP_TIMEOUT, self.look_up_fork(repo_path, number)).await;
+                looked_up.ok().and_then(|fork| fork.ok()).unwrap_or(true)
+            }
+            CheckoutOrigin::ForeignUrl(url) => {
+                let status = tokio::time::timeout(FORK_LOOKUP_TIMEOUT, self.auth_status()).await;
+                let login = status.ok().and_then(|status| status.ok()).and_then(|status| status.login);
+                let owner = remote::parse_remote_url(&url).map(|slug| slug.owner);
+                !matches!((login, owner), (Some(login), Some(owner)) if login.eq_ignore_ascii_case(&owner))
+            }
+        }
+    }
+
+    async fn look_up_fork(&self, repo_path: &str, number: u64) -> Result<bool> {
+        let slug = self.pr_slug(repo_path).await?;
+        let token = self.require_token().await?;
+        let pr = self.fetch_pr(&token, &slug, number).await?;
+        self.remember_fork(repo_path, number, &pr);
+        Ok(pr.is_cross_repository.unwrap_or(true))
+    }
+
     async fn fetch_pr_files(&self, token: &str, slug: &RepoSlug, number: u64) -> Result<HashSet<String>> {
         let mut files = HashSet::new();
         let mut after: Option<String> = None;
@@ -250,6 +293,19 @@ impl GithubService {
         }
     }
 
+    async fn fetch_messages(&self, repo_path: &str, number: u64) -> Result<PrMessages> {
+        let slug = self.pr_slug(repo_path).await?;
+        let token = self.require_token().await?;
+        let data: RepositoryData<PullRequestField<MessagesField>> = self
+            .http
+            .query(&token, MESSAGES_QUERY, json!({ "owner": slug.owner, "name": slug.name, "number": number }))
+            .await?;
+        data.repository
+            .and_then(|r| r.pull_request)
+            .map(pr_messages)
+            .ok_or_else(|| AppError::not_found(format!("PR #{number} not found")))
+    }
+
     async fn fetch_threads(&self, token: &str, slug: &RepoSlug, number: u64) -> Result<Vec<FullThread>> {
         let query = threads_query();
         let mut out = Vec::new();
@@ -263,11 +319,12 @@ impl GithubService {
                     json!({ "owner": slug.owner, "name": slug.name, "number": number, "after": after }),
                 )
                 .await?;
-            let conn = data
+            let field = data
                 .repository
                 .and_then(|r| r.pull_request)
-                .ok_or_else(|| AppError::not_found(format!("PR #{number} not found")))?
-                .review_threads;
+                .ok_or_else(|| AppError::not_found(format!("PR #{number} not found")))?;
+            let head = field.head_ref_oid;
+            let conn = field.review_threads;
             let next = conn.next_cursor();
             for mut thread in conn.into_items() {
                 let comments_conn = std::mem::replace(
@@ -284,7 +341,7 @@ impl GithubService {
                     cursor = more.next_cursor();
                     comments.extend(more.into_items());
                 }
-                out.push(FullThread { thread, comments });
+                out.push(FullThread { head: head.clone(), thread, comments });
             }
             match next {
                 Some(cursor) => after = Some(cursor),
@@ -628,7 +685,7 @@ impl GithubService {
         let branch = pr_branch(repo_path, &remote_name, &slug, &pr, number).await?;
         let worktrees = git::list_worktrees(Path::new(repo_path))?;
         if let Some(tree) = worktrees.iter().find(|tree| !tree.is_current && tree.branch.as_deref() == Some(branch.local.as_str())) {
-            return Err(AppError::new("in_worktree", tree.path.clone()));
+            return Err(AppError::new("in_worktree", tree.path.clone()).with_detail(branch.local.clone()));
         }
         // Already on the PR's branch (e.g. its own worktree): keep local work, only fast-forward when that applies
         // cleanly. A copy that can't fast-forward (a rebased PR) is flagged in the PR view, see `update_pr_branch`.
@@ -712,6 +769,23 @@ impl GithubService {
         gitcli::stash_restore(repo_path, sha).await
     }
 
+    /// The PRs among `heads` whose local branch is checked out in another worktree, and where.
+    pub async fn held_prs(&self, repo_path: &str, heads: Vec<PrHead>) -> Result<Vec<HeldPr>> {
+        let PrRemote { name: remote_name, slug } = self.pr_remote(repo_path).await?;
+        let trees: Vec<_> = git::list_worktrees(Path::new(repo_path))?.into_iter().filter(|tree| !tree.is_current).collect();
+        let mut held = Vec::new();
+        if trees.is_empty() {
+            return Ok(held);
+        }
+        for head in heads {
+            let branch = local_pr_branch(repo_path, &remote_name, &slug, head.head_repo.as_deref(), &head.head_ref, head.number).await?;
+            if let Some(tree) = trees.iter().find(|tree| tree.branch.as_deref() == Some(branch.local.as_str())) {
+                held.push(HeldPr { number: head.number, path: tree.path.clone(), branch: branch.local });
+            }
+        }
+        Ok(held)
+    }
+
     pub async fn checkout(&self, repo_path: &str, target: &str) -> Result<()> {
         gitcli::checkout(repo_path, target).await
     }
@@ -740,7 +814,7 @@ impl GithubService {
                 anchors.insert(session_id.clone(), anchor);
                 sessions.insert(session_id, session_ref);
             }
-            let threads = db::list_repo_threads(&store, &repo)?;
+            let threads = db::list_placed_threads(&store, &repo)?;
             add_view_anchors(&mut anchors, &sessions, &threads, |view| {
                 session_anchor(repo_dir, view, &pr_ref, &head_for_anchor, pr_base.as_deref())
             });
@@ -863,6 +937,7 @@ impl GithubService {
         review_id: Option<String>,
         pending_action: Option<GithubPendingAction>,
     ) -> Result<PushResult> {
+        let _sync = self.thread_sync(repo_path).await?;
         let ctx = self.pr_context(repo_path, pr_number).await?;
         if let Some(message) = &ctx.head_mismatch {
             return Err(AppError::new("head_mismatch", message.clone()));
@@ -915,7 +990,8 @@ impl GithubService {
         result.errors.extend(plan.skipped.iter().cloned());
 
         let review_body = review::compose_review_body(body.as_deref(), &plan.body_sections);
-        if plan.drafts.is_empty() && review_body.is_empty() && event == ReviewEvent::Comment && review_replies.is_empty() {
+        let nothing_new = plan.drafts.is_empty() && review_body.is_empty() && event == ReviewEvent::Comment;
+        if nothing_new && review_replies.is_empty() {
             if result.skipped > 0 {
                 return Err(AppError::invalid(format!(
                     "Nothing was posted. {}",
@@ -972,28 +1048,32 @@ impl GithubService {
                         .await
                         .map_err(|e| github_rejected(&e))?;
                 }
-                let input = json!({
-                    "pullRequestId": ctx.pr.id,
-                    "commitOID": ctx.pr.head_ref_oid,
-                    "event": event_name(event),
-                    "body": review_body,
-                    "threads": draft_values,
-                });
-                let created: Option<AddReviewData> = self
-                    .mutate(token, "addPullRequestReview", ADD_REVIEW_MUTATION, json!({ "input": input }), &mut result)
-                    .await
-                    .map_err(|e| {
-                        if is_pending_conflict(&e.message) {
-                            return pending_exists_error(pr_number, 0);
-                        }
-                        github_rejected(&e)
-                    })?;
-                let node = created.and_then(|d| d.add_pull_request_review.pull_request_review);
-                if node.is_none() && !result.dry_run {
-                    return Err(AppError::new("github", "GitHub did not return a review"));
+                if nothing_new {
+                    None
+                } else {
+                    let input = json!({
+                        "pullRequestId": ctx.pr.id,
+                        "commitOID": ctx.pr.head_ref_oid,
+                        "event": event_name(event),
+                        "body": review_body,
+                        "threads": draft_values,
+                    });
+                    let created: Option<AddReviewData> = self
+                        .mutate(token, "addPullRequestReview", ADD_REVIEW_MUTATION, json!({ "input": input }), &mut result)
+                        .await
+                        .map_err(|e| {
+                            if is_pending_conflict(&e.message) {
+                                return pending_exists_error(pr_number, 0);
+                            }
+                            github_rejected(&e)
+                        })?;
+                    let node = created.and_then(|d| d.add_pull_request_review.pull_request_review);
+                    if node.is_none() && !result.dry_run {
+                        return Err(AppError::new("github", "GitHub did not return a review"));
+                    }
+                    result.review_url = node.as_ref().and_then(|n| n.url.clone());
+                    node.map(|n| n.id)
                 }
-                result.review_url = node.as_ref().and_then(|n| n.url.clone());
-                node.map(|n| n.id)
             }
         };
 
@@ -1056,7 +1136,7 @@ impl GithubService {
             if let (Some(first_local), Some(id)) = (local.comments.first(), first_id) {
                 db::set_comment_github_id(&self.store, &first_local.id, *id)?;
             }
-            for extra in local.comments.iter().skip(1).filter(|c| !c.pending) {
+            for extra in review::replies_to_post(local) {
                 match self.post_reply(token, github_thread_id, &extra.body).await {
                     Ok(Some(id)) => db::set_comment_github_id(&self.store, &extra.id, id)?,
                     Ok(None) => {}
@@ -1102,7 +1182,7 @@ impl GithubService {
                 anchors.insert(session_id.clone(), anchor);
                 sessions.insert(session_id, session_ref);
             }
-            let threads = db::list_repo_threads(&store, &repo)?;
+            let threads = db::list_placed_threads(&store, &repo)?;
             add_view_anchors(&mut anchors, &sessions, &threads, |view| {
                 session_anchor(repo_dir, view, &pr_ref, &head, pr_base.as_deref())
             });
@@ -1113,7 +1193,60 @@ impl GithubService {
         Ok(review::select_pushable(threads, &anchors, &pr_files))
     }
 
+    fn recent_refresh(&self, key: &(String, String)) -> Result<Option<PrRefresh>> {
+        Ok(lock(&self.refreshes)?
+            .get(key)
+            .filter(|(at, _)| at.elapsed() < REFRESH_INTERVAL)
+            .map(|(at, refresh)| PrRefresh { refreshed_seconds_ago: at.elapsed().as_secs(), ..refresh.clone() }))
+    }
+
+    pub async fn refresh_pr(&self, repo_path: &str, view: &str) -> Result<PrRefresh> {
+        let _one = self.refreshing.lock().await;
+        let viewed = crate::core::review_copy::viewed_pr_number(view);
+        let open = self.viewed_prs(repo_path).await?;
+        let source = match viewed {
+            Some(number) if open.iter().any(|pr| pr.number == number) => view.to_string(),
+            Some(number) => {
+                return Err(AppError::invalid(format!("pull request #{number} isn't open in Diffity. Ask the user to open it there first.")));
+            }
+            None => format!("branch {}", gitcli::current_branch(repo_path).await?.unwrap_or_default()),
+        };
+        let key = (repo_path.to_string(), source);
+        if let Some(mut recent) = self.recent_refresh(&key)? {
+            let head = viewed.map(pr_view_ref).unwrap_or_else(|| "HEAD".to_string());
+            recent.has_new_commits = !gitcli::is_ancestor(repo_path, &recent.head_sha, &head).await?;
+            return Ok(recent);
+        }
+        let pr = match viewed {
+            Some(number) => self.get_pr(repo_path, number).await?,
+            None => self.find_pr(repo_path).await?.ok_or_else(|| AppError::invalid(no_pr_message(&open)))?,
+        };
+        let number = pr.number;
+        let (view, head) = match viewed {
+            Some(_) => (view.to_string(), pr_view_ref(number)),
+            None => (format!("{}/{}...HEAD", pr.base_remote.as_deref().unwrap_or("origin"), pr.base_ref), "HEAD".to_string()),
+        };
+        let messages = self.fetch_messages(repo_path, number).await?;
+        let session = self.store.get_or_create_session(repo_path, &view)?;
+        let pulled = self.pull_review(repo_path, &session.id, number).await?;
+        let refresh = PrRefresh {
+            number,
+            title: pr.title,
+            state: pr.state,
+            view,
+            new_threads: pulled.pulled,
+            updated_threads: pulled.updated,
+            has_new_commits: !gitcli::is_ancestor(repo_path, &pr.head_sha, &head).await?,
+            head_sha: pr.head_sha,
+            refreshed_seconds_ago: 0,
+            messages,
+        };
+        lock(&self.refreshes)?.insert(key, (Instant::now(), refresh.clone()));
+        Ok(refresh)
+    }
+
     pub async fn pull_review(&self, repo_path: &str, session_id: &str, pr_number: u64) -> Result<PullResult> {
+        let _sync = self.thread_sync(repo_path).await?;
         let slug = self.pr_slug(repo_path).await?;
         let token = self.require_token().await?;
         let remote_threads = self.fetch_threads(&token, &slug, pr_number).await?;
@@ -1124,6 +1257,7 @@ impl GithubService {
             .filter_map(|t| t.github_thread_id.clone().map(|id| (id, t)))
             .collect();
         let deleted = db::deleted_github_threads(&self.store)?;
+        let codes = remote_codes(repo_path, &remote_threads).await?;
         let mut result = PullResult::default();
 
         for full in &remote_threads {
@@ -1131,7 +1265,11 @@ impl GithubService {
                 result.skipped += 1;
                 continue;
             }
+            let code = codes.get(&full.thread.id);
             if let Some(existing) = local.get(&full.thread.id) {
+                if let (None, Some(code), Some(spec)) = (&existing.anchor_blob, code, review::map_remote_thread(&full.thread)) {
+                    db::set_thread_position(&self.store, &existing.id, spec.start_line, spec.end_line, code)?;
+                }
                 if self.merge_into_existing(existing, full)? {
                     result.updated += 1;
                 } else {
@@ -1151,6 +1289,7 @@ impl GithubService {
             let thread_id = db::insert_remote_thread(
                 &self.store,
                 &NewRemoteThread {
+                    code,
                     session_id,
                     file_path: &spec.file_path,
                     side: spec.side,
@@ -1375,6 +1514,48 @@ fn event_name(event: ReviewEvent) -> &'static str {
 
 
 /// The repository a branch tracks (`branch.<b>.remote`), e.g. a fork after `gh pr checkout`.
+fn pr_messages(field: MessagesField) -> PrMessages {
+    let login = |author: Option<Actor>| author.map(|a| a.login).unwrap_or_else(|| "ghost".into());
+    let older_messages_left_out = field.reviews.page_info.has_previous_page || field.comments.page_info.has_previous_page;
+    let reviews = field.reviews.nodes.into_iter().flatten().filter_map(|r| {
+        let created_at = r.submitted_at?;
+        if r.state == "PENDING" || (r.state == "COMMENTED" && r.body.trim().is_empty()) {
+            return None;
+        }
+        Some(PrMessage { author: login(r.author), review: Some(r.state), body: shorten(&r.body), created_at, url: r.url })
+    });
+    let comments = field.comments.nodes.into_iter().flatten().map(|c| PrMessage {
+        author: login(c.author),
+        review: None,
+        body: shorten(&c.body),
+        created_at: c.created_at,
+        url: c.url,
+    });
+    let mut messages: Vec<PrMessage> = reviews.chain(comments).collect();
+    messages.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    PrMessages { messages, older_messages_left_out }
+}
+
+fn shorten(body: &str) -> String {
+    let body = body.trim();
+    match body.char_indices().nth(MAX_MESSAGE_CHARS) {
+        Some((end, _)) => format!("{}… (cut, the rest is at `url`)", &body[..end]),
+        None => body.to_string(),
+    }
+}
+
+fn no_pr_message(open: &[ViewedPr]) -> String {
+    let views: Vec<String> = open
+        .iter()
+        .filter(|pr| !pr.base_ref.is_empty())
+        .map(|pr| format!("{}/{}...{}", pr.base_remote.as_deref().unwrap_or("origin"), pr.base_ref, pr_view_ref(pr.number)))
+        .collect();
+    if views.is_empty() {
+        return "no pull request is open here: this branch has none, and none is open in Diffity. Ask the user to open it there first.".into();
+    }
+    format!("this branch has no pull request. Pass `ref` with one that is open in Diffity: {}.", views.join(", "))
+}
+
 fn with_remote(mut pr: PullRequest, remote: &str) -> PullRequest {
     pr.base_remote = Some(remote.to_string());
     pr
@@ -1392,17 +1573,21 @@ struct PrBranch {
 /// and no local branch of that name tracks something else (your own `main`, another fork's `fix`); otherwise
 /// `pr-<n>`, checked out from `pull/<n>/head`.
 async fn pr_branch(repo_path: &str, remote_name: &str, slug: &RepoSlug, pr: &PrNode, number: u64) -> Result<PrBranch> {
+    local_pr_branch(repo_path, remote_name, slug, pr.head_repo_full_name(), &pr.head_ref_name, number).await
+}
+
+async fn local_pr_branch(repo_path: &str, remote_name: &str, slug: &RepoSlug, head_repo: Option<&str>, head_ref: &str, number: u64) -> Result<PrBranch> {
     let full = slug.full_name();
-    let same_repo = pr.head_repo_full_name().is_some_and(|name| name.eq_ignore_ascii_case(&full));
+    let same_repo = head_repo.is_some_and(|name| name.eq_ignore_ascii_case(&full));
     let remote = if same_repo {
         Some(remote_name.to_string())
     } else {
-        match pr.head_repo_full_name().and_then(|name| remote::parse_remote_url(&format!("https://github.com/{name}"))) {
+        match head_repo.and_then(|name| remote::parse_remote_url(&format!("https://github.com/{name}"))) {
             Some(head_slug) => gitcli::remote_for(repo_path, &head_slug).await?,
             None => None,
         }
     };
-    let head = pr.head_ref_name.clone();
+    let head = head_ref.to_string();
     let head_remote = match remote {
         Some(remote) => match gitcli::upstream_of(repo_path, &head).await? {
             Some((tracked, merge)) if tracked != remote || merge != format!("refs/heads/{head}") => None,
@@ -1443,24 +1628,53 @@ pub fn pr_fork_key(repo_path: &str, number: u64) -> String {
     format!("pr.fork:{repo_path}#{number}")
 }
 
-pub async fn untrusted_checkout(store: &Store, repo_path: &str) -> bool {
+#[derive(Debug, PartialEq, Eq)]
+enum CheckoutOrigin {
+    Trusted,
+    Fork,
+    UnknownPr(u64),
+    ForeignUrl(String),
+}
+
+async fn checkout_origin(store: &Store, repo_path: &str) -> CheckoutOrigin {
+    let known = |fork: bool| if fork { CheckoutOrigin::Fork } else { CheckoutOrigin::Trusted };
     if let Ok(Some(fork)) = crate::core::task::pr_fork_at(store, repo_path) {
-        return fork;
+        return known(fork);
     }
     let Ok(Some(branch)) = gitcli::current_branch(repo_path).await else {
-        return false;
+        return CheckoutOrigin::Trusted;
     };
-    let Some(number) = linked_pr_number(repo_path, &branch).await else {
-        return false;
-    };
-    match store.get_setting(&pr_fork_key(repo_path, number)).ok().flatten().as_deref() {
-        Some(flag) => flag == "1",
-        None => {
-            let key = format!("branch.{branch}.remote");
-            let remote = gitcli::run(repo_path, &["config", "--get", &key]).await.ok().filter(|out| out.ok).map(|out| out.output.trim().to_string());
-            remote.as_deref() != Some("origin")
-        }
+    if let Some(number) = configured_pr_number(repo_path, &branch).await {
+        return match store.get_setting(&pr_fork_key(repo_path, number)).ok().flatten() {
+            Some(flag) => known(flag == "1"),
+            None => CheckoutOrigin::UnknownPr(number),
+        };
     }
+    let config = |args: Vec<String>| async move {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        gitcli::run(repo_path, &args).await.ok().filter(|out| out.ok).map(|out| out.output.trim().to_string()).unwrap_or_default()
+    };
+    let remote = config(vec!["config".into(), "--get".into(), format!("branch.{branch}.remote")]).await;
+    if remote.is_empty() && branch_name_pr_number(&branch).is_some() {
+        return CheckoutOrigin::Fork;
+    }
+    let names = config(vec!["remote".into()]).await;
+    if remote.is_empty() || remote == "." || names.lines().any(|name| name == remote) {
+        return CheckoutOrigin::Trusted;
+    }
+    let slug = remote::parse_remote_url(&remote);
+    let urls = config(vec!["config".into(), "--get-regexp".into(), r"^remote\..*\.url$".into()]).await;
+    let own = urls.lines().filter_map(|line| line.split_once(' ')).any(|(_, url)| {
+        url == remote || slug.as_ref().is_some_and(|slug| remote::parse_remote_url(url).is_some_and(|other| other.matches(slug)))
+    });
+    if own {
+        return CheckoutOrigin::Trusted;
+    }
+    CheckoutOrigin::ForeignUrl(remote)
+}
+
+pub async fn untrusted_checkout(store: &Store, repo_path: &str) -> bool {
+    checkout_origin(store, repo_path).await != CheckoutOrigin::Trusted
 }
 
 fn pr_view_key(repo_path: &str, number: u64) -> String {
@@ -1556,6 +1770,14 @@ async fn branch_head_repo(repo_path: &str, branch: &str) -> Option<RepoSlug> {
 }
 
 async fn linked_pr_number(repo_path: &str, branch: &str) -> Option<u64> {
+    configured_pr_number(repo_path, branch).await.or_else(|| branch_name_pr_number(branch))
+}
+
+fn branch_name_pr_number(branch: &str) -> Option<u64> {
+    branch.strip_prefix("pr-").and_then(|n| n.parse::<u64>().ok())
+}
+
+async fn configured_pr_number(repo_path: &str, branch: &str) -> Option<u64> {
     let merge_key = format!("branch.{branch}.merge");
     let merge = gitcli::run(repo_path, &["config", "--get", &merge_key])
         .await
@@ -1571,15 +1793,11 @@ async fn linked_pr_number(repo_path: &str, branch: &str) -> Option<u64> {
         return Some(n);
     }
     let key = format!("branch.{branch}.{PR_BRANCH_CONFIG}");
-    let configured = gitcli::run(repo_path, &["config", "--get", &key])
+    gitcli::run(repo_path, &["config", "--get", &key])
         .await
         .ok()
         .filter(|out| out.ok)
-        .and_then(|out| out.output.trim().parse::<u64>().ok());
-    if configured.is_some() {
-        return configured;
-    }
-    branch.strip_prefix("pr-").and_then(|n| n.parse::<u64>().ok())
+        .and_then(|out| out.output.trim().parse::<u64>().ok())
 }
 
 /// Anchors for threads left in another view of their session's review (`main` in the review of `main...HEAD`).
@@ -1600,6 +1818,34 @@ fn add_view_anchors(
             .entry(review::view_anchor_key(&thread.session_id, view))
             .or_insert_with(|| anchor_of(view));
     }
+}
+
+async fn remote_codes(repo_path: &str, threads: &[FullThread]) -> Result<HashMap<String, db::RemoteCode>> {
+    let wanted: Vec<(String, String, u32, u32)> = threads
+        .iter()
+        .filter(|full| full.thread.line.is_some())
+        .filter_map(|full| {
+            let spec = review::map_remote_thread(&full.thread).filter(|spec| spec.side == crate::core::types::Side::New)?;
+            let head = full.head.as_ref()?;
+            Some((full.thread.id.clone(), format!("{head}:{}", spec.file_path), spec.start_line, spec.end_line))
+        })
+        .collect();
+    let repo = repo_path.to_string();
+    tokio::task::spawn_blocking(move || {
+        let repo = std::path::Path::new(&repo);
+        let specs: Vec<String> = wanted.iter().map(|(_, spec, _, _)| spec.clone()).collect::<HashSet<_>>().into_iter().collect();
+        let files = crate::core::placement::snapshots(repo, &specs);
+        wanted
+            .into_iter()
+            .filter_map(|(id, spec, start, end)| {
+                let (blob, content) = files.get(&spec)?;
+                let snippet = crate::core::placement::lines_at(content, start, end)?;
+                Some((id, db::RemoteCode { blob: blob.clone(), snippet }))
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))
 }
 
 fn session_anchor(
@@ -1683,4 +1929,108 @@ async fn push_branch(repo_path: &str, remote: &str, branch: &str) -> Result<()> 
         return Err(AppError::git_failed(format!("could not push {branch}: {}", pushed.output.trim())));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod thread_sync_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn one_thread_sync_runs_per_repo() {
+        let github = GithubService::new(Arc::new(Store::open_in_memory().unwrap()));
+        let held = github.thread_sync("/a").await.unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(50), github.thread_sync("/a")).await.is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(50), github.thread_sync("/b")).await.is_ok());
+        drop(held);
+        assert!(tokio::time::timeout(Duration::from_millis(50), github.thread_sync("/a")).await.is_ok());
+    }
+
+    fn viewed(number: u64) -> ViewedPr {
+        serde_json::from_value(json!({ "number": number, "title": "t", "author": "a", "url": "u", "baseRef": "main", "baseRemote": "upstream" })).unwrap()
+    }
+
+    #[test]
+    fn messages_keep_verdicts_and_words_in_order() {
+        let page = json!({ "hasPreviousPage": false });
+        let field: MessagesField = serde_json::from_value(json!({
+            "reviews": { "pageInfo": { "hasPreviousPage": true }, "nodes": [
+                { "state": "APPROVED", "body": "", "submittedAt": "2026-01-03T00:00:00Z", "url": "a", "author": null },
+                { "state": "COMMENTED", "body": " ", "submittedAt": "2026-01-01T00:00:00Z", "url": "b", "author": null },
+                { "state": "PENDING", "body": "mine", "submittedAt": null, "url": "c", "author": null },
+                { "state": "CHANGES_REQUESTED", "body": "split this", "submittedAt": "2026-01-01T00:00:00Z", "url": "d", "author": { "login": "ana", "__typename": "User" } }
+            ] },
+            "comments": { "pageInfo": page, "nodes": [
+                { "body": "é".repeat(MAX_MESSAGE_CHARS + 1), "createdAt": "2026-01-02T00:00:00Z", "url": "e", "author": { "login": "bo", "__typename": "User" } }
+            ] }
+        }))
+        .unwrap();
+        let out = pr_messages(field);
+        assert!(out.older_messages_left_out);
+        assert_eq!(out.messages.iter().map(|m| m.url.as_str()).collect::<Vec<_>>(), ["d", "e", "a"]);
+        assert_eq!((out.messages[0].author.as_str(), out.messages[0].body.as_str()), ("ana", "split this"));
+        assert!(out.messages[1].review.is_none() && out.messages[1].body.contains("(cut"));
+        assert_eq!((out.messages[2].author.as_str(), out.messages[2].review.as_deref()), ("ghost", Some("APPROVED")));
+    }
+
+    #[test]
+    fn names_the_open_pull_requests_when_the_branch_has_none() {
+        assert!(no_pr_message(&[]).contains("Ask the user to open it"));
+        assert!(no_pr_message(&[viewed(12)]).contains("upstream/main...refs/diffity/pr/12"));
+    }
+
+    #[test]
+    fn a_recent_refresh_is_reused_until_it_is_old() {
+        let github = GithubService::new(Arc::new(Store::open_in_memory().unwrap()));
+        let key = ("/a".to_string(), "branch main".to_string());
+        let refresh = PrRefresh { number: 7, title: "t".into(), state: "OPEN".into(), view: "origin/main...HEAD".into(), new_threads: 1, updated_threads: 0, has_new_commits: false, head_sha: "abc".into(), refreshed_seconds_ago: 0, messages: PrMessages::default() };
+        assert!(github.recent_refresh(&key).unwrap().is_none());
+        let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds)).unwrap();
+        lock(&github.refreshes).unwrap().insert(key.clone(), (ago(5), refresh.clone()));
+        assert_eq!(github.recent_refresh(&key).unwrap().unwrap().refreshed_seconds_ago, 5);
+        lock(&github.refreshes).unwrap().insert(key.clone(), (ago(31), refresh));
+        assert!(github.recent_refresh(&key).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn tells_whose_code_is_checked_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().to_str().unwrap().to_string();
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git").current_dir(dir.path()).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "feature"]);
+        git(&["remote", "add", "origin", "git@github.com:me/r.git"]);
+        let store = Store::open_in_memory().unwrap();
+        let origin = || checkout_origin(&store, &repo);
+        let set = |key: &str, value: &str| git(&["config", key, value]);
+
+        assert_eq!(origin().await, CheckoutOrigin::Trusted);
+        set("branch.feature.remote", "origin");
+        assert_eq!(origin().await, CheckoutOrigin::Trusted);
+        set("branch.feature.remote", "https://github.com/me/r.git");
+        assert_eq!(origin().await, CheckoutOrigin::Trusted);
+        set("branch.feature.remote", "git@github.com:someone/r.git");
+        assert_eq!(origin().await, CheckoutOrigin::ForeignUrl("git@github.com:someone/r.git".into()));
+
+        set("branch.feature.remote", "origin");
+        set("branch.feature.merge", "refs/pull/7/head");
+        assert_eq!(origin().await, CheckoutOrigin::UnknownPr(7));
+        assert!(untrusted_checkout(&store, &repo).await);
+        store.set_setting(&pr_fork_key(&repo, 7), "0").unwrap();
+        assert_eq!(origin().await, CheckoutOrigin::Trusted);
+        store.set_setting(&pr_fork_key(&repo, 7), "1").unwrap();
+        assert_eq!(origin().await, CheckoutOrigin::Fork);
+
+        git(&["checkout", "-q", "-b", "pr-8"]);
+        assert_eq!(origin().await, CheckoutOrigin::Fork);
+        store.set_setting(&pr_fork_key(&repo, 8), "0").unwrap();
+        assert_eq!(origin().await, CheckoutOrigin::Fork, "a name alone doesn't link a branch to a pull request");
+        set("branch.pr-8.diffityPr", "8");
+        assert_eq!(origin().await, CheckoutOrigin::Trusted);
+        git(&["checkout", "-q", "-b", "pr-9"]);
+        set("branch.pr-9.remote", "origin");
+        assert_eq!(origin().await, CheckoutOrigin::Trusted);
+    }
 }

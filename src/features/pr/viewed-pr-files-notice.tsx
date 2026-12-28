@@ -6,7 +6,7 @@ import { viewedPrNumber } from '../../lib/pr-ref';
 import { buttonGhost } from '../../components/ui/button-styles';
 import { XIcon } from '../../components/ui/icon';
 import { cn } from '../../lib/cn';
-import { CheckoutMenu } from './checkout-menu';
+import { PrEditMenu } from './pr-edit-menu';
 
 function lastDiffRef(repoPath: string): string | null {
   const location = lastViewLocationFor(repoPath, 'diff');
@@ -44,7 +44,7 @@ export function ViewedPrFilesNotice(props: { pr: number | null; onShowPr: (numbe
         <button onClick={() => onShowPr(null)} className={actionClass} title="Browse the files on disk">
           Show {branch}
         </button>
-        <CheckoutMenu repoPath={nav.repoPath} number={pr} stayOn={prRef ?? undefined} title="Edit, run or comment on its files" />
+        <PrEditMenu repoPath={nav.repoPath} number={pr} stayOn={prRef ?? undefined} />
       </div>
     );
   }

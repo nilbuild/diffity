@@ -40,6 +40,9 @@ import type {
   BinaryVersions,
   Guide,
   GitOpResult,
+  BranchMove,
+  HeldPr,
+  PrHead,
   GitStatus,
   GithubAuthStatus,
   NewThread,
@@ -66,6 +69,8 @@ import type {
   ThreadSnapshot,
   ClearedReview,
   ThreadStatus,
+  PrRefreshedPayload,
+  SummaryDraft,
   ThreadsChangedPayload,
   TreeEntry,
   ViewedFile,
@@ -147,13 +152,13 @@ export const openInTerminal = (path: string) => invoke<void>('open_in_terminal',
 export const openUrl = (url: string) => invoke<void>('open_link', { url });
 export const prWorktreePatch = (taskId: string) => invoke<string>('pr_worktree_patch', { taskId });
 export const gitStatus = (repoPath: string) => invoke<GitStatus>('git_status', { repoPath });
-export const repoOverview = (repoPath: string) => invoke<OverviewFile[]>('repo_overview', { repoPath });
+export const repoOverview = (repoPath: string, all?: boolean) => invoke<OverviewFile[]>('repo_overview', { repoPath, all });
 export const openInEditor = (repoPath: string, path: string, line?: number | null, editor?: string | null) =>
   invoke<void>('open_in_editor', { repoPath, path, line: line ?? null, editor: editor ?? null });
 export const reportIssue = () => invoke<void>('report_issue');
 export const githubDiffityStarred = () => invoke<boolean | null>('github_diffity_starred');
 export const githubStarDiffity = () => invoke<void>('github_star_diffity');
-export const sendFeedback = (kind: 'idea' | 'bug', text: string) => invoke<void>('send_feedback', { kind, text });
+export const sendFeedback = (kind: 'idea' | 'bug') => invoke<void>('send_feedback', { kind });
 export const takeOpenRequests = () => invoke<OpenRequest[]>('take_open_requests');
 export const projectData = () => invoke<ProjectData[]>('project_data');
 export const clearProjectData = (repoPath: string) => invoke<void>('clear_project_data', { repoPath });
@@ -233,6 +238,8 @@ export const submitReview = (sessionId: string, body?: string | null, verdict?: 
 export const discardReview = (sessionId: string) => invoke<void>('discard_review', { sessionId });
 export const listViewed = (sessionId: string) => invoke<ViewedFile[]>('list_viewed', { sessionId });
 export const getGuide = (sessionId: string) => invoke<Guide | null>('get_guide', { sessionId });
+export const getSummaryDraft = (sessionId: string) => invoke<SummaryDraft | null>('get_summary_draft', { sessionId });
+export const deleteSummaryDraft = (sessionId: string, createdAt: string) => invoke<void>('delete_summary_draft', { sessionId, createdAt });
 export const deleteGuide = (sessionId: string) => invoke<void>('delete_guide', { sessionId });
 export const setViewed = (sessionId: string, filePath: string, contentHash: string, viewed: boolean, ref: string | null) =>
   invoke<void>('set_viewed', { sessionId, filePath, contentHash, viewed, ref });
@@ -298,6 +305,8 @@ export const checkoutPr = (repoPath: string, urlOrNumber: string) =>
   invoke<PullRequest>('checkout_pr', { repoPath, urlOrNumber });
 export const updatePrBranch = (repoPath: string, prNumber: number, reset: boolean) =>
   invoke<void>('update_pr_branch', { repoPath, prNumber, reset });
+export const gitHeldPrs = (repoPath: string, heads: PrHead[]) => invoke<HeldPr[]>('git_held_prs', { repoPath, heads });
+export const gitMoveBranch = (from: string, to: string, branch: string, carry: boolean, label: string) => invoke<BranchMove>('git_move_branch', { from, to, branch, carry, label });
 export const gitStashRestore = (repoPath: string, sha: string) => invoke<void>('git_stash_restore', { repoPath, sha });
 export const gitCheckout = (repoPath: string, target: string) => invoke<void>('git_checkout', { repoPath, target });
 export const pushReview = (
@@ -338,6 +347,8 @@ export const githubSetResolved = (threadId: string, resolved: boolean) =>
 // events
 export const onRepoChanged = (handler: (payload: RepoChangedPayload) => void): Promise<UnlistenFn> =>
   listen<RepoChangedPayload>('repo-changed', (event) => handler(event.payload));
+export const onPrRefreshed = (handler: (payload: PrRefreshedPayload) => void): Promise<UnlistenFn> =>
+  listen<PrRefreshedPayload>('pr-refreshed', (event) => handler(event.payload));
 export const onThreadsChanged = (handler: (payload: ThreadsChangedPayload) => void): Promise<UnlistenFn> =>
   listen<ThreadsChangedPayload>('threads-changed', (event) => handler(event.payload));
 export const onTasksChanged = (handler: (payload: { repoPath: string }) => void): Promise<UnlistenFn> =>

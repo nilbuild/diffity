@@ -25,6 +25,9 @@ export function clearedSummary(cleared: ClearedReview): string {
   if (cleared.guide) {
     parts.push('the guide');
   }
+  if (cleared.summaryDraft) {
+    parts.push('the suggested summary');
+  }
   if (parts.length < 2) {
     return parts.join('');
   }
@@ -32,7 +35,7 @@ export function clearedSummary(cleared: ClearedReview): string {
 }
 
 function isEmpty(cleared: ClearedReview): boolean {
-  return cleared.threads.length === 0 && cleared.viewed.length === 0 && !cleared.guide;
+  return cleared.threads.length === 0 && cleared.viewed.length === 0 && !cleared.guide && !cleared.summaryDraft;
 }
 
 async function undoClear(cleared: ClearedReview) {

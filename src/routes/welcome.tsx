@@ -102,7 +102,7 @@ export function WelcomePage() {
 
   return (
     <div className="relative flex flex-col h-screen bg-bg text-text font-sans select-none">
-      <div data-tauri-drag-region className={cn('flex items-center justify-end gap-0.5 h-11 shrink-0 px-2', hasOverlayTitleBar && 'pl-[84px]')}>
+      <div data-tauri-drag-region className={cn('window-top flex items-center justify-end gap-0.5 h-11 shrink-0 px-2', hasOverlayTitleBar && 'pl-[84px]')}>
         <button onClick={openSettings} className={buttonIcon} title={`Settings (${modKey},)`}>
           <SettingsIcon className="w-4 h-4" />
         </button>

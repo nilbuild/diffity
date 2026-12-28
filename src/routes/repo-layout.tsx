@@ -26,7 +26,7 @@ import { StarPrompt } from '../features/feedback/star-prompt';
 import { CommitDialog } from '../features/pr/commit-dialog';
 import { CommandPalette } from '../features/palette/command-palette';
 import { openPalette } from '../features/palette/palette-store';
-import { openPullRequestIn, settleOpening } from '../features/pr/pr-checkout';
+import { choosePrOpen, settleOpening } from '../features/pr/pr-checkout';
 import { RailFrame } from '../components/layout/activity-rail';
 import { activateRepoCache, rememberLocation, rememberTaskLocation } from '../lib/repo-locations';
 import { useBranches, useGitHubPr, useGitStatus, useRememberBranchPr } from '../hooks/use-repo-state';
@@ -57,16 +57,18 @@ function usePrCheckout() {
   const pr = params.get('pr');
   const handled = useRef<string | null>(null);
 
+  const files = location.pathname.endsWith('/tree');
+
   useEffect(() => {
-    if (!pr || handled.current === location.key) {
+    if (!pr || files || handled.current === location.key) {
       return;
     }
     handled.current = location.key;
     const next = new URLSearchParams(params);
     next.delete('pr');
     setParams(next, { replace: true });
-    void openPullRequestIn(nav.repoPath, pr, nav);
-  }, [pr, params, setParams, nav, location.key]);
+    void choosePrOpen(nav.repoPath, pr, nav);
+  }, [pr, files, params, setParams, nav, location.key]);
 }
 
 function isTyping(target: EventTarget | null): boolean {
@@ -216,7 +218,7 @@ export function RepoLayout() {
     <>
       <RepoPrefetch />
       <RailFrame>
-        <div className="flex h-screen">
+        <div className="window-columns flex h-screen">
         <div className="flex-1 min-w-0 relative">
         <RouteErrorBoundary
           resetKey={location.pathname + location.search}

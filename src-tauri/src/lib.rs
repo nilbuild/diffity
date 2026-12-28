@@ -18,6 +18,7 @@ mod open_link;
 mod state;
 #[cfg(target_os = "macos")]
 mod traffic_lights;
+mod window_buttons;
 mod window_tabs;
 
 use std::sync::Arc;
@@ -71,6 +72,23 @@ fn init_state(app: &tauri::App) -> anyhow::Result<AppState> {
         let _ = handle.emit("threads-changed", serde_json::json!({ "sessionId": session_id }));
     }));
     let github = Arc::new(GithubService::new(store.clone()));
+    let (refresh_app, refresh_store, refresh_github) = (app.handle().clone(), store.clone(), github.clone());
+    agents.on_refresh_pr(Arc::new(move |repo_path, view| {
+        let (app, store, github) = (refresh_app.clone(), refresh_store.clone(), refresh_github.clone());
+        Box::pin(async move {
+            let refresh = github.refresh_pr(&repo_path, &view).await?;
+            if refresh.refreshed_seconds_ago == 0 {
+                commands::github::emit_repo_threads_changed(&app, &store, &repo_path);
+                let _ = app.emit("pr-refreshed", serde_json::json!({ "repoPath": repo_path, "number": refresh.number }));
+            }
+            Ok(serde_json::json!(refresh))
+        })
+    }));
+    let fork_github = github.clone();
+    agents.on_fork_check(Arc::new(move |repo_path| {
+        let github = fork_github.clone();
+        Box::pin(async move { Ok(github.untrusted_checkout(&repo_path).await) })
+    }));
     let bridge_agents = agents.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = bridge_agents.start_bridge().await {
@@ -262,6 +280,8 @@ pub fn run() {
                 let _ = window.set_decorations(false);
             }
             #[cfg(target_os = "linux")]
+            window_buttons::watch(app.handle());
+            #[cfg(target_os = "linux")]
             appimage::register_link_handler(app.handle());
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {
@@ -306,6 +326,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             quit_app,
+            window_buttons::window_button_layout,
             window_tabs::open_as_tab,
             window_tabs::open_as_window,
             window_tabs::native_tabs_showing,
@@ -411,6 +432,8 @@ pub fn run() {
             commands::comments::list_viewed,
             commands::comments::get_guide,
             commands::comments::delete_guide,
+            commands::comments::get_summary_draft,
+            commands::comments::delete_summary_draft,
             commands::comments::set_viewed,
             commands::comments::viewed_changes,
             commands::comments::get_pending_review,
@@ -460,6 +483,8 @@ pub fn run() {
             commands::github::update_pr_branch,
             commands::github::git_stash_push,
             commands::github::git_stash_restore,
+            commands::github::git_move_branch,
+            commands::github::git_held_prs,
             commands::github::git_checkout,
             commands::github::git_clone,
             commands::github::push_review,

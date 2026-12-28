@@ -68,12 +68,18 @@ function FeedbackDialogBody(props: { initialKind: FeedbackKind }) {
       return;
     }
     try {
+      await navigator.clipboard.writeText(text.trim());
+    } catch {
+      toast.error('Could not copy your text', { description: 'Copy it yourself, then try again.' });
+      return;
+    }
+    try {
       if (isTauri) {
-        await tauri.sendFeedback(kind, text);
+        await tauri.sendFeedback(kind);
       } else {
-        window.open(feedbackUrl(kind, text), '_blank', 'noopener');
+        window.open(feedbackUrl(kind), '_blank', 'noopener');
       }
-      toast.success('Opened GitHub', { description: 'Submit the issue there to send it.' });
+      toast.success('Your text is copied', { description: 'Paste it into the issue on GitHub and submit it there.' });
       closeFeedback();
     } catch (error) {
       toast.error('Could not open GitHub', { description: tauri.errorMessage(error) });
@@ -129,10 +135,10 @@ function FeedbackDialogBody(props: { initialKind: FeedbackKind }) {
         />
         <div className="flex items-center gap-2">
           <span className="mr-auto min-w-0 truncate text-xs text-text-muted">
-            {kind === 'bug' ? 'Adds the app and OS versions' : 'Opens in your browser'}
+            You paste it on GitHub
           </span>
           <button type="button" onClick={closeFeedback} className={buttonGhost}>Cancel</button>
-          <button type="submit" disabled={empty} className={buttonPrimary} title={chord('↵')}>Continue on GitHub</button>
+          <button type="submit" disabled={empty} className={buttonPrimary} title={chord('↵')}>Copy and open GitHub</button>
         </div>
       </form>
     </div>,

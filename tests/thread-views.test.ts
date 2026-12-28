@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CommentThread } from '../src/components/comments/types';
 import { GENERAL_THREAD_FILE_PATH } from '../src/components/comments/types';
-import { splitThreadsByView } from '../src/lib/thread-views';
+import { holdPositions, linePositions, splitThreadsByView } from '../src/lib/thread-views';
 
 function thread(id: string, overrides: Partial<CommentThread>): CommentThread {
   return { id, filePath: 'src/a.ts', side: 'new', startLine: 3, endLine: 3, comments: [], status: 'open', ...overrides };
@@ -38,5 +38,15 @@ describe('splitThreadsByView', () => {
   it('holds back new-side threads from the other mode while uncommitted files are unknown', () => {
     const { elsewhere } = splitThreadsByView([thread('t', { viewRef: 'main' })], 'main...HEAD', diffPaths, null);
     expect(elsewhere).toHaveLength(1);
+  });
+});
+
+describe('holdPositions', () => {
+  it('keeps comments where the diff on screen has them until it reloads', () => {
+    const before = [thread('a', { startLine: 3, endLine: 4, code: 'same' })];
+    const after = [thread('a', { startLine: 9, endLine: 10, code: 'changed', status: 'resolved' }), thread('new', { startLine: 5, endLine: 5 })];
+    const shown = holdPositions(after, linePositions(before));
+    expect(shown[0]).toMatchObject({ startLine: 3, endLine: 4, code: 'same', status: 'resolved' });
+    expect(shown[1]).toMatchObject({ startLine: 5, endLine: 5 });
   });
 });

@@ -51,6 +51,7 @@ app = [
   "dep:tracing",
   "dep:tracing-subscriber",
   "dep:rusqlite",
+  "dep:similar",
   "dep:notify",
   "dep:ignore",
   "dep:regex",
@@ -65,6 +66,7 @@ app = [
   "dep:objc2-foundation",
   "dep:tauri-plugin-deep-link",
   "dep:tauri-plugin-notification",
+  "dep:gtk",
 ]
 mcp = ["dep:rmcp"]
 # The `diffity` command-line tool (src/bin/diffity-cli); std only.
@@ -103,6 +105,7 @@ tauri-plugin-process = { version = "2.4.0", optional = true }
 tauri-plugin-system-fonts = { version = "2.0.2", optional = true }
 tauri-plugin-deep-link = { version = "2", optional = true }
 tauri-plugin-notification = { version = "2.5.0", optional = true }
+similar = { version = "3.3.0", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6.4", optional = true }
@@ -113,6 +116,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["N
 # Linux keeps the GitHub token in the Secret Service (GNOME Keyring, KWallet) instead of the macOS keychain.
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"], optional = true }
+gtk = { version = "0.18", optional = true }
 
 [dev-dependencies]
 tempfile = "3.27.0"

@@ -55,6 +55,15 @@ export const AGENTS: AgentMeta[] = [
     login: 'Run `pi` in a terminal and use /login, or set a provider API key such as ANTHROPIC_API_KEY.',
     pathHint: 'Point to the pi CLI.',
   },
+  {
+    id: 'antigravity',
+    name: 'Antigravity',
+    short: 'Antigravity',
+    handle: 'antigravity',
+    install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    login: 'Run `agy login` in a terminal to sign in.',
+    pathHint: 'Point to the agy CLI.',
+  },
 ];
 
 const AGENTS_KEY = ['agents'];

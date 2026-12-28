@@ -6,6 +6,7 @@ import { queryClient } from '../lib/query-client';
 import { lastViewLocationFor } from '../lib/repo-locations';
 import { setSidebarCollapsed } from '../lib/ui-store';
 import { viewedPrNumber } from '../lib/pr-ref';
+import { markPrSynced } from '../features/pr/pr-checkout';
 
 function prOfQuery(search: string): number | null {
   return Number(new URLSearchParams(search).get('pr')) || null;
@@ -36,8 +37,9 @@ export function useRepoNav() {
   const repoPath = useRepoPath();
   const base = repoBase(repoPath);
 
-  const toDiff = useCallback((ref: string) => {
-    navigate(`${base}/diff?ref=${encodeURIComponent(ref)}`);
+  const toDiff = useCallback((ref: string, file?: string) => {
+    const target = file ? `&view=files&file=${encodeURIComponent(file)}` : '';
+    navigate(`${base}/diff?ref=${encodeURIComponent(ref)}${target}`);
   }, [navigate, base]);
 
   /** Changes as you left it: the same ref (commit, PR, compare), falling back to uncommitted changes. `view` opens its diff or its guide. */
@@ -134,9 +136,20 @@ export function useRepoEvents(repoPath: string) {
       })
       .then(keep, () => undefined);
     tauri
+      .onPrRefreshed((payload) => {
+        if (payload.repoPath !== repoPath) {
+          return;
+        }
+        markPrSynced(payload.repoPath, payload.number);
+        queryClient.invalidateQueries({ queryKey: ['viewed-pr', payload.number] });
+        queryClient.invalidateQueries({ queryKey: ['github-details'] });
+      })
+      .then(keep, () => undefined);
+    tauri
       .onThreadsChanged((payload) => {
         queryClient.invalidateQueries({ queryKey: ['threads', payload.sessionId] });
         queryClient.invalidateQueries({ queryKey: ['reviews', payload.sessionId] });
+        queryClient.invalidateQueries({ queryKey: ['guide', payload.sessionId] });
         queryClient.invalidateQueries({ queryKey: ['repo-threads'] });
       })
       .then(keep, () => undefined);

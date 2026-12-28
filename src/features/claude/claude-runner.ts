@@ -39,6 +39,7 @@ export interface ClaudeRunContext {
   text?: string;
   /** Agent and model picked for this run; unset uses the thread's agent (thread runs), then the repo's last pick, then Settings. */
   pick?: RunPick;
+  threadAgentId?: string | null;
   /** A message typed in the Claude panel: it goes to the view's chat, which remembers what was said before. */
   conversation?: boolean;
   chips?: ContextChip[];
@@ -140,6 +141,7 @@ export interface ClaudePermission {
   title: string;
   options: PermissionOption[];
   diff: PermissionDiff | null;
+  tool: string | null;
 }
 
 interface ClaudeState {
@@ -583,7 +585,8 @@ async function pickFor(run: ClaudeRun, sessionId: string): Promise<RunPick> {
     return run.context.pick;
   }
   const base = await getRunPick(modelPurpose(run.action), run.context.repoPath);
-  const agentId = await threadAgent(run.action, sessionId);
+  const { threadAgentId } = run.context;
+  const agentId = threadAgentId === undefined ? await threadAgent(run.action, sessionId) : threadAgentId;
   return agentId ? pickForAgent(base, agentId) : base;
 }
 
@@ -912,6 +915,7 @@ async function execute(run: ClaudeRun) {
           title: event.title,
           options: event.options,
           diff: event.diff ?? null,
+          tool: event.tool ?? null,
         };
         useClaude.setState((state) => ({ permissions: [...state.permissions, permission] }));
         return;

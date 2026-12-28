@@ -61,11 +61,12 @@ pub async fn recent_repos(state: State<'_, AppState>) -> Result<Vec<RecentRepo>,
 }
 
 /// Settings that only cache data, dropped by a reset: the model lists and hidden recent projects.
-const CACHE_SETTINGS: [&str; 5] = [
+const CACHE_SETTINGS: [&str; 6] = [
     "agent.claude.models",
     "agent.codex.models",
     "agent.opencode.models",
     "agent.pi.models",
+    "agent.antigravity.models",
     "welcome.hiddenRepos",
 ];
 
@@ -184,10 +185,13 @@ pub async fn git_status(repo_path: String) -> Result<GitStatus, AppError> {
 }
 
 #[tauri::command]
-pub async fn repo_overview(repo_path: String) -> Result<Vec<OverviewFile>, AppError> {
+pub async fn repo_overview(repo_path: String, all: Option<bool>) -> Result<Vec<OverviewFile>, AppError> {
     blocking(move || {
         let repo = Path::new(&repo_path);
         let mut files = git::overview(repo)?;
+        if all == Some(true) {
+            return Ok(files);
+        }
         let rules = DiffIgnore::load(repo)?;
         files.retain(|f| !rules.is_ignored(&f.path, false));
         Ok(files)

@@ -1,3 +1,4 @@
+import type { CommentThread } from '../../components/comments/types';
 import type { PushResult, ReviewCandidate, ReviewEvent, ReviewVerdict } from '../../lib/types';
 
 const GENERAL = '__general__';
@@ -8,6 +9,7 @@ export interface CandidateItem {
   filePath: string;
   location: string;
   body: string;
+  replyCount: number;
   draft: boolean;
   /** Left in another view than the PR diff (e.g. Uncommitted changes). */
   viewLabel: string | null;
@@ -47,6 +49,25 @@ function location(filePath: string, startLine: number, endLine: number): string 
   return `L${startLine}–${endLine}`;
 }
 
+function postsReplies(thread: { filePath: string; endLine: number }): boolean {
+  return thread.filePath !== GENERAL && thread.endLine > 0;
+}
+
+export interface ReplyItem {
+  id: string;
+  filePath: string;
+  location: string;
+  body: string;
+}
+
+export function draftReplies(threads: CommentThread[], submittedReviewId: string | null): ReplyItem[] {
+  return threads.filter((thread) => thread.githubThreadId && !thread.pending).flatMap((thread) =>
+    thread.comments
+      .filter((comment) => !comment.githubCommentId && (comment.pending || (submittedReviewId !== null && comment.reviewId === submittedReviewId)))
+      .map((comment) => ({ id: comment.id, filePath: thread.filePath, location: location(thread.filePath, thread.startLine, thread.endLine), body: comment.body })),
+  );
+}
+
 export function toCandidateItems(candidates: ReviewCandidate[], prRef: string | null): CandidateItem[] {
   return candidates.map((candidate) => {
     const { thread } = candidate;
@@ -56,6 +77,7 @@ export function toCandidateItems(candidates: ReviewCandidate[], prRef: string | 
       filePath: thread.filePath,
       location: location(thread.filePath, thread.startLine, thread.endLine),
       body: thread.comments[0]?.body ?? '',
+      replyCount: postsReplies(thread) ? thread.comments.slice(1).filter((comment) => comment.authorType === 'user' && comment.reviewId && !comment.githubCommentId).length : 0,
       draft: candidate.draft,
       viewLabel: viewLabel(candidate.sessionRef, prRef),
       blockedReason: candidate.blockedReason,

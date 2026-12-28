@@ -25,7 +25,7 @@ import { treePathsOptions } from '../../queries/tree';
 import { shortPath, useRecentRepos } from '../welcome/recent-repos';
 import { switchToProject } from '../welcome/resume';
 import { usePullRequests } from '../pr/pull-requests-dialog';
-import { openPullRequestIn } from '../pr/pr-checkout';
+import { choosePrOpen } from '../pr/pr-checkout';
 import { prDiffRef } from '../../components/layout/ref-menu';
 import {
   AlertCircleIcon, ChangesIcon, CommentIcon, EditorIcon, FetchIcon, FileIcon, FilesIcon, GitCommitIcon, GitPullRequestIcon,
@@ -73,8 +73,8 @@ function useGlobalActions(): PaletteAction[] {
     { id: 'go-changes', title: 'Uncommitted changes', group: 'Go to', icon: <ChangesIcon size="sm" />, run: () => nav.toDiff('work') },
     { id: 'go-files', title: 'Browse files', group: 'Go to', icon: <FilesIcon size="sm" />, run: () => nav.toTree() },
     { id: 'comments', title: 'Show all comments', group: 'Go to', hint: shortcutHint('comments'), icon: <CommentIcon size="sm" />, run: openComments },
-    { id: 'agent-activity', title: 'Chat with the agent', group: 'Go to', hint: shortcutHint('agent-activity'), keywords: 'claude codex opencode chat ask activity review thinking tools transcript', icon: <SparkleIcon size="sm" />, run: openClaudePanel },
-    { id: 'agent-history', title: 'Show agent history', group: 'Go to', keywords: 'claude codex opencode past runs previous activity', icon: <HistoryIcon size="sm" />, run: openClaudeHistory },
+    { id: 'agent-activity', title: 'Chat with the agent', group: 'Go to', hint: shortcutHint('agent-activity'), keywords: 'claude codex opencode pi antigravity chat ask activity review thinking tools transcript', icon: <SparkleIcon size="sm" />, run: openClaudePanel },
+    { id: 'agent-history', title: 'Show agent history', group: 'Go to', keywords: 'claude codex opencode pi antigravity past runs previous activity', icon: <HistoryIcon size="sm" />, run: openClaudeHistory },
     { id: 'toggle-sidebar', title: 'Toggle sidebar', group: 'View', hint: shortcutHint('toggle-sidebar'), icon: <SidebarIcon size="sm" />, run: toggleSidebar },
     { id: 'toggle-project-names', title: projectNames ? 'Hide project names' : 'Show project names', group: 'View', hint: shortcutHint('toggle-project-names'), keywords: 'projects rail sidebar expand collapse names branches', icon: <ProjectsSidebarIcon size="sm" />, run: toggleProjectNames },
     { id: 'toggle-theme', title: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme', group: 'View', keywords: 'theme dark light appearance', icon: <MoonIcon size="sm" />, run: toggleTheme },
@@ -228,7 +228,7 @@ function PaletteBody(props: { mode: PaletteMode }) {
           group: 'Pull requests',
           icon: <GitPullRequestIcon size="sm" className={pr.isDraft ? 'text-text-muted' : 'text-added'} />,
           detail: <span className="text-[11px] text-text-muted">{pr.author}</span>,
-          run: () => void openPullRequestIn(nav.repoPath, `#${pr.number}`, nav),
+          run: () => void choosePrOpen(nav.repoPath, `#${pr.number}`, nav, { title: pr.title, state: pr.state }),
         }, `pr ${pr.number} ${pr.title} ${pr.author}`);
       }
       for (const commit of commits?.commits ?? []) {

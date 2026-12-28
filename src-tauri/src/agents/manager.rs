@@ -49,6 +49,8 @@ struct DetectCache {
     agents: Vec<DetectedAgent>,
 }
 
+pub type ForkCheck = Arc<dyn Fn(String) -> crate::agents::backend::BoxFut<'static, bool> + Send + Sync>;
+
 pub struct AgentManager {
     store: Arc<Store>,
     data_dir: PathBuf,
@@ -56,6 +58,7 @@ pub struct AgentManager {
     backend: Arc<dyn ReviewBackend>,
     bridge: Arc<McpBridge>,
     broker: Arc<PermissionBroker>,
+    fork_check: std::sync::RwLock<Option<ForkCheck>>,
     detected: Mutex<Option<DetectCache>>,
     runtimes: std::sync::Mutex<HashMap<String, Slot>>,
     catalogs: Mutex<HashMap<String, ModelCatalog>>,
@@ -87,6 +90,7 @@ impl AgentManager {
             backend,
             bridge,
             broker: Arc::new(PermissionBroker::default()),
+            fork_check: std::sync::RwLock::new(None),
             detected: Mutex::new(None),
             runtimes: std::sync::Mutex::new(HashMap::new()),
             catalogs: Mutex::new(HashMap::new()),
@@ -125,6 +129,24 @@ impl AgentManager {
     /// Desktop registers a hook that emits `threads-changed { sessionId }` when MCP tool calls mutate threads.
     pub fn on_threads_changed(&self, hook: ThreadsChangedHook) {
         self.bridge.set_hook(hook);
+    }
+
+    pub fn on_fork_check(&self, check: ForkCheck) {
+        if let Ok(mut slot) = self.fork_check.write() {
+            *slot = Some(check);
+        }
+    }
+
+    async fn untrusted_checkout(&self, repo_path: &str) -> bool {
+        let check = self.fork_check.read().ok().and_then(|check| check.clone());
+        match check {
+            Some(check) => check(repo_path.to_string()).await.unwrap_or(true),
+            None => crate::github::service::untrusted_checkout(&self.store, repo_path).await,
+        }
+    }
+
+    pub fn on_refresh_pr(&self, refresher: bridge::PrRefresher) {
+        self.bridge.set_pr_refresher(refresher);
     }
 
     /// `agent.<id>.path` settings (Settings → custom binary path) for the enabled agents.
@@ -659,10 +681,16 @@ impl AgentManager {
         let kind = AgentKind::from_id(&rec.chat.agent_id);
         let (session_id, session_ref) = self.binding_session(&rec, &action).await?;
         let copy = self.review_copy(&rec, &session_ref).await;
-        let fork_checkout = copy.is_none() && crate::github::service::untrusted_checkout(&self.store, &rec.chat.repo_path).await;
-        if kind == Some(AgentKind::Codex) && (fork_checkout || copy.as_ref().is_some_and(|c| c.fork)) {
+        let fork_checkout = copy.is_none() && self.untrusted_checkout(&rec.chat.repo_path).await;
+        let fork_code = fork_checkout || copy.as_ref().is_some_and(|c| c.fork);
+        if kind == Some(AgentKind::Codex) && fork_code {
             return Err(AppError::invalid(
-                "Codex can't work on code from a fork: it would load the fork's own .codex/config.toml, which can run commands on your computer. Use Claude, Gemini, OpenCode or Pi for this pull request.",
+                "Codex can't work on code from a fork: it would load the fork's own .codex/config.toml, which can run commands on your computer. Use Claude, OpenCode or Pi for this pull request.",
+            ));
+        }
+        if kind == Some(AgentKind::Antigravity) && fork_code && crate::agents::policy::can_write_files(rec.chat.mode) {
+            return Err(AppError::invalid(
+                "Antigravity can't edit code from a fork: it would load the fork's own .agents folder, which can run commands on your computer. It can still review it. To make changes, use Claude, OpenCode or Pi.",
             ));
         }
         let _copy_turn = match &copy {
@@ -695,6 +723,7 @@ impl AgentManager {
             }
             None => None,
         };
+        let isolated = kind == Some(AgentKind::Antigravity) && !crate::agents::policy::can_write_files(rec.chat.mode);
         let review = self.review_brief(&action).await?;
         let extras = self.guide_extras(&rec.chat.repo_path, &session_ref, &action).await;
         let paths = self.review_paths(&rec.chat.repo_path, &session_ref, &action).await?;
@@ -710,6 +739,8 @@ impl AgentManager {
             edit_rejected: Default::default(),
             paths,
             work_dir: copy.as_ref().map(|c| c.dir.to_string_lossy().into_owned()),
+            from_terminal: false,
+            file_tools: isolated,
         };
 
         // The agent's session hasn't started yet, so it hasn't been told what it is here.
@@ -741,7 +772,7 @@ impl AgentManager {
         };
         let access = prompts::LinkAccess::for_run(rec.chat.mode, &action);
         let prompt = format!("{prompt}{}", prompts::linked_projects(&projects, access));
-        let prompt = if kind == Some(AgentKind::OpenCode) && first_turn {
+        let prompt = if first_turn && (kind == Some(AgentKind::OpenCode) || (isolated && copy.is_none())) {
             let repo = rec.chat.repo_path.clone();
             let agents_md = blocking(move || Ok(read_agents_md(Path::new(&repo)))).await?;
             format!("{prompt}{}", prompts::project_instructions(&agents_md))
@@ -762,6 +793,11 @@ impl AgentManager {
             _ => projects.iter().map(|project| PathBuf::from(&project.path)).collect(),
         };
         let cwd = copy.as_ref().map(|c| c.dir.clone()).unwrap_or_else(|| PathBuf::from(&rec.chat.repo_path));
+        let prompt = if kind == Some(AgentKind::Antigravity) {
+            format!("{}\n\n{prompt}", prompts::antigravity_note(&cwd, isolated))
+        } else {
+            prompt
+        };
         let project_settings = copy.is_none() && !fork_checkout;
         let rt = self.runtime(&rec, binding, dirs, cwd, project_settings).await?;
 

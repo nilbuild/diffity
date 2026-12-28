@@ -329,7 +329,8 @@ impl ServerHandler for Server {
             "Diffity is the desktop app where the user reviews your changes and leaves comments. These tools read and \
              answer those comments for the repository you are working in. When the user asks you to address their \
              Diffity review (or their review comments), list the threads, make the changes, then reply to and resolve \
-             each one. Each answer starts with a line naming the repository and the Diffity view it read; mention it \
+             each one. When the user asks you to check for replies, call list_threads with `repliesToYou: true` and \
+             answer those. To pick up new GitHub comments on a pull request, call refresh_pr first. To see what the user already discussed with Diffity's own agent, use list_chats and get_chat. Each answer starts with a line naming the repository and the Diffity view it read; mention it \
              when it isn't what the user expects."
         } else {
             "Tools for the Diffity code-review session the user has open: read the diff under review, \
@@ -347,7 +348,9 @@ impl ServerHandler for Server {
     ) -> Result<ListToolsResult, ErrorData> {
         // Agents list tools at every session start; a terminal agent must not start Diffity just for that.
         if self.terminal {
-            return Ok(ListToolsResult::with_all_items(tools::terminal()));
+            return Ok(ListToolsResult::with_all_items(tools::terminal())
+                .with_ttl_ms(0)
+                .with_cache_scope(CacheScope::Private));
         }
         let allowed: Option<Vec<String>> = self
             .bridge
@@ -373,11 +376,14 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListPromptsResult, ErrorData> {
-        if !self.terminal {
-            return Ok(ListPromptsResult::default());
-        }
-        let address = Prompt::new(ADDRESS_PROMPT, Some("Address your open Diffity review comments"), None);
-        Ok(ListPromptsResult::with_all_items(vec![address]))
+        let prompts = if self.terminal {
+            vec![Prompt::new(ADDRESS_PROMPT, Some("Address your open Diffity review comments"), None)]
+        } else {
+            Vec::new()
+        };
+        Ok(ListPromptsResult::with_all_items(prompts)
+            .with_ttl_ms(0)
+            .with_cache_scope(CacheScope::Private))
     }
 
     async fn get_prompt(

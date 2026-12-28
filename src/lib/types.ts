@@ -9,6 +9,7 @@ export const TREE_REF = '__tree__';
 export interface AppError {
   code: string;
   message: string;
+  detail?: string;
 }
 
 export interface RepoInfo {
@@ -217,6 +218,23 @@ export interface TaskRound {
   commitSha: string;
 }
 
+export interface HeldPr {
+  number: number;
+  path: string;
+  branch: string;
+}
+
+export interface PrHead {
+  number: number;
+  headRef: string;
+  headRepo: string | null;
+}
+
+export interface BranchMove {
+  carried: boolean;
+  unapplied: string | null;
+}
+
 export interface GitStatus {
   branch: string | null;
   upstream: string | null;
@@ -295,6 +313,8 @@ export interface Comment {
   mentionsAgent: boolean;
 }
 
+export type CodeState = 'same' | 'changed' | 'removed';
+
 export interface Thread {
   id: string;
   sessionId: string;
@@ -318,6 +338,8 @@ export interface Thread {
   promotedFrom?: string | null;
   /** The agent that addressed this reviewer's thread; it stays open until the reviewer resolves it. */
   addressedBy?: string | null;
+  anchorBlob?: string | null;
+  code?: CodeState;
 }
 
 /** A deleted thread as it was, for Undo. */
@@ -331,6 +353,14 @@ export interface ClearedReview {
   threads: ThreadSnapshot[];
   viewed: ViewedFile[];
   guide: Guide | null;
+  summaryDraft?: SummaryDraft | null;
+}
+
+export interface SummaryDraft {
+  sessionId: string;
+  body: string;
+  agentName: string;
+  createdAt: string;
 }
 
 export interface NewThread {
@@ -570,7 +600,7 @@ export type AgentEvent =
   | { type: 'toolCall'; id: string; title: string; kind: string; status: string; locations: string[] }
   | { type: 'toolCallUpdate'; id: string; status: string; title?: string; kind?: string; locations?: string[] }
   | { type: 'plan'; entries: PlanEntry[] }
-  | { type: 'permissionRequest'; requestId: string; title: string; options: PermissionOption[]; diff?: PermissionDiff }
+  | { type: 'permissionRequest'; requestId: string; title: string; options: PermissionOption[]; diff?: PermissionDiff; tool?: string }
   | { type: 'done'; stopReason: string }
   | { type: 'error'; code?: string; message: string }
   /** Another turn holds the project's working tree (from another window); this one starts after it. */
@@ -767,6 +797,12 @@ export interface RepoThread {
   otherBranch?: string;
   /** Left on uncommitted changes before those were kept per branch, so which branch it belongs to is unknown. */
   unassigned?: boolean;
+  code?: CodeState;
+}
+
+export interface PrRefreshedPayload {
+  repoPath: string;
+  number: number;
 }
 
 export interface ThreadsChangedPayload {
@@ -783,7 +819,7 @@ export interface OpenRequest {
   newWindow: boolean;
 }
 
-export type TerminalAgent = 'claude' | 'codex' | 'pi';
+export type TerminalAgent = 'claude' | 'codex' | 'pi' | 'antigravity';
 
 export interface TerminalStatus {
   allowed: boolean;
@@ -791,6 +827,6 @@ export interface TerminalStatus {
   serverName: string;
   /** The command a terminal agent runs, then its arguments. */
   command: string[];
-  agents: { agent: TerminalAgent; found: boolean; connected: boolean }[];
+  agents: { agent: TerminalAgent; found: boolean; connected: boolean; outdated: boolean }[];
   cli: { name: string; path: string; installed: boolean; broken: boolean };
 }

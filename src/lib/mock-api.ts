@@ -170,6 +170,7 @@ function insertThread(input: NewThread): Thread {
     updatedAt: now(),
     pending: reviewId !== null,
     reviewId,
+    code: 'same',
     viewRef: input.viewRef ?? [...sessions.values()].find((session) => session.id === input.sessionId)?.ref ?? null,
   };
   threads.set(id, thread);
@@ -198,6 +199,8 @@ function seedThreads() {
     body: 'This changes the return shape of `pluralize` — callers that concatenated the count will now print it twice.',
     severity: 'suggestion',
   });
+  reply.anchorContent = 'export function pluralize(count: number, word: string) {\n  return count === 1 ? word : `${word}s`;';
+  reply.code = 'changed';
   reply.comments.push(makeComment(reply.id, 'Good catch, I checked and there is only one caller. Updating it.', 'github', 'octocat'));
   insertThread({
     sessionId,
@@ -452,9 +455,10 @@ const terminalMock: TerminalStatus = {
   serverName: 'diffity',
   command: ['/Applications/Diffity.app/Contents/MacOS/diffity-mcp', '--terminal', '--socket', '/Users/demo/Library/Application Support/com.diffity.app/mcp.sock'],
   agents: [
-    { agent: 'claude', found: true, connected: false },
-    { agent: 'codex', found: false, connected: false },
-    { agent: 'pi', found: true, connected: false },
+    { agent: 'claude', found: true, connected: false, outdated: false },
+    { agent: 'codex', found: false, connected: false, outdated: false },
+    { agent: 'pi', found: true, connected: true, outdated: true },
+    { agent: 'antigravity', found: true, connected: false, outdated: false },
   ],
   cli: { name: 'diffity', path: '/usr/local/bin/diffity', installed: false, broken: false },
 };
@@ -479,6 +483,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
   project_icon: () => null,
   take_open_requests: () => [],
   list_worktrees: () => [],
+  git_held_prs: () => [],
   list_viewed_prs: () => [],
   refresh_viewed_prs: () => [],
   quick_open_roots: () => ({ home: MOCK_HOME, roots: [`${MOCK_HOME}/code`, `${MOCK_HOME}/work`] }),
@@ -578,12 +583,12 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return null;
   },
   terminal_connect: (args: Args) => {
-    terminalMock.agents = terminalMock.agents.map((agent) => (agent.agent === args.agent ? { ...agent, connected: true } : agent));
+    terminalMock.agents = terminalMock.agents.map((agent) => (agent.agent === args.agent ? { ...agent, connected: true, outdated: false } : agent));
     terminalMock.allowed = true;
     return null;
   },
   terminal_disconnect: (args: Args) => {
-    terminalMock.agents = terminalMock.agents.map((agent) => (agent.agent === args.agent ? { ...agent, connected: false } : agent));
+    terminalMock.agents = terminalMock.agents.map((agent) => (agent.agent === args.agent ? { ...agent, connected: false, outdated: false } : agent));
     return null;
   },
   terminal_install_cli: () => {
@@ -814,6 +819,15 @@ const handlers: Record<string, (args: Args) => unknown> = {
     return null;
   },
   get_guide: (args) => guides.get(String(args.sessionId)) ?? null,
+  get_summary_draft: (args) => {
+    const sessionId = String(args.sessionId);
+    const body = localStorage.getItem('mock.summary');
+    return body ? { sessionId, body, agentName: 'Pi (terminal)', createdAt: 'mock' } : null;
+  },
+  delete_summary_draft: () => {
+    localStorage.removeItem('mock.summary');
+    return null;
+  },
   delete_guide: (args) => {
     guides.delete(String(args.sessionId));
     return null;
@@ -847,6 +861,7 @@ const handlers: Record<string, (args: Args) => unknown> = {
     { id: 'codex', name: 'Codex', installed: false, binaryPath: null, authenticated: null, note: '`codex` not found on PATH' },
     { id: 'opencode', name: 'OpenCode', installed: false, binaryPath: null, authenticated: null, note: '`opencode` not found on PATH' },
     { id: 'pi', name: 'Pi', installed: false, binaryPath: null, authenticated: null, note: '`pi` not found on PATH' },
+    { id: 'antigravity', name: 'Antigravity', installed: false, binaryPath: null, authenticated: null, note: '`agy` not found on PATH' },
   ],
   list_chats: () => [],
   start_chat: (args) => {

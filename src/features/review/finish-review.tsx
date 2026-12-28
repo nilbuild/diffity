@@ -4,10 +4,11 @@ import { Skeleton } from '../../components/ui/skeleton';
 import { buttonGhost, buttonOutline, buttonPrimary } from '../../components/ui/button-styles';
 import { cn } from '../../lib/cn';
 import * as tauri from '../../lib/tauri';
-import type { GithubPendingAction, Review, ReviewVerdict } from '../../lib/types';
+import type { GithubPendingAction, Review, ReviewVerdict, SummaryDraft } from '../../lib/types';
 import { prReviewRef } from '../../lib/pr-ref';
 import {
   disabledReason,
+  draftReplies,
   excludedItems,
   groupByFile,
   headerLine,
@@ -18,6 +19,7 @@ import {
   submitButtonLabel,
   toCandidateItems,
   type CandidateItem,
+  type ReplyItem,
 } from './review-candidates';
 import type { GitHubDetails } from '../../lib/api';
 import { openSettingsAt } from '../../lib/ui-store';
@@ -35,7 +37,10 @@ import { Spinner } from '../../components/icons/spinner';
 import { Popover } from '../../components/ui/popover';
 import { ConfirmDialog } from '../../components/ui/confirm-dialog';
 import { useRunPick } from '../claude/model-setting';
-import { agentMeta } from '../claude/agents';
+import { agentByName, agentMeta } from '../claude/agents';
+import { readDraft, writeDraft } from '../../components/comments/comment-form';
+import { isTerminalAgent, withoutTerminalSuffix } from '../claude/auto-reply-setting';
+import { appendSummary, dropSummaryDraft, useSummaryDraft } from './review-summary';
 import { useOpenReviewHandler } from '../../lib/review-keys';
 
 interface FinishReviewProps {
@@ -49,19 +54,22 @@ const VERDICTS: { value: ReviewVerdict; label: string; description: string; icon
   { value: 'requestChanges', label: 'Request changes', description: 'Must be addressed before merging', icon: RequestChangesIcon, tone: 'text-deleted' },
 ];
 
+const summaryDraftKey = (prNumber: number) => `pr-summary:${prNumber}`;
+
 export function FinishReview(props: FinishReviewProps) {
   const { githubDetails, threads = [] } = props;
-  const { enabled, pendingReview } = useReviewState();
+  const { enabled, pendingReview, sessionId } = useReviewState();
   const ownPr = useOwnPr();
+  const suggestion = useSummaryDraft(enabled && githubDetails ? sessionId : null);
 
   if (!enabled || !githubDetails) {
     return null;
   }
   // On your own PR comments are notes for the agent, so the button only shows once you add drafts to post.
-  if (ownPr && (pendingReview?.pendingCount ?? 0) === 0) {
+  if (ownPr && (pendingReview?.pendingCount ?? 0) === 0 && !suggestion && !readDraft(summaryDraftKey(githubDetails.prNumber)).trim()) {
     return null;
   }
-  return <PullRequestReview pr={githubDetails} threads={threads} ownPr={ownPr} />;
+  return <PullRequestReview key={githubDetails.prNumber} pr={githubDetails} threads={threads} ownPr={ownPr} suggestion={suggestion} />;
 }
 
 /** Threads whose draft comments mention an agent, which answers them once the review is submitted. */
@@ -176,8 +184,8 @@ function VerdictPicker(props: { options: typeof VERDICTS; value: ReviewVerdict; 
   );
 }
 
-function CandidateList(props: { items: CandidateItem[]; excluded: Set<string>; onToggle: (id: string) => void }) {
-  const { items, excluded, onToggle } = props;
+function CandidateList(props: { items: CandidateItem[]; replies: ReplyItem[]; excluded: Set<string>; onToggle: (id: string) => void }) {
+  const { items, replies, excluded, onToggle } = props;
   const postable = items.filter((item) => !item.blockedReason);
   const blocked = items.filter((item) => item.blockedReason);
 
@@ -191,6 +199,7 @@ function CandidateList(props: { items: CandidateItem[]; excluded: Set<string>; o
               <input type="checkbox" checked={!excluded.has(item.id)} onChange={() => onToggle(item.id)} className="mt-0.5 accent-accent" />
               <span className="shrink-0 w-14 pt-px font-mono text-[11px] text-text-muted">{item.location}</span>
               <span className="min-w-0 flex-1 text-xs leading-5 text-text line-clamp-2">{item.body}</span>
+              {item.replyCount > 0 && <span className="shrink-0 mt-0.5 text-[10px] leading-4 text-text-muted" title="Replies you added to your review">+{item.replyCount} {item.replyCount === 1 ? 'reply' : 'replies'}</span>}
               <span
                 className={cn(
                   'shrink-0 mt-0.5 px-1.5 rounded text-[10px] leading-4 font-medium',
@@ -204,6 +213,20 @@ function CandidateList(props: { items: CandidateItem[]; excluded: Set<string>; o
           ))}
         </div>
       ))}
+      {replies.length > 0 && (
+        <div className="pb-1">
+          <div className="px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-text-muted">Your replies on GitHub threads</div>
+          {replies.map((reply) => (
+            <div key={reply.id} className="flex items-start gap-2 px-2 py-1" title="Posted with your review. Delete the draft to leave it out.">
+              <span className="shrink-0 max-w-[45%] pt-px font-mono text-[11px] text-text-muted truncate" title={reply.filePath}>
+                {reply.filePath === GENERAL_THREAD_FILE_PATH ? 'General' : `${reply.filePath.split('/').pop()} ${reply.location}`}
+              </span>
+              <span className="min-w-0 flex-1 text-xs leading-5 text-text line-clamp-2">{reply.body}</span>
+              <span className="shrink-0 mt-0.5 px-1.5 rounded text-[10px] leading-4 font-medium bg-accent/15 text-accent">Draft</span>
+            </div>
+          ))}
+        </div>
+      )}
       {blocked.length > 0 && (
         <div className="border-t border-overlay-border pb-1">
           <div className="px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-text-muted">Can't be posted ({blocked.length})</div>
@@ -224,14 +247,51 @@ function CandidateList(props: { items: CandidateItem[]; excluded: Set<string>; o
   );
 }
 
-function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[]; ownPr: boolean }) {
-  const { pr, threads, ownPr } = props;
+function summaryAuthor(name: string): string {
+  const agent = agentByName(name)?.short ?? withoutTerminalSuffix(name);
+  return isTerminalAgent(name) ? `${agent} in your terminal` : agent;
+}
+
+function SummarySuggestion(props: { suggestion: SummaryDraft; typed: boolean; onAppend: () => void; onReplace: () => void; onDismiss: () => void }) {
+  const { suggestion, typed, onAppend, onReplace, onDismiss } = props;
+
+  return (
+    <div className="mt-2 rounded-md border border-overlay-border bg-bg text-xs">
+      <div className="px-2.5 pt-2 font-medium text-text-secondary">{summaryAuthor(suggestion.agentName)} suggested a summary</div>
+      <div className="max-h-28 overflow-y-auto px-2.5 py-1 leading-5 text-text whitespace-pre-wrap break-words">{suggestion.body}</div>
+      <div className="flex items-center gap-1 px-1.5 pb-1.5">
+        <button onClick={onAppend} className={cn(buttonGhost, 'h-6 px-2 text-xs text-text')}>{typed ? 'Add below yours' : 'Use it'}</button>
+        {typed && <button onClick={onReplace} className={cn(buttonGhost, 'h-6 px-2 text-xs')}>Replace yours</button>}
+        <button onClick={onDismiss} className={cn(buttonGhost, 'h-6 px-2 text-xs')}>Dismiss</button>
+      </div>
+    </div>
+  );
+}
+
+function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[]; ownPr: boolean; suggestion: SummaryDraft | null }) {
+  const { pr, threads, ownPr, suggestion } = props;
   const repoPath = getRepoPath();
   const { sessionId, pendingReview } = useReviewState();
   const { submit, post, discard } = useReviewActions(sessionId);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [open, setOpen] = useState(false);
-  const [body, setBody] = useState('');
+  const [body, setBodyState] = useState(() => readDraft(summaryDraftKey(pr.prNumber)));
+  const [draftedBy, setDraftedBy] = useState<string | null>(null);
+  const setBody = (value: string) => {
+    setBodyState(value);
+    writeDraft(summaryDraftKey(pr.prNumber), value);
+    if (!value.trim()) {
+      setDraftedBy(null);
+    }
+  };
+  const takeSuggestion = (value: string) => {
+    if (!suggestion) {
+      return;
+    }
+    setBody(value);
+    setDraftedBy(suggestion.agentName);
+    dropSummaryDraft(suggestion);
+  };
   const [verdict, setVerdict] = useState<ReviewVerdict>('comment');
   const [postToGitHub, setPostToGitHub] = useState(true);
   const [sendClaude, setSendClaude] = useState(false);
@@ -260,6 +320,11 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
     setOpenedAt(Date.now());
     void refetch();
   }, [open, refetch]);
+  useEffect(() => {
+    if (open && suggestion && !body.trim()) {
+      takeSuggestion(suggestion.body);
+    }
+  }, [open]);
   const checkingCandidates = candidatesQuery.isLoading || (open && candidatesQuery.isFetching && candidatesQuery.dataUpdatedAt < openedAt);
 
   const candidateItems = useMemo(
@@ -268,6 +333,8 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
   );
   const excluded = useMemo(() => excludedItems(candidateItems, toggled), [candidateItems, toggled]);
   const selected = selectedItems(candidateItems, excluded);
+  const replies = useMemo(() => draftReplies(threads, savedReview?.id ?? null), [threads, savedReview]);
+  const postCount = selected.length + replies.length;
   const verdicts = ownPr ? VERDICTS.filter((option) => option.value === 'comment') : VERDICTS;
   const postableCount = candidateItems.filter((item) => !item.blockedReason).length;
   const blockedCount = candidateItems.length - postableCount;
@@ -281,7 +348,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
   const claudeScope: ClaudeScope = sendClaude ? 'all' : 'none';
   const claudeHasWork = sendClaude && (pendingCount > 0 || hasBody);
   const busy = submit.isPending || post.isPending;
-  const badgeCount = candidatesQuery.data ? postableCount : pendingCount;
+  const badgeCount = candidatesQuery.data ? postableCount + replies.length : pendingCount;
 
   const toggle = (id: string) => {
     setToggled((current) => {
@@ -299,7 +366,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
     postToGitHub,
     sendClaude,
     draftCount: pendingCount,
-    selectedCount: selected.length,
+    selectedCount: postCount,
     postableCount,
     blockedCount,
     hasBody,
@@ -318,7 +385,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
     return submitButtonLabel({
       prNumber: pr.prNumber,
       verdict,
-      postCount: selected.length,
+      postCount,
       postToGitHub,
       fixer: claudeHasWork ? defaultAgent.short : null,
       mentions,
@@ -326,6 +393,9 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
   };
 
   const reset = () => {
+    if (suggestion) {
+      dropSummaryDraft(suggestion);
+    }
     setBody('');
     setVerdict('comment');
     setSendClaude(false);
@@ -382,7 +452,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
       <button
         onClick={() => setOpen(!open)}
         className={badgeCount > 0 ? buttonPrimary : buttonOutline}
-        title={badgeCount > 0 ? `${plural(badgeCount, 'comment')} ready to post to #${pr.prNumber}` : `Submit your review of pull request #${pr.prNumber}`}
+        title={suggestion ? `${summaryAuthor(suggestion.agentName)} suggested a summary for #${pr.prNumber}` : badgeCount > 0 ? `${plural(badgeCount, 'comment')} ready to post to #${pr.prNumber}` : `Submit your review of pull request #${pr.prNumber}`}
       >
         <GitPullRequestIcon size="md" className={badgeCount > 0 ? 'text-white' : 'text-added'} />
         <span className="@max-3xl/titlebar:hidden">Submit review</span> #{pr.prNumber}
@@ -391,6 +461,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
             {badgeCount}
           </span>
         )}
+        {suggestion && !open && <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', badgeCount > 0 ? 'bg-white' : 'bg-claude')} aria-label={`${summaryAuthor(suggestion.agentName)} suggested a summary`} />}
         <ChevronDownIcon size="xs" />
       </button>
       <Popover open={open} onClose={close} anchorRef={ref} align="end" width={460} className="p-0">
@@ -398,7 +469,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
           <div className="px-4 pt-3.5 pb-3">
             <div className="text-[13px] font-semibold text-text">Submit review · #{pr.prNumber}</div>
             <div className="text-xs text-text-secondary mt-0.5 truncate" title={pr.prTitle}>
-              {postToGitHub ? headerLine(selected.length, blockedCount, candidatesQuery.isLoading) : pendingCount > 0 ? `${plural(pendingCount, 'draft comment')}, private until you submit` : 'No draft comments'}
+              {postToGitHub ? headerLine(postCount, blockedCount, candidatesQuery.isLoading) : pendingCount > 0 ? `${plural(pendingCount, 'draft comment')}, private until you submit` : 'No draft comments'}
               {' · '}
               {pr.prTitle}
             </div>
@@ -416,6 +487,16 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
               growTo={160}
               className="mt-2.5 block w-full px-2.5 py-1.5 text-[13px] bg-raised text-text border border-control-border rounded-md resize-none outline-none focus:border-focus placeholder:text-text-muted min-h-[56px]"
             />
+            {draftedBy && <div className="mt-1 text-[11px] text-text-muted">Drafted by {summaryAuthor(draftedBy)}. Edit it before you submit.</div>}
+            {suggestion && (
+              <SummarySuggestion
+                suggestion={suggestion}
+                typed={hasBody}
+                onAppend={() => takeSuggestion(appendSummary(body, suggestion.body))}
+                onReplace={() => takeSuggestion(suggestion.body)}
+                onDismiss={() => dropSummaryDraft(suggestion)}
+              />
+            )}
             {postToGitHub && candidatesQuery.isError && (
               <div className="mt-2 px-2.5 py-1.5 rounded-md bg-deleted/10 text-xs text-deleted">
                 Couldn't check which comments can be posted: {tauri.errorMessage(candidatesQuery.error)}
@@ -427,7 +508,7 @@ function PullRequestReview(props: { pr: GitHubDetails; threads: CommentThread[];
                 {pendingCount > 1 && <Skeleton className="h-4 w-1/2" />}
               </div>
             )}
-            {postToGitHub && candidateItems.length > 0 && <CandidateList items={candidateItems} excluded={excluded} onToggle={toggle} />}
+            {postToGitHub && (candidateItems.length > 0 || replies.length > 0) && <CandidateList items={candidateItems} replies={replies} excluded={excluded} onToggle={toggle} />}
           </div>
 
           <Section

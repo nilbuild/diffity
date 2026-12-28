@@ -6,6 +6,7 @@ import { modKey } from '../../lib/platform';
 import { getRepoPathOrNull } from '../../lib/api';
 import { mentionedAgent, mentionsAgent } from '../../lib/mentions';
 import { agentMeta } from '../../features/claude/agents';
+import { repliesByDefault, useAutoReply, useTerminalAgentsOff } from '../../features/claude/auto-reply-setting';
 import { useDiffPr } from '../../hooks/use-repo-state';
 import { buttonGhost, buttonIconSmall, buttonOutline, buttonPrimary } from '../ui/button-styles';
 import { insertSuggestion } from '../../features/suggestions/suggestion';
@@ -21,8 +22,10 @@ interface CommentFormProps {
   lineLabel?: string;
   reviewable?: boolean;
   threadPending?: boolean;
-  /** Name of the agent that wrote the thread's last comment: a reply goes to it unless the user opts out. */
+  /** Name of the agent Diffity runs to answer a reply, when an agent wrote the thread's last comment. */
   replyAgent?: string | null;
+  terminalAgent?: string | null;
+  onGitHub?: boolean;
   /** Persists unsent text (per repo) so it survives refreshes, reloads and Cancel; cleared on submit or Discard. */
   draftKey?: string;
   isReply?: boolean;
@@ -36,7 +39,7 @@ function draftStorageKey(key: string) {
   return `${DRAFT_PREFIX}${getRepoPathOrNull() ?? ''}:${key}`;
 }
 
-function readDraft(key: string | undefined): string {
+export function readDraft(key: string | undefined): string {
   if (!key) {
     return '';
   }
@@ -47,7 +50,7 @@ function readDraft(key: string | undefined): string {
   }
 }
 
-function writeDraft(key: string | undefined, value: string) {
+export function writeDraft(key: string | undefined, value: string) {
   if (!key) {
     return;
   }
@@ -91,9 +94,14 @@ export function CommentForm(props: CommentFormProps) {
     draftKey,
     isReply = false,
     replyAgent = null,
+    terminalAgent = null,
+    onGitHub = false,
     suggestionCode,
   } = props;
-  const [sendToClaude, setSendToClaude] = useState(true);
+  const autoReply = useAutoReply() ?? false;
+  const terminalOff = useTerminalAgentsOff(terminalAgent !== null);
+  const [sendChoice, setSendChoice] = useState<boolean | null>(null);
+  const sendToClaude = sendChoice ?? repliesByDefault(autoReply, terminalAgent !== null);
   const reviewState = useReviewState();
   const storageKey = draftKey ? `${reviewState.sessionId ?? 'none'}:${draftKey}` : undefined;
   const [body, setBodyState] = useState(() => readDraft(storageKey));
@@ -110,6 +118,8 @@ export function CommentForm(props: CommentFormProps) {
   const hasPendingReview = review.pendingReview !== null;
   const askedAgent = mentioned ? agentMeta(mentioned).short : replyAgent && sendToClaude ? replyAgent : null;
   const sendsToAgentNow = reviewMode && !threadPending && askedAgent !== null;
+  const keepsReplyHere = reviewMode && !threadPending && replyAgent !== null && askedAgent === null;
+  const replyHereFirst = keepsReplyHere && (terminalAgent !== null || !onGitHub);
 
   useEffect(() => {
     if (autoFocus && textareaRef.current) {
@@ -165,7 +175,7 @@ export function CommentForm(props: CommentFormProps) {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      submit(reviewMode && !sendsToAgentNow);
+      submit(reviewMode && !sendsToAgentNow && !replyHereFirst);
       return;
     }
     if (e.key === 'Escape') {
@@ -221,6 +231,28 @@ export function CommentForm(props: CommentFormProps) {
         </button>
       );
     }
+    if (keepsReplyHere) {
+      return (
+        <>
+          <button
+            onClick={() => submit(true)}
+            disabled={!body.trim()}
+            className={cn(replyHereFirst ? secondaryClass : primaryClass, !replyHereFirst && 'order-last')}
+            title="Save as a private draft in your review. Agents can't read it until you submit."
+          >
+            Add to review
+          </button>
+          <button
+            onClick={() => submit(false)}
+            disabled={!body.trim()}
+            className={replyHereFirst ? primaryClass : secondaryClass}
+            title="Saved in Diffity outside your review. Agents can read it."
+          >
+            Reply in Diffity
+          </button>
+        </>
+      );
+    }
     return (
       <>
         {!isReply && prNumber && (
@@ -245,19 +277,23 @@ export function CommentForm(props: CommentFormProps) {
     );
   };
 
+  const terminalHint = terminalOff ? `${terminalAgent} can’t see this: terminal agents are off in Settings` : `${terminalAgent} sees this when you ask it to check`;
+  const notSentHint = terminalAgent ? terminalHint : `Not sent to ${replyAgent}`;
+
   const hint = !review.enabled
     ? null
     : replyAgent && !mentionsAgent(body)
       ? (
         <>
-          {sendToClaude ? `${replyAgent} will reply` : `Not sent to ${replyAgent}`}
+          {sendToClaude ? `${replyAgent} will reply` : notSentHint}
           {' · '}
           <button
             type="button"
-            onClick={() => setSendToClaude(!sendToClaude)}
+            onClick={() => setSendChoice(!sendToClaude)}
+            title={sendToClaude ? undefined : `${replyAgent} replies from Diffity in a new session`}
             className="underline decoration-text-muted/50 underline-offset-2 hover:text-text cursor-pointer"
           >
-            {sendToClaude ? 'don’t send' : 'send'}
+            {sendToClaude ? 'don’t send' : terminalAgent ? `ask ${replyAgent} here` : 'send'}
           </button>
         </>
       )

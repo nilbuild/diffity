@@ -30,6 +30,17 @@ export function threadLocation(thread: Pick<CommentThread, 'filePath' | 'side' |
   return thread.side === 'old' ? `${range} (old)` : range;
 }
 
+export function threadPlace(thread: Pick<CommentThread, 'filePath' | 'startLine' | 'endLine'>): string {
+  if (thread.filePath === GENERAL_THREAD_FILE_PATH) {
+    return 'General';
+  }
+  const name = thread.filePath.replace(/^__path__:/, '').split('/').pop() || thread.filePath;
+  if (thread.filePath.startsWith('__path__:') || thread.startLine === 0) {
+    return name;
+  }
+  return `${name}:${thread.startLine === thread.endLine ? thread.startLine : `${thread.startLine}–${thread.endLine}`}`;
+}
+
 export function getThreadPreview(thread: CommentThread, maxLength = 84): string {
   const normalized = (thread.comments.at(-1)?.body ?? '')
     .replace(/\s+/g, ' ')

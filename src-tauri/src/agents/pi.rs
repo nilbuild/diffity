@@ -67,12 +67,12 @@ pub fn has_credentials() -> bool {
 }
 
 /// Whether pi's user-level `mcp.json` defines `server`.
-pub fn user_has_mcp_server(server: &str) -> bool {
-    let Some(config) = agent_dir().and_then(|dir| std::fs::read_to_string(dir.join("mcp.json")).ok()) else {
-        return false;
-    };
-    serde_json::from_str::<Value>(&config).is_ok_and(|json| json["mcpServers"].get(server).is_some())
+pub fn user_mcp_server(server: &str) -> Option<Value> {
+    let config = std::fs::read_to_string(agent_dir()?.join("mcp.json")).ok()?;
+    let json: Value = serde_json::from_str(&config).ok()?;
+    json["mcpServers"].get(server).cloned()
 }
+
 /// An allowlist, so a review never gets pi's shell, edits, or an extension's own tools. MCP tools must be named in
 /// it to be offered at all; the extension still asks Diffity before any MCP tool other than Diffity's runs.
 const READ_ONLY_TOOLS: &str = "read,grep,find,ls,mcp__*";
@@ -500,7 +500,7 @@ impl Shared {
                 let title = request["title"].as_str().unwrap_or("Allow?");
                 let message = request["message"].as_str().unwrap_or_default();
                 let title = if message.is_empty() { title.to_string() } else { format!("{title} {message}") };
-                shared.ask_user(title, None, "other", false, Vec::new()).await
+                shared.ask_user(title, None, "other", false, Vec::new(), None).await
             };
             shared.rpc.send(json!({ "type": "extension_ui_response", "id": id, "confirmed": confirmed }));
         });
@@ -541,11 +541,17 @@ impl Shared {
                 false
             }
             Verdict::Allow => true,
-            Verdict::Ask => self.ask_user(ask_title(name, &view, input), diff, view.kind, is_edit, paths).await,
+            Verdict::Ask => {
+                let tool = (view.kind == "other").then(|| name.to_string());
+                if self.state.tool_approved(tool.as_deref()) {
+                    return true;
+                }
+                self.ask_user(ask_title(name, &view, input), diff, view.kind, is_edit, paths, tool).await
+            }
         }
     }
 
-    async fn ask_user(&self, title: String, diff: Option<PermissionDiff>, kind: &str, is_edit: bool, paths: Vec<PathBuf>) -> bool {
+    async fn ask_user(&self, title: String, diff: Option<PermissionDiff>, kind: &str, is_edit: bool, paths: Vec<PathBuf>, tool: Option<String>) -> bool {
         if policy::permission_decision(self.state.mode, self.state.run(), kind) == policy::PermissionDecision::AutoDeny {
             return false;
         }
@@ -557,10 +563,14 @@ impl Shared {
             title,
             options: run_state::allow_reject_options(),
             diff,
+            tool: tool.clone(),
         });
         let answer = rx.await.unwrap_or_default();
         let allowed = answer.option.as_deref() == Some("allow");
         self.state.settle(&request_id, allowed, &answer, is_edit, paths);
+        if allowed {
+            self.state.approve_tool(tool.as_deref(), &answer);
+        }
         allowed
     }
 }

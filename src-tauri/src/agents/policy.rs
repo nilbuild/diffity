@@ -17,6 +17,11 @@ pub const WRITE_TOOLS: &[&str] = &[
     "set_guide",
 ];
 
+pub const FILE_TOOLS: &[&str] = &["search_code", "list_files"];
+
+pub const TERMINAL_TOOLS: &[&str] = &["set_review_summary", REFRESH_PR, "list_chats", "get_chat"];
+pub const REFRESH_PR: &str = "refresh_pr";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionDecision {
     AutoDeny,
@@ -114,6 +119,7 @@ impl RunPermissions {
             (AgentKind::Codex, Self::Bypass) => "agent-full-access",
             (AgentKind::Codex, _) => "read-only",
             (AgentKind::OpenCode, _) => "build",
+            (AgentKind::Antigravity, _) => "default",
             (_, Self::Bypass) => "bypassPermissions",
             _ => "default",
         }
@@ -124,7 +130,11 @@ impl RunPermissions {
 /// (and any a project defines) skip the permissions Diffity's launch config sets on `build`, so
 /// prompting there could edit files in a review.
 pub fn mode_required(agent: AgentKind, run: RunPermissions) -> bool {
-    agent == AgentKind::OpenCode || run == RunPermissions::Untrusted
+    match agent {
+        AgentKind::OpenCode | AgentKind::Antigravity => true,
+        AgentKind::Claude => run != RunPermissions::Bypass,
+        _ => run == RunPermissions::Untrusted,
+    }
 }
 
 /// Actions that are expected to change code. Read-style actions never get bypass, even in a writable chat.
@@ -244,6 +254,16 @@ pub fn approves_run(run: RunPermissions, is_edit: bool, for_run: bool) -> bool {
     for_run || run == RunPermissions::AskOnce
 }
 
+pub fn is_diffity_tool(tool: &str) -> bool {
+    READ_TOOLS.iter().chain(WRITE_TOOLS).chain(FILE_TOOLS).any(|t| *t == tool)
+}
+
+pub fn all_inside(paths: &[PathBuf], roots: &[PathBuf]) -> bool {
+    let roots: Vec<PathBuf> = roots.iter().filter_map(|root| resolved(root)).collect();
+    !paths.is_empty()
+        && paths.iter().all(|path| resolved(path).is_some_and(|real| roots.iter().any(|root| real.starts_with(root))))
+}
+
 pub fn allowed_tools(mode: AgentMode) -> Vec<&'static str> {
     let mut tools = READ_TOOLS.to_vec();
     if mode != AgentMode::Ask {
@@ -344,6 +364,8 @@ mod tests {
         assert_eq!(RunPermissions::ReadOnly.acp_mode_id(AgentKind::Codex), "read-only");
         for run in [RunPermissions::Bypass, RunPermissions::AskEach, RunPermissions::ReadOnly] {
             assert_eq!(run.acp_mode_id(AgentKind::OpenCode), "build");
+            assert_eq!(run.acp_mode_id(AgentKind::Antigravity), "default");
+            assert!(mode_required(AgentKind::Antigravity, run));
         }
     }
 
@@ -454,6 +476,21 @@ mod tests {
     }
 
     #[test]
+    fn claude_never_runs_in_a_mode_that_skips_prompts() {
+        for run in [
+            RunPermissions::ReadOnly,
+            RunPermissions::ReadOnlyQuiet,
+            RunPermissions::AskOnce,
+            RunPermissions::AskEach,
+            RunPermissions::Worktree,
+            RunPermissions::Untrusted,
+        ] {
+            assert!(mode_required(AgentKind::Claude, run), "{run:?}");
+        }
+        assert!(!mode_required(AgentKind::Claude, RunPermissions::Bypass));
+    }
+
+    #[test]
     fn fork_checkouts_never_run_commands() {
         let chat = AgentAction::Chat;
         for mode in [AgentMode::Task, AgentMode::Edit, AgentMode::Resolve] {
@@ -476,5 +513,22 @@ mod tests {
         assert!(!worktree_allows(run, true, &[PathBuf::from("/w/demo/pr/.husky/pre-commit")], root));
         assert_eq!(RunPermissions::ReadOnlyQuiet.confined_if(true), RunPermissions::ReadOnlyQuiet);
         assert_eq!(RunPermissions::Bypass.confined_if(false), RunPermissions::Bypass);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reads_stay_inside_the_project_through_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(repo.join("a.txt"), "a").unwrap();
+        std::fs::write(dir.path().join("secret"), "s").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("secret"), repo.join("link")).unwrap();
+        let roots = [repo.clone()];
+        assert!(all_inside(&[repo.join("a.txt")], &roots));
+        assert!(!all_inside(&[repo.join("link")], &roots));
+        assert!(!all_inside(&[repo.join("a.txt"), dir.path().join("secret")], &roots));
+        assert!(!all_inside(&[repo.join("../secret")], &roots));
+        assert!(!all_inside(&[], &roots));
     }
 }

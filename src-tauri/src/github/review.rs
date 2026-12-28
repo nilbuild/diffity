@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::core::repo_threads::FileLines;
-use crate::core::types::{AuthorType, Severity, Side, Thread, ThreadStatus, GENERAL_FILE_PATH};
+use crate::core::types::{CodeState, AuthorType, Comment, Severity, Side, Thread, ThreadStatus, GENERAL_FILE_PATH};
 use serde::Serialize;
 
 use crate::github::graphql::{Actor, RemoteThread};
@@ -157,6 +157,223 @@ pub fn is_bot(actor: Option<&Actor>) -> bool {
     actor.and_then(|a| a.typename.as_deref()) == Some("Bot")
 }
 
+/// How a review session's line numbers relate to the PR on GitHub.
+#[derive(Debug, Clone, Default)]
+pub struct SessionAnchor {
+    /// The session's new side is the PR head (e.g. `work`, `HEAD`, the PR ref, the file browser).
+    pub new_matches: bool,
+    /// The session's old side is the PR base (merge-base of base branch and head).
+    pub old_matches: bool,
+    pub is_pr_session: bool,
+    /// The session's new side is the working tree or index (e.g. `work`, `staged`, a bare branch ref, the file
+    /// browser), so its line numbers equal the PR head's only for files without local changes.
+    pub new_is_local: bool,
+}
+
+pub const REASON_NOT_IN_PR: &str = "Can't be posted: file isn't part of the PR";
+pub const REASON_OUTSIDE_DIFF: &str = "Can't be posted: line isn't part of the PR diff";
+pub const REASON_OTHER_COMMIT: &str = "Can't be posted: left on a different commit than the PR head";
+pub const REASON_OTHER_BASE: &str = "Can't be posted: left on the old side of a different comparison than the PR";
+pub const REASON_LOCAL_CHANGES: &str =
+    "Can't be posted: your local files differ from the PR head — commit & push or discard your changes first";
+pub const REASON_CODE_REMOVED: &str = "Can't be posted: the code it was left on was removed";
+pub const REASON_NO_VIEW: &str = "Can't be posted: the view it was left in no longer exists";
+
+/// What the PR diff looks like, for deciding whether a local comment can become a GitHub review comment.
+#[derive(Default)]
+pub struct PrDiff {
+    /// Files GitHub lists as changed in the PR.
+    pub files: HashSet<String>,
+    /// Lines in the PR diff's hunks per file (both sides), for the files that have comments.
+    pub lines: HashMap<String, FileLines>,
+    /// Files whose working tree or index differs from local HEAD (= PR head).
+    pub locally_changed: HashSet<String>,
+}
+
+/// Key of the anchor for threads of `session_id` left in another view (`view_ref`) of the same review, such as
+/// `main` in the review of `main...HEAD`.
+pub fn view_anchor_key(session_id: &str, view_ref: &str) -> String {
+    format!("{session_id}\n{view_ref}")
+}
+
+/// The anchor of the view `thread` was left in: its own view's when that has one, else its session's.
+pub fn thread_anchor<'a>(anchors: &'a HashMap<String, SessionAnchor>, thread: &Thread) -> Option<&'a SessionAnchor> {
+    thread
+        .view_ref
+        .as_deref()
+        .and_then(|view| anchors.get(&view_anchor_key(&thread.session_id, view)))
+        .or_else(|| anchors.get(&thread.session_id))
+}
+
+/// `None` when `thread` can be posted to the PR as-is, otherwise why not.
+pub fn postable_reason(thread: &Thread, anchor: Option<&SessionAnchor>, pr: &PrDiff) -> Option<&'static str> {
+    let Some(anchor) = anchor else {
+        return Some(REASON_NO_VIEW);
+    };
+    if thread.file_path == GENERAL_FILE_PATH {
+        return (!(anchor.is_pr_session || anchor.new_matches)).then_some(REASON_OTHER_COMMIT);
+    }
+    if !pr.files.contains(&thread.file_path) {
+        return Some(REASON_NOT_IN_PR);
+    }
+    let side_ok = match thread.side {
+        Side::New => anchor.new_matches,
+        Side::Old => anchor.old_matches,
+    };
+    if thread.start_line == 0 {
+        return (!(anchor.new_matches || anchor.old_matches)).then_some(REASON_OTHER_COMMIT);
+    }
+    if !side_ok {
+        return Some(match thread.side {
+            Side::New => REASON_OTHER_COMMIT,
+            Side::Old => REASON_OTHER_BASE,
+        });
+    }
+    if thread.side == Side::New && anchor.new_is_local && pr.locally_changed.contains(&thread.file_path) {
+        return Some(REASON_LOCAL_CHANGES);
+    }
+    if thread.code == CodeState::Removed {
+        return Some(REASON_CODE_REMOVED);
+    }
+    let start = if thread.start_line > 0 { thread.start_line } else { thread.end_line };
+    let covered = pr
+        .lines
+        .get(&thread.file_path)
+        .is_some_and(|lines| lines.covers(thread.side, start, thread.end_line));
+    (!covered).then_some(REASON_OUTSIDE_DIFF)
+}
+
+/// A comment of yours that could go into a GitHub review of the PR.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewCandidate {
+    pub thread: Thread,
+    /// Ref of the view the comment was left in (`work`, `origin/main...HEAD`, …).
+    pub session_ref: String,
+    /// Still a draft in a pending review (not yet submitted locally).
+    pub draft: bool,
+    /// Why it can't be posted; `None` when it can.
+    pub blocked_reason: Option<String>,
+}
+
+fn user_started(thread: &Thread) -> bool {
+    thread.comments.first().is_some_and(|c| c.author_type == AuthorType::User)
+}
+
+/// Your open comments (drafts and published local threads, any view of the repo) that are not on GitHub yet,
+/// each with whether it can be posted to the PR. Postable first (PR view first, then oldest), then blocked.
+pub fn review_candidates(
+    threads: Vec<Thread>,
+    sessions: &HashMap<String, String>,
+    anchors: &HashMap<String, SessionAnchor>,
+    pr: &PrDiff,
+) -> Vec<ReviewCandidate> {
+    let mut out: Vec<ReviewCandidate> = threads
+        .into_iter()
+        .filter(|t| t.status == ThreadStatus::Open && t.github_thread_id.is_none() && user_started(t))
+        .map(|t| {
+            let anchor = thread_anchor(anchors, &t);
+            let blocked_reason = postable_reason(&t, anchor, pr).map(str::to_string);
+            ReviewCandidate {
+                session_ref: t.view_ref.clone().or_else(|| sessions.get(&t.session_id).cloned()).unwrap_or_default(),
+                draft: t.pending,
+                blocked_reason,
+                thread: t,
+            }
+        })
+        .collect();
+    out.sort_by_key(|c| {
+        let pr_first = thread_anchor(anchors, &c.thread).is_some_and(|a| a.is_pr_session);
+        (c.blocked_reason.is_some(), !pr_first, c.thread.created_at.clone())
+    });
+    out
+}
+
+/// Open, unsynced threads from any of the repo's sessions whose anchors line up with the PR:
+/// the file is part of the PR (or it is a general comment) and the commented side is anchored to the
+/// same commit GitHub uses (new side → PR head, old side → PR base). PR-session threads come first.
+pub fn select_pushable(
+    threads: Vec<Thread>,
+    anchors: &HashMap<String, SessionAnchor>,
+    pr_files: &HashSet<String>,
+) -> Vec<Thread> {
+    let mut out: Vec<Thread> = threads
+        .into_iter()
+        .filter(|t| t.status == ThreadStatus::Open && t.github_thread_id.is_none() && !t.pending)
+        .filter(|t| {
+            let Some(anchor) = thread_anchor(anchors, t) else {
+                return false;
+            };
+            if t.file_path == GENERAL_FILE_PATH {
+                return anchor.is_pr_session || anchor.new_matches;
+            }
+            if !pr_files.contains(&t.file_path) {
+                return false;
+            }
+            if t.start_line == 0 {
+                return anchor.new_matches || anchor.old_matches;
+            }
+            if t.code == CodeState::Removed {
+                return false;
+            }
+            match t.side {
+                Side::New => anchor.new_matches,
+                Side::Old => anchor.old_matches,
+            }
+        })
+        .collect();
+    out.sort_by_key(|t| {
+        let pr_first = thread_anchor(anchors, t).is_some_and(|a| a.is_pr_session);
+        (!pr_first, t.created_at.clone())
+    });
+    out
+}
+
+pub fn replies_to_post(thread: &Thread) -> Vec<&Comment> {
+    thread
+        .comments
+        .iter()
+        .skip(1)
+        .filter(|c| c.author_type == AuthorType::User && c.review_id.is_some() && !c.pending && c.github_comment_id.is_none())
+        .collect()
+}
+
+/// What pushing a submitted local review sends to GitHub.
+#[derive(Debug, Default)]
+pub struct ReviewSelection {
+    /// Unsynced threads the review started (any status), oldest first.
+    pub threads: Vec<Thread>,
+    /// `(github_thread_id, local comment id, body)` for review replies on threads already on GitHub.
+    pub replies: Vec<(String, String, String)>,
+}
+
+/// Selects the threads and replies of review `review_id` from the repo's threads. Pending (draft) comments
+/// and comments already on GitHub are never selected.
+pub fn select_review(threads: Vec<Thread>, review_id: &str) -> ReviewSelection {
+    let mut out = ReviewSelection::default();
+    for thread in threads {
+        if thread.pending {
+            continue;
+        }
+        let started_here = thread.review_id.as_deref() == Some(review_id);
+        if started_here && thread.github_thread_id.is_none() {
+            out.threads.push(thread);
+            continue;
+        }
+        let Some(github_thread_id) = thread.github_thread_id.as_deref() else {
+            continue;
+        };
+        for c in &thread.comments {
+            let in_review = c.review_id.as_deref() == Some(review_id);
+            if in_review && !c.pending && c.github_comment_id.is_none() {
+                out.replies.push((github_thread_id.to_string(), c.id.clone(), c.body.clone()));
+            }
+        }
+    }
+    out.threads.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,207 +480,6 @@ mod tests {
     }
 }
 
-/// How a review session's line numbers relate to the PR on GitHub.
-#[derive(Debug, Clone, Default)]
-pub struct SessionAnchor {
-    /// The session's new side is the PR head (e.g. `work`, `HEAD`, the PR ref, the file browser).
-    pub new_matches: bool,
-    /// The session's old side is the PR base (merge-base of base branch and head).
-    pub old_matches: bool,
-    pub is_pr_session: bool,
-    /// The session's new side is the working tree or index (e.g. `work`, `staged`, a bare branch ref, the file
-    /// browser), so its line numbers equal the PR head's only for files without local changes.
-    pub new_is_local: bool,
-}
-
-pub const REASON_NOT_IN_PR: &str = "Can't be posted: file isn't part of the PR";
-pub const REASON_OUTSIDE_DIFF: &str = "Can't be posted: line isn't part of the PR diff";
-pub const REASON_OTHER_COMMIT: &str = "Can't be posted: left on a different commit than the PR head";
-pub const REASON_OTHER_BASE: &str = "Can't be posted: left on the old side of a different comparison than the PR";
-pub const REASON_LOCAL_CHANGES: &str =
-    "Can't be posted: your local files differ from the PR head — commit & push or discard your changes first";
-pub const REASON_NO_VIEW: &str = "Can't be posted: the view it was left in no longer exists";
-
-/// What the PR diff looks like, for deciding whether a local comment can become a GitHub review comment.
-#[derive(Default)]
-pub struct PrDiff {
-    /// Files GitHub lists as changed in the PR.
-    pub files: HashSet<String>,
-    /// Lines in the PR diff's hunks per file (both sides), for the files that have comments.
-    pub lines: HashMap<String, FileLines>,
-    /// Files whose working tree or index differs from local HEAD (= PR head).
-    pub locally_changed: HashSet<String>,
-}
-
-/// Key of the anchor for threads of `session_id` left in another view (`view_ref`) of the same review, such as
-/// `main` in the review of `main...HEAD`.
-pub fn view_anchor_key(session_id: &str, view_ref: &str) -> String {
-    format!("{session_id}\n{view_ref}")
-}
-
-/// The anchor of the view `thread` was left in: its own view's when that has one, else its session's.
-pub fn thread_anchor<'a>(anchors: &'a HashMap<String, SessionAnchor>, thread: &Thread) -> Option<&'a SessionAnchor> {
-    thread
-        .view_ref
-        .as_deref()
-        .and_then(|view| anchors.get(&view_anchor_key(&thread.session_id, view)))
-        .or_else(|| anchors.get(&thread.session_id))
-}
-
-/// `None` when `thread` can be posted to the PR as-is, otherwise why not.
-pub fn postable_reason(thread: &Thread, anchor: Option<&SessionAnchor>, pr: &PrDiff) -> Option<&'static str> {
-    let Some(anchor) = anchor else {
-        return Some(REASON_NO_VIEW);
-    };
-    if thread.file_path == GENERAL_FILE_PATH {
-        return (!(anchor.is_pr_session || anchor.new_matches)).then_some(REASON_OTHER_COMMIT);
-    }
-    if !pr.files.contains(&thread.file_path) {
-        return Some(REASON_NOT_IN_PR);
-    }
-    let side_ok = match thread.side {
-        Side::New => anchor.new_matches,
-        Side::Old => anchor.old_matches,
-    };
-    if thread.start_line == 0 {
-        return (!(anchor.new_matches || anchor.old_matches)).then_some(REASON_OTHER_COMMIT);
-    }
-    if !side_ok {
-        return Some(match thread.side {
-            Side::New => REASON_OTHER_COMMIT,
-            Side::Old => REASON_OTHER_BASE,
-        });
-    }
-    if thread.side == Side::New && anchor.new_is_local && pr.locally_changed.contains(&thread.file_path) {
-        return Some(REASON_LOCAL_CHANGES);
-    }
-    let start = if thread.start_line > 0 { thread.start_line } else { thread.end_line };
-    let covered = pr
-        .lines
-        .get(&thread.file_path)
-        .is_some_and(|lines| lines.covers(thread.side, start, thread.end_line));
-    (!covered).then_some(REASON_OUTSIDE_DIFF)
-}
-
-/// A comment of yours that could go into a GitHub review of the PR.
-#[derive(Serialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct ReviewCandidate {
-    pub thread: Thread,
-    /// Ref of the view the comment was left in (`work`, `origin/main...HEAD`, …).
-    pub session_ref: String,
-    /// Still a draft in a pending review (not yet submitted locally).
-    pub draft: bool,
-    /// Why it can't be posted; `None` when it can.
-    pub blocked_reason: Option<String>,
-}
-
-fn user_started(thread: &Thread) -> bool {
-    thread.comments.first().is_some_and(|c| c.author_type == AuthorType::User)
-}
-
-/// Your open comments (drafts and published local threads, any view of the repo) that are not on GitHub yet,
-/// each with whether it can be posted to the PR. Postable first (PR view first, then oldest), then blocked.
-pub fn review_candidates(
-    threads: Vec<Thread>,
-    sessions: &HashMap<String, String>,
-    anchors: &HashMap<String, SessionAnchor>,
-    pr: &PrDiff,
-) -> Vec<ReviewCandidate> {
-    let mut out: Vec<ReviewCandidate> = threads
-        .into_iter()
-        .filter(|t| t.status == ThreadStatus::Open && t.github_thread_id.is_none() && user_started(t))
-        .map(|t| {
-            let anchor = thread_anchor(anchors, &t);
-            let blocked_reason = postable_reason(&t, anchor, pr).map(str::to_string);
-            ReviewCandidate {
-                session_ref: t.view_ref.clone().or_else(|| sessions.get(&t.session_id).cloned()).unwrap_or_default(),
-                draft: t.pending,
-                blocked_reason,
-                thread: t,
-            }
-        })
-        .collect();
-    out.sort_by_key(|c| {
-        let pr_first = thread_anchor(anchors, &c.thread).is_some_and(|a| a.is_pr_session);
-        (c.blocked_reason.is_some(), !pr_first, c.thread.created_at.clone())
-    });
-    out
-}
-
-/// Open, unsynced threads from any of the repo's sessions whose anchors line up with the PR:
-/// the file is part of the PR (or it is a general comment) and the commented side is anchored to the
-/// same commit GitHub uses (new side → PR head, old side → PR base). PR-session threads come first.
-pub fn select_pushable(
-    threads: Vec<Thread>,
-    anchors: &HashMap<String, SessionAnchor>,
-    pr_files: &HashSet<String>,
-) -> Vec<Thread> {
-    let mut out: Vec<Thread> = threads
-        .into_iter()
-        .filter(|t| t.status == ThreadStatus::Open && t.github_thread_id.is_none() && !t.pending)
-        .filter(|t| {
-            let Some(anchor) = thread_anchor(anchors, t) else {
-                return false;
-            };
-            if t.file_path == GENERAL_FILE_PATH {
-                return anchor.is_pr_session || anchor.new_matches;
-            }
-            if !pr_files.contains(&t.file_path) {
-                return false;
-            }
-            if t.start_line == 0 {
-                return anchor.new_matches || anchor.old_matches;
-            }
-            match t.side {
-                Side::New => anchor.new_matches,
-                Side::Old => anchor.old_matches,
-            }
-        })
-        .collect();
-    out.sort_by_key(|t| {
-        let pr_first = thread_anchor(anchors, t).is_some_and(|a| a.is_pr_session);
-        (!pr_first, t.created_at.clone())
-    });
-    out
-}
-
-/// What pushing a submitted local review sends to GitHub.
-#[derive(Debug, Default)]
-pub struct ReviewSelection {
-    /// Unsynced threads the review started (any status), oldest first.
-    pub threads: Vec<Thread>,
-    /// `(github_thread_id, local comment id, body)` for review replies on threads already on GitHub.
-    pub replies: Vec<(String, String, String)>,
-}
-
-/// Selects the threads and replies of review `review_id` from the repo's threads. Pending (draft) comments
-/// and comments already on GitHub are never selected.
-pub fn select_review(threads: Vec<Thread>, review_id: &str) -> ReviewSelection {
-    let mut out = ReviewSelection::default();
-    for thread in threads {
-        if thread.pending {
-            continue;
-        }
-        let started_here = thread.review_id.as_deref() == Some(review_id);
-        if started_here && thread.github_thread_id.is_none() {
-            out.threads.push(thread);
-            continue;
-        }
-        let Some(github_thread_id) = thread.github_thread_id.as_deref() else {
-            continue;
-        };
-        for c in &thread.comments {
-            let in_review = c.review_id.as_deref() == Some(review_id);
-            if in_review && !c.pending && c.github_comment_id.is_none() {
-                out.replies.push((github_thread_id.to_string(), c.id.clone(), c.body.clone()));
-            }
-        }
-    }
-    out.threads.sort_by(|a, b| a.created_at.cmp(&b.created_at));
-    out
-}
-
 #[cfg(test)]
 mod pushable_tests {
     use super::*;
@@ -487,6 +503,8 @@ mod pushable_tests {
             review_id: None,
             view_ref: None,
             promoted_from: None,
+            anchor_blob: None,
+            code: Default::default(),
             addressed_by: None,
         }
     }
@@ -535,6 +553,22 @@ mod pushable_tests {
             picked.replies,
             vec![("GT".to_string(), "reply".to_string(), "body reply".to_string())]
         );
+    }
+
+    #[test]
+    fn new_threads_take_only_replies_added_to_a_review() {
+        let mut agent = comment("agent", Some("R"), false, None);
+        agent.author_type = crate::core::types::AuthorType::Agent;
+        let mut local = thread("local", "work", "src/a.ts", Side::New, 3);
+        local.comments = vec![
+            comment("root", None, false, None),
+            agent,
+            comment("private", None, false, None),
+            comment("wip", Some("R"), true, None),
+            comment("reviewed", Some("R"), false, None),
+        ];
+        let ids: Vec<&str> = replies_to_post(&local).iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["reviewed"]);
     }
 
     #[test]
@@ -635,6 +669,8 @@ mod candidate_tests {
             review_id: None,
             view_ref: None,
             promoted_from: None,
+            anchor_blob: None,
+            code: Default::default(),
             addressed_by: None,
         }
     }

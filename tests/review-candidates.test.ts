@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   disabledReason,
+  draftReplies,
   excludedItems,
   groupByFile,
   headerLine,
@@ -166,5 +167,26 @@ describe('submitButtonLabel', () => {
     expect(submitButtonLabel({ ...base, postToGitHub: false, fixer: 'Claude' })).toBe('Send to Claude');
     expect(submitButtonLabel({ ...base, postToGitHub: false, mentions: 2 })).toBe('Send 2 mentions');
     expect(submitButtonLabel({ ...base, postToGitHub: false })).toBe('Keep in Diffity');
+  });
+});
+
+describe('replies', () => {
+  const reply = (id: string, authorType: string, reviewId: string | null, pending = false) => ({ id, threadId: 't', authorType, authorName: 'x', body: id, createdAt: '', githubCommentId: null, pending, reviewId, mentionsAgent: false });
+
+  it('counts only replies added to a review', () => {
+    const comments = [reply('root', 'user', null), reply('agent', 'agent', null), reply('private', 'user', null), reply('reviewed', 'user', 'r1')] as Thread['comments'];
+    expect(toCandidateItems([candidate('t', { comments })], PR_REF)[0].replyCount).toBe(1);
+    expect(toCandidateItems([candidate('t', { comments, filePath: '__general__' })], PR_REF)[0].replyCount).toBe(0);
+  });
+
+  it('lists draft replies on GitHub threads, also when retrying a submitted review', () => {
+    const thread = (githubThreadId: string | null, pending: boolean, reviewId: string | null) => ({
+      id: 't', filePath: 'src/a.ts', side: 'new' as const, startLine: 3, endLine: 3, status: 'open' as const, githubThreadId,
+      comments: [{ id: 'c', author: { name: 'You', type: 'user' as const }, body: 'hi', createdAt: '', pending, reviewId }],
+    });
+    expect(draftReplies([thread('gh', true, 'r1')], null)).toEqual([{ id: 'c', filePath: 'src/a.ts', location: 'L3', body: 'hi' }]);
+    expect(draftReplies([thread(null, true, 'r1')], null)).toEqual([]);
+    expect(draftReplies([thread('gh', false, 'r1')], null)).toEqual([]);
+    expect(draftReplies([thread('gh', false, 'r1')], 'r1')).toHaveLength(1);
   });
 });

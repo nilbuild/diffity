@@ -13,6 +13,7 @@ import {
 import { ChangedSinceViewedDot, CommentCount, FileTreeRow, StatusLetter, TreeItemMenu } from './file-tree-item';
 import { getFilePath } from '../../lib/diff-utils';
 import { AgentReadingDot } from '../../features/claude/run-details';
+import { UncommittedMark } from '../diff/uncommitted-mark';
 import { cn } from '../../lib/cn';
 import { readViewState, useRestoredScroll, useViewState } from '../../lib/view-state';
 
@@ -126,7 +127,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
     });
   }, [setCollapsedDirs]);
 
-  const [flatMenu, setFlatMenu] = useState<{ path: string; binary: boolean; at: { x: number; y: number } } | null>(null);
+  const [flatMenu, setFlatMenu] = useState<{ path: string; binary: boolean; deleted: boolean; at: { x: number; y: number } } | null>(null);
 
   const flatFiles = useMemo(() => {
     if (!flat) {
@@ -202,7 +203,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
         onClick={() => onFileClick(entry.path)}
         onContextMenu={(event) => {
           event.preventDefault();
-          setFlatMenu({ path: entry.path, binary: entry.file.isBinary, at: { x: event.clientX, y: event.clientY } });
+          setFlatMenu({ path: entry.path, binary: entry.file.isBinary, deleted: entry.file.status === 'deleted', at: { x: event.clientX, y: event.clientY } });
         }}
         title={entry.path}
       >
@@ -213,6 +214,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
         <AgentReadingDot path={entry.path} />
         <CommentCount count={commentCountsByFile.get(entry.path) ?? 0} />
         {changedSinceViewed?.has(entry.path) && <ChangedSinceViewedDot />}
+        <UncommittedMark path={entry.path} />
         {isReviewed && <span className="text-added text-[11px] shrink-0" title="Viewed">&#10003;</span>}
         <StatusLetter status={entry.file.status} />
       </button>
@@ -240,7 +242,7 @@ export const FileTree = forwardRef<FileTreeHandle, FileTreeProps>(function FileT
 
   return (
     <div ref={scrollRef} className="flex-1 overflow-y-auto px-2 pb-3 select-none">
-      {flatMenu && <TreeItemMenu path={flatMenu.path} isFile binary={flatMenu.binary} viewRef={menuRef} position={flatMenu.at} onClose={() => setFlatMenu(null)} />}
+      {flatMenu && <TreeItemMenu path={flatMenu.path} isFile binary={flatMenu.binary} deleted={flatMenu.deleted} viewRef={menuRef} position={flatMenu.at} onClose={() => setFlatMenu(null)} />}
       {isEmpty ? renderEmpty() : (
         <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
           {virtualizer.getVirtualItems().map((item) => (

@@ -10,14 +10,11 @@ import {
   PreferencesRow,
   SettingsButton,
   StatusBadge,
-  Switch,
   settingsInputClass,
 } from './preferences';
 import { CheckIcon, GitHubIcon, KeyIcon } from '../../components/ui/icon';
 import { Skeleton } from '../../components/ui/skeleton';
 import { keychainName } from '../../lib/platform';
-import { SegmentedToggle } from '../../components/ui/segmented-toggle';
-import { useAutoWorktree, usePrWorkMode } from '../pr/pr-checkout';
 
 function useAuthChanged() {
   const queryClient = useQueryClient();
@@ -176,41 +173,6 @@ function AccountCard(props: { status: GithubAuthStatus; onSwitch: () => void }) 
   );
 }
 
-function PrWorkRow() {
-  const { mode, pending, save } = usePrWorkMode();
-
-  return (
-    <PreferencesRow
-      label="When I work on a pull request"
-      hint={mode === 'worktree'
-        ? 'Opens it in a worktree, so your branch and changes stay as they are. Pull requests always open read-only first.'
-        : 'Checks out its branch in this folder, as git would. Asks first if you have uncommitted changes. Pull requests always open read-only first.'}
-    >
-      {pending ? <Skeleton className="w-[190px] h-7 rounded-md" /> : (
-        <SegmentedToggle
-          value={mode}
-          onChange={save}
-          labelClassName="text-xs"
-          options={[
-            { value: 'worktree', label: 'Open in worktree' },
-            { value: 'checkout', label: 'Check out' },
-          ]}
-        />
-      )}
-    </PreferencesRow>
-  );
-}
-
-function AutoWorktreeRow() {
-  const { always, pending, save } = useAutoWorktree();
-
-  return (
-    <PreferencesRow label="Worktree for agent edits" hint="When the agent needs to edit a read-only pull request, open it in a worktree without asking.">
-      {pending ? <Skeleton className="w-[30px] h-[18px] rounded-full" /> : <Switch checked={always} label="Worktree for agent edits" onChange={save} />}
-    </PreferencesRow>
-  );
-}
-
 export function GitHubPane() {
   const { data: status, isLoading } = useQuery({ queryKey: ['github-auth'], queryFn: tauri.githubAuthStatus, retry: false });
   const [switching, setSwitching] = useState(false);
@@ -256,10 +218,6 @@ export function GitHubPane() {
       >
         {signedIn && !switching && status && <AccountCard status={status} onSwitch={() => setSwitching(true)} />}
         {(!signedIn || switching) && <SignInRows onSignedIn={() => setSwitching(false)} />}
-      </PreferencesGroup>
-      <PreferencesGroup label="Pull requests">
-        <PrWorkRow />
-        <AutoWorktreeRow />
       </PreferencesGroup>
       <PreferencesGroup label="What it is used for">
         <ul className="flex flex-col gap-1.5 pt-1.5 text-[12px] text-text-secondary">

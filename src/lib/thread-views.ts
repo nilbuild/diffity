@@ -29,3 +29,16 @@ export function splitThreadsByView(
   const moved = new Set(elsewhere);
   return { here: threads.filter((thread) => !moved.has(thread)), elsewhere };
 }
+
+export type LinePositions = Map<string, Pick<CommentThread, 'startLine' | 'endLine' | 'code'>>;
+
+export function linePositions(threads: CommentThread[]): LinePositions {
+  return new Map(threads.map((thread) => [thread.id, { startLine: thread.startLine, endLine: thread.endLine, code: thread.code }]));
+}
+
+export function holdPositions(threads: CommentThread[], held: LinePositions): CommentThread[] {
+  return threads.map((thread) => {
+    const position = held.get(thread.id);
+    return position ? { ...thread, ...position } : thread;
+  });
+}

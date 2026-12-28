@@ -33,7 +33,7 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
@@ -130,7 +130,7 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -196,7 +196,8 @@ jobs:
     needs: linux
     permissions:
       contents: write
-    runs-on: ubuntu-22.04
+    # 22.04 has FreeType 2.11. The AppImage uses the host's FreeType, and 2.13 changed structs that WebKit draws color emoji with.
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -208,7 +209,7 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.101.0
 
       - uses: Swatinem/rust-cache@v2
         with:

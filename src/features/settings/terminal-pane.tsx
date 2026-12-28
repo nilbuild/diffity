@@ -16,7 +16,7 @@ import { PreferencesGroup, PreferencesPane, PreferencesRow, SegmentedControl, Se
 const STATUS_KEY = ['terminal-status'];
 const TRY_PROMPT = 'address my Diffity review';
 
-const AGENT_NAMES: Record<TerminalAgent, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi' };
+const AGENT_NAMES: Record<TerminalAgent, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi', antigravity: 'Antigravity' };
 
 const chip = 'rounded bg-bg-tertiary px-1.5 py-0.5 font-mono text-[11px] text-text-secondary';
 
@@ -44,6 +44,19 @@ function setupJson(status: TerminalStatus, format: 'opencode' | 'mcp'): string {
     return JSON.stringify({ mcp: { [status.serverName]: { type: 'local', command: status.command, enabled: true } } }, null, 2);
   }
   return JSON.stringify({ mcpServers: { [status.serverName]: { command, args } } }, null, 2);
+}
+
+function agentHint(agent: TerminalAgent, info: TerminalStatus['agents'][number] | undefined) {
+  if (!info) {
+    return undefined;
+  }
+  if (!info.found) {
+    return <><code className="font-mono">{agent}</code> isn’t on your PATH.</>;
+  }
+  if (info.outdated) {
+    return 'Set up for a different copy of Diffity. Reconnect to use this one.';
+  }
+  return undefined;
 }
 
 export function TerminalPane() {
@@ -77,7 +90,7 @@ export function TerminalPane() {
   const setConnected = (agent: TerminalAgent, connected: boolean) => (current: TerminalStatus): TerminalStatus => ({
     ...current,
     allowed: connected ? true : current.allowed,
-    agents: current.agents.map((item) => (item.agent === agent ? { ...item, connected } : item)),
+    agents: current.agents.map((item) => (item.agent === agent ? { ...item, connected, outdated: false } : item)),
   });
 
   const connect = (agent: TerminalAgent) =>
@@ -111,9 +124,9 @@ export function TerminalPane() {
           />
         }
       >
-        <p className="pt-1 pb-0.5 text-[11.5px] leading-snug text-text-muted">Agents you run in a terminal can read and answer the comments you leave here.</p>
+        <p className="pt-1 pb-0.5 text-[11.5px] leading-snug text-text-muted">Agents you run in a terminal can read and answer the comments you leave here, and read your chats with agents in Diffity.</p>
         <div className={cn('transition-opacity', status && !allowed && 'opacity-55')}>
-          {(['claude', 'codex', 'pi'] as TerminalAgent[]).map((agent) => {
+          {(['claude', 'codex', 'pi', 'antigravity'] as TerminalAgent[]).map((agent) => {
             const info = status?.agents.find((item) => item.agent === agent);
             return (
               <PreferencesRow
@@ -121,17 +134,25 @@ export function TerminalPane() {
                 label={
                   <span className="flex items-center gap-2">
                     {AGENT_NAMES[agent]}
-                    {info?.connected && <StatusBadge tone={allowed ? 'success' : 'neutral'}>{allowed ? 'Connected' : 'Off'}</StatusBadge>}
+                    {info?.outdated && <StatusBadge tone="warning">Out of date</StatusBadge>}
+                    {info?.connected && !info.outdated && <StatusBadge tone={allowed ? 'success' : 'neutral'}>{allowed ? 'Connected' : 'Off'}</StatusBadge>}
                   </span>
                 }
-                hint={info && !info.found ? <><code className="font-mono">{agent}</code> isn’t on your PATH.</> : undefined}
+                hint={agentHint(agent, info)}
               >
                 {!info ? (
                   <span className="text-[11.5px] text-text-muted">Checking…</span>
                 ) : info.connected ? (
-                  <SettingsButton variant="destructive" busy={busy === `disconnect-${agent}`} disabled={busy !== null} onClick={() => void disconnect(agent)}>
-                    Disconnect
-                  </SettingsButton>
+                  <>
+                    {info.outdated && (
+                      <SettingsButton variant="primary" busy={busy === `connect-${agent}`} disabled={busy !== null} onClick={() => void connect(agent)}>
+                        Reconnect
+                      </SettingsButton>
+                    )}
+                    <SettingsButton variant="destructive" busy={busy === `disconnect-${agent}`} disabled={busy !== null} onClick={() => void disconnect(agent)}>
+                      Disconnect
+                    </SettingsButton>
+                  </>
                 ) : (
                   <SettingsButton variant="primary" busy={busy === `connect-${agent}`} disabled={busy !== null || !info.found} onClick={() => void connect(agent)}>
                     Connect

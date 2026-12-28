@@ -7,6 +7,7 @@ use std::path::Path;
 use crate::core::diff::{self, WORKING_TREE_REFS};
 use crate::core::error::Result;
 use crate::core::git;
+use crate::core::placement;
 use crate::core::store::Store;
 use crate::core::types::{
     CommitPointer, DiffResult, RepoThread, ReviewSession, Side, Thread, ThreadAnchor, GENERAL_FILE_PATH, TREE_REF,
@@ -314,11 +315,13 @@ enum View {
 pub fn list_repo_threads(store: &Store, repo_path: &str, context_lines: u32) -> Result<Vec<RepoThread>> {
     let repo = Path::new(repo_path);
     let rows = store.list_repo_threads(repo_path)?;
+    let mut placed = rows.clone();
+    placement::place_rows(repo_path, &mut placed);
     let mut views: HashMap<String, (String, View)> = HashMap::new();
     let mut head: Option<Option<HeadCommit>> = None;
     let scope = crate::core::store::current_scope(repo_path);
     let mut out = Vec::with_capacity(rows.len());
-    for (session, thread) in rows {
+    for ((session, thread), (_, original)) in placed.into_iter().zip(rows) {
         let session = ReviewSession {
             r#ref: thread.view_ref.clone().unwrap_or(session.r#ref),
             ..session
@@ -341,7 +344,7 @@ pub fn list_repo_threads(store: &Store, repo_path: &str, context_lines: u32) -> 
             let commit = head.get_or_insert_with(|| head_commit(repo, context_lines));
             moved_to = commit
                 .as_ref()
-                .filter(|c| c.index.contains(&thread))
+                .filter(|c| c.index.contains(&thread) || c.index.contains(&original))
                 .map(|c| c.pointer.clone());
         }
         let mut item = to_repo_thread(&session, label.clone(), thread, anchor, moved_to);
@@ -394,6 +397,7 @@ fn to_repo_thread(
         addressed_by: thread.addressed_by,
         other_branch: None,
         unassigned: false,
+        code: thread.code,
     }
 }
 

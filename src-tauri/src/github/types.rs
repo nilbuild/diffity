@@ -205,9 +205,59 @@ pub struct PullResult {
     pub skipped: u32,
 }
 
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrMessage {
+    pub author: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<String>,
+    pub body: String,
+    pub created_at: String,
+    pub url: String,
+}
+
+#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrMessages {
+    pub messages: Vec<PrMessage>,
+    pub older_messages_left_out: bool,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PrRefresh {
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    pub view: String,
+    pub new_threads: u32,
+    pub updated_threads: u32,
+    pub has_new_commits: bool,
+    pub head_sha: String,
+    pub refreshed_seconds_ago: u64,
+    #[serde(flatten)]
+    pub messages: PrMessages,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedPr {
     pub number: i64,
     pub url: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrHead {
+    pub number: u64,
+    pub head_ref: String,
+    pub head_repo: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldPr {
+    pub number: u64,
+    pub path: String,
+    pub branch: String,
 }

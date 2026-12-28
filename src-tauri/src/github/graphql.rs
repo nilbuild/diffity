@@ -401,11 +401,16 @@ const COMMENT_FIELDS: &str = "databaseId body createdAt author{login __typename}
 pub fn threads_query() -> String {
     format!(
         "query($owner:String!,$name:String!,$number:Int!,$after:String){{repository(owner:$owner,name:$name){{\
-         pullRequest(number:$number){{reviewThreads(first:100,after:$after){{pageInfo{{hasNextPage endCursor}} nodes{{\
+         pullRequest(number:$number){{headRefOid reviewThreads(first:100,after:$after){{pageInfo{{hasNextPage endCursor}} nodes{{\
          id isResolved isOutdated path line startLine originalLine originalStartLine diffSide startDiffSide \
          comments(first:100){{pageInfo{{hasNextPage endCursor}} nodes{{{COMMENT_FIELDS}}}}}}}}}}}}}}}"
     )
 }
+
+pub const MESSAGES_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){\
+    pullRequest(number:$number){\
+    reviews(last:50){pageInfo{hasPreviousPage} nodes{state body submittedAt url author{login __typename}}} \
+    comments(last:50){pageInfo{hasPreviousPage} nodes{body createdAt url author{login __typename}}}}}}";
 
 pub fn thread_comments_query() -> String {
     format!(
@@ -459,6 +464,45 @@ pub struct PullRequestField<T> {
 }
 
 #[derive(Deserialize, Debug)]
+pub struct MessagesField {
+    pub reviews: LatestConnection<RemoteReview>,
+    pub comments: LatestConnection<RemotePrComment>,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct LatestConnection<T> {
+    #[serde(default = "Vec::new")]
+    pub nodes: Vec<Option<T>>,
+    pub page_info: PreviousPage,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviousPage {
+    pub has_previous_page: bool,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteReview {
+    pub state: String,
+    pub body: String,
+    pub submitted_at: Option<String>,
+    pub url: String,
+    pub author: Option<Actor>,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RemotePrComment {
+    pub body: String,
+    pub created_at: String,
+    pub url: String,
+    pub author: Option<Actor>,
+}
+
+#[derive(Deserialize, Debug)]
 pub struct FilesField {
     pub files: Connection<FileNode>,
 }
@@ -471,6 +515,8 @@ pub struct FileNode {
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadsField {
+    #[serde(default)]
+    pub head_ref_oid: Option<String>,
     pub review_threads: Connection<RemoteThread>,
 }
 
@@ -586,6 +632,46 @@ pub struct ReplyComment {
     pub database_id: Option<i64>,
 }
 
+pub const REPOSITORY_ID_QUERY: &str = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id}}";
+
+pub const CREATE_PR_MUTATION: &str = "mutation($input:CreatePullRequestInput!){createPullRequest(input:$input){pullRequest{number url}}}";
+
+pub const PR_STATE_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state}}}";
+
+#[derive(Deserialize, Debug)]
+pub struct RepositoryId {
+    pub id: String,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatePullRequestData {
+    pub create_pull_request: Option<CreatedPullRequestField>,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedPullRequestField {
+    pub pull_request: Option<CreatedPullRequestNode>,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct CreatedPullRequestNode {
+    pub number: i64,
+    pub url: String,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PrStateField {
+    pub pull_request: Option<PrStateNode>,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct PrStateNode {
+    pub state: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,44 +781,4 @@ mod tests {
         }
         assert_eq!(q.matches('{').count(), q.matches('}').count());
     }
-}
-
-pub const REPOSITORY_ID_QUERY: &str = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id}}";
-
-pub const CREATE_PR_MUTATION: &str = "mutation($input:CreatePullRequestInput!){createPullRequest(input:$input){pullRequest{number url}}}";
-
-pub const PR_STATE_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state}}}";
-
-#[derive(Deserialize, Debug)]
-pub struct RepositoryId {
-    pub id: String,
-}
-
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct CreatePullRequestData {
-    pub create_pull_request: Option<CreatedPullRequestField>,
-}
-
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct CreatedPullRequestField {
-    pub pull_request: Option<CreatedPullRequestNode>,
-}
-
-#[derive(Deserialize, Debug)]
-pub struct CreatedPullRequestNode {
-    pub number: i64,
-    pub url: String,
-}
-
-#[derive(Deserialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct PrStateField {
-    pub pull_request: Option<PrStateNode>,
-}
-
-#[derive(Deserialize, Debug)]
-pub struct PrStateNode {
-    pub state: String,
 }

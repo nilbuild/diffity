@@ -1,8 +1,10 @@
+use crate::core::placement;
 use crate::core::store::Store;
 use crate::core::types::{AuthorType, Comment, Severity, Side, Thread, ThreadStatus};
 use crate::core::{AppError, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashSet;
+use std::path::Path;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
@@ -84,7 +86,7 @@ fn load_comments(conn: &Connection, thread_id: &str) -> Result<Vec<Comment>> {
 }
 
 const THREAD_COLUMNS: &str = "id, session_id, file_path, side, start_line, end_line, status, severity, \
-     anchor_content, github_thread_id, created_at, updated_at, review_id, view_ref, promoted_from, addressed_by";
+     anchor_content, github_thread_id, created_at, updated_at, review_id, view_ref, promoted_from, addressed_by, anchor_blob";
 
 fn thread_from_row(conn: &Connection, r: &rusqlite::Row<'_>) -> Result<Thread> {
     let id: String = r.get(0)?;
@@ -112,6 +114,8 @@ fn thread_from_row(conn: &Connection, r: &rusqlite::Row<'_>) -> Result<Thread> {
         view_ref: r.get(13)?,
         promoted_from: r.get(14)?,
         addressed_by: r.get(15)?,
+        anchor_blob: r.get(16)?,
+        code: Default::default(),
     })
 }
 
@@ -167,6 +171,26 @@ pub fn list_repo_threads(store: &Store, repo_path: &str) -> Result<Vec<Thread>> 
         out.extend(list_session_threads(store, &session_id)?);
     }
     Ok(out)
+}
+
+pub fn list_placed_threads(store: &Store, repo_path: &str) -> Result<Vec<Thread>> {
+    let mut rows = Vec::new();
+    for (session_id, view) in list_repo_sessions(store, repo_path)? {
+        for thread in list_session_threads(store, &session_id)? {
+            rows.push((thread.view_ref.clone().unwrap_or_else(|| view.clone()), thread));
+        }
+    }
+    let mut items: Vec<(String, &mut Thread)> = rows.iter_mut().map(|(view, thread)| (view.clone(), thread)).collect();
+    placement::place(Path::new(repo_path), &mut items);
+    Ok(rows.into_iter().map(|(_, thread)| thread).collect())
+}
+
+pub fn set_thread_position(store: &Store, thread_id: &str, start_line: u32, end_line: u32, code: &RemoteCode) -> Result<()> {
+    store.conn()?.execute(
+        "UPDATE threads SET start_line = ?2, end_line = ?3, anchor_blob = ?4, anchor_content = ?5 WHERE id = ?1",
+        params![thread_id, start_line, end_line, code.blob, code.snippet],
+    )?;
+    Ok(())
 }
 
 pub fn set_thread_github_ids(store: &Store, thread_id: &str, github_thread_id: &str, first_comment_id: Option<i64>) -> Result<()> {
@@ -233,7 +257,13 @@ pub fn insert_comment(store: &Store, thread_id: &str, comment: &NewComment<'_>) 
     Ok(id)
 }
 
+pub struct RemoteCode {
+    pub blob: String,
+    pub snippet: String,
+}
+
 pub struct NewRemoteThread<'a> {
+    pub code: Option<&'a RemoteCode>,
     pub session_id: &'a str,
     pub file_path: &'a str,
     pub side: Side,
@@ -250,8 +280,8 @@ pub fn insert_remote_thread(store: &Store, thread: &NewRemoteThread<'_>) -> Resu
     let id = uuid::Uuid::new_v4().to_string();
     conn.execute(
         "INSERT INTO threads(id, session_id, file_path, side, start_line, end_line, status, severity,
-                             anchor_content, github_thread_id, github_comment_id, created_at, updated_at, view_ref)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL, ?8, ?9, ?10, ?11, (SELECT ref FROM review_sessions WHERE id = ?2))",
+                             anchor_content, github_thread_id, github_comment_id, created_at, updated_at, view_ref, anchor_blob)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?12, ?8, ?9, ?10, ?11, (SELECT ref FROM review_sessions WHERE id = ?2), ?13)",
         params![
             id,
             thread.session_id,
@@ -264,6 +294,8 @@ pub fn insert_remote_thread(store: &Store, thread: &NewRemoteThread<'_>) -> Resu
             thread.first_comment_id,
             thread.created_at,
             now(),
+            thread.code.map(|c| c.snippet.as_str()),
+            thread.code.map(|c| c.blob.as_str()),
         ],
     )?;
     Ok(id)
@@ -293,6 +325,7 @@ mod tests {
         let id = insert_remote_thread(
             &store,
             &NewRemoteThread {
+                code: None,
                 session_id: "s1",
                 file_path: "a.rs",
                 side: Side::Old,
@@ -327,5 +360,41 @@ mod tests {
         assert_eq!(list_session_threads(&store, "s1").unwrap().len(), 1);
         set_thread_status(&store, &id, ThreadStatus::Open).unwrap();
         assert_eq!(get_thread(&store, &id).unwrap().status, ThreadStatus::Open);
+    }
+
+    #[test]
+    fn synced_threads_follow_the_pull_requests_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().canonicalize().unwrap();
+        let git = |args: &[&str]| crate::core::git::run(&repo, args).unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a.txt"), "alpha one\nbeta two\n").unwrap();
+        git(&["add", "-A"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base"]);
+        let spec = format!("{}:a.txt", git(&["rev-parse", "HEAD"]).trim());
+        let store = Store::open_in_memory().unwrap();
+        let path = repo.to_string_lossy().into_owned();
+        let session = store.get_or_create_session(&path, "work").unwrap();
+        let (blob, content) = placement::snapshots(&repo, std::slice::from_ref(&spec)).remove(&spec).unwrap();
+        let code = RemoteCode { blob, snippet: placement::lines_at(&content, 2, 2).unwrap() };
+        let new = |code, id| NewRemoteThread {
+            code,
+            session_id: &session.id,
+            file_path: "a.txt",
+            side: Side::New,
+            start_line: 2,
+            end_line: 2,
+            status: ThreadStatus::Open,
+            github_thread_id: id,
+            first_comment_id: None,
+            created_at: "x",
+        };
+        insert_remote_thread(&store, &new(Some(&code), "with")).unwrap();
+        let without = insert_remote_thread(&store, &new(None, "without")).unwrap();
+        std::fs::write(repo.join("a.txt"), "top\nalpha one\nbeta two\n").unwrap();
+        let lines = |store: &Store| list_placed_threads(store, &path).unwrap().iter().map(|t| t.start_line).collect::<Vec<_>>();
+        assert_eq!(lines(&store), vec![3, 2]);
+        set_thread_position(&store, &without, 2, 2, &code).unwrap();
+        assert_eq!(lines(&store), vec![3, 3]);
     }
 }

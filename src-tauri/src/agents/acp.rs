@@ -1,10 +1,11 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::schema::v1::{
     CancelNotification, ClientCapabilities, ContentBlock, FileSystemCapabilities, Implementation,
-    InitializeRequest, LoadSessionRequest, McpServer, McpServerStdio, NewSessionRequest,
+    InitializeRequest, LoadSessionRequest, McpServer, McpServerStdio, Meta, NewSessionRequest,
     PromptRequest, ReadTextFileRequest, ReadTextFileResponse, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
     SessionConfigId, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory, SessionConfigSelect,
@@ -19,6 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::core::{AppError, Result};
 
+use crate::agents::antigravity;
 use crate::agents::detect::{AgentKind, LaunchSpec};
 use crate::agents::policy::{self, RunPermissions};
 use crate::agents::run_state::{self, Ask, EventSink, RunState, Verdict};
@@ -30,7 +32,12 @@ use crate::agents::types::{
 const STDERR_LINES: usize = 40;
 
 struct Shared {
+    agent: AgentKind,
+    read_roots: Vec<PathBuf>,
+    declined: AtomicBool,
     state: RunState,
+    mode: Mutex<Option<String>>,
+    tool_names: Mutex<HashMap<String, String>>,
     /// Tool call titles and diffs by id; Codex sends permission requests with the id only.
     tool_titles: Mutex<HashMap<String, String>>,
     tool_diffs: Mutex<HashMap<String, PermissionDiff>>,
@@ -58,6 +65,9 @@ impl Shared {
                     .message_id
                     .map(|m| m.0.to_string())
                     .unwrap_or_else(|| self.state.fallback_message_id());
+                if !text.text.trim().is_empty() {
+                    self.declined.store(false, Ordering::SeqCst);
+                }
                 self.emit(AgentEvent::Text {
                     message_id,
                     delta: text.text,
@@ -70,8 +80,12 @@ impl Shared {
             }
             SessionUpdate::ToolCall(call) => {
                 let id = call.tool_call_id.0.to_string();
+                let name = self.remember_name(&id, call.name.as_deref(), call.meta.as_ref());
+                let title = self.shown_title(call.name.as_deref(), call.raw_input.as_ref(), name.as_deref(), call.title);
+                let kind = self.tool_kind(call.name.as_deref(), call.raw_input.as_ref(), enum_str(&call.kind));
+                self.declined.store(false, Ordering::SeqCst);
                 if let Ok(mut titles) = self.tool_titles.lock() {
-                    titles.insert(id.clone(), call.title.clone());
+                    titles.insert(id.clone(), title.clone());
                 }
                 let diff = first_diff(&call.content);
                 let mut locations: Vec<String> = call.locations.iter().map(|l| l.path.to_string_lossy().into_owned()).collect();
@@ -83,13 +97,18 @@ impl Shared {
                 }
                 self.emit(AgentEvent::ToolCall {
                     id: call.tool_call_id.0.to_string(),
-                    title: call.title,
-                    kind: enum_str(&call.kind),
+                    title,
+                    kind,
                     status: enum_str(&call.status),
                     locations,
                 });
             }
             SessionUpdate::ToolCallUpdate(update) => {
+                let id = update.tool_call_id.0.to_string();
+                let name = self.remember_name(&id, update.fields.name.as_deref(), update.meta.as_ref());
+                let (raw_name, input) = (update.fields.name.as_deref(), update.fields.raw_input.as_ref());
+                let title = update.fields.title.map(|t| self.shown_title(raw_name, input, name.as_deref(), t));
+                let kind = update.fields.kind.as_ref().map(|kind| self.tool_kind(raw_name, input, enum_str(kind)));
                 let status = update.fields.status.as_ref().map(enum_str);
                 let diff = update.fields.content.as_deref().and_then(first_diff);
                 let mut locations: Vec<String> = update
@@ -102,20 +121,20 @@ impl Shared {
                 if let Some(d) = diff.as_ref().filter(|d| !locations.contains(&d.path)) {
                     locations.push(d.path.clone());
                 }
-                if status.is_none() && update.fields.title.is_none() && locations.is_empty() {
+                if status.is_none() && title.is_none() && locations.is_empty() {
                     return;
                 }
-                if let (Some(title), Ok(mut titles)) = (&update.fields.title, self.tool_titles.lock()) {
-                    titles.insert(update.tool_call_id.0.to_string(), title.clone());
+                if let (Some(title), Ok(mut titles)) = (&title, self.tool_titles.lock()) {
+                    titles.insert(id.clone(), title.clone());
                 }
                 if let (Some(diff), Ok(mut diffs)) = (diff, self.tool_diffs.lock()) {
-                    diffs.insert(update.tool_call_id.0.to_string(), diff);
+                    diffs.insert(id.clone(), diff);
                 }
                 self.emit(AgentEvent::ToolCallUpdate {
-                    id: update.tool_call_id.0.to_string(),
+                    id,
                     status: status.unwrap_or_else(|| "in_progress".into()),
-                    title: update.fields.title,
-                    kind: update.fields.kind.as_ref().map(enum_str),
+                    title,
+                    kind,
                     locations: (!locations.is_empty()).then_some(locations),
                 });
             }
@@ -131,8 +150,51 @@ impl Shared {
                         .collect(),
                 });
             }
+            SessionUpdate::CurrentModeUpdate(update) => self.set_mode(update.current_mode_id.0.to_string()),
             _ => {}
         }
+    }
+
+    fn set_mode(&self, mode: String) {
+        if let Ok(mut current) = self.mode.lock() {
+            *current = Some(mode);
+        }
+    }
+
+    fn mode(&self) -> Option<String> {
+        self.mode.lock().ok().and_then(|mode| mode.clone())
+    }
+
+    fn remember_name(&self, id: &str, name: Option<&str>, meta: Option<&Meta>) -> Option<String> {
+        if self.agent != AgentKind::Claude {
+            return None;
+        }
+        let mut names = self.tool_names.lock().ok()?;
+        if let Some(name) = claude_tool_name(name, meta) {
+            names.insert(id.to_string(), name);
+        }
+        names.get(id).cloned()
+    }
+
+    fn shown_title(&self, raw_name: Option<&str>, input: Option<&serde_json::Value>, name: Option<&str>, title: String) -> String {
+        if self.agent == AgentKind::Antigravity {
+            return antigravity::title(raw_name, input, title);
+        }
+        full_title(name, title)
+    }
+
+    fn tool_kind(&self, raw_name: Option<&str>, input: Option<&serde_json::Value>, kind: String) -> String {
+        if self.agent == AgentKind::Antigravity && antigravity::mcp_name(raw_name, input).is_some() {
+            return "other".into();
+        }
+        kind
+    }
+
+    fn is_own_tool(&self, raw_name: Option<&str>, input: Option<&serde_json::Value>, name: Option<&str>, title: Option<&str>) -> bool {
+        if self.agent == AgentKind::Antigravity {
+            return run_state::is_own_tool(antigravity::mcp_name(raw_name, input).as_deref());
+        }
+        run_state::is_own_tool(name.or(title))
     }
 
     fn tool_title(&self, id: &str) -> Option<String> {
@@ -142,6 +204,24 @@ impl Shared {
     fn tool_diff(&self, id: &str) -> Option<PermissionDiff> {
         self.tool_diffs.lock().ok().and_then(|diffs| diffs.get(id).cloned())
     }
+}
+
+fn claude_tool_name(name: Option<&str>, meta: Option<&Meta>) -> Option<String> {
+    name.or_else(|| meta?.get("claudeCode")?.get("toolName")?.as_str()).map(String::from)
+}
+
+fn full_title(name: Option<&str>, title: String) -> String {
+    let Some(name) = name else {
+        return title;
+    };
+    let short = name
+        .strip_prefix("mcp__")
+        .and_then(|rest| rest.split_once("__"))
+        .map(|(server, tool)| format!("{server}: {tool}"));
+    if short.as_deref() == Some(title.as_str()) {
+        return name.to_string();
+    }
+    title
 }
 
 fn first_diff(content: &[ToolCallContent]) -> Option<PermissionDiff> {
@@ -185,17 +265,27 @@ async fn handle_permission(
         .as_ref()
         .map(enum_str)
         .unwrap_or_else(|| "other".into());
+    let id = req.tool_call.tool_call_id.0.to_string();
+    let raw_name = req.tool_call.fields.name.as_deref();
+    let input = req.tool_call.fields.raw_input.as_ref();
+    let kind = shared.tool_kind(raw_name, input, kind);
+    let antigravity = shared.agent == AgentKind::Antigravity;
+    if antigravity && shared.state.with_events(|_| ()).is_none() {
+        return responder.respond(permission_response(pick_option(&req, "reject_once", "reject")));
+    }
+    let name = shared.remember_name(&id, req.tool_call.fields.name.as_deref(), req.tool_call.meta.as_ref());
     let title = req
         .tool_call
         .fields
         .title
         .clone()
-        .or_else(|| shared.tool_title(&req.tool_call.tool_call_id.0));
+        .map(|t| shared.shown_title(raw_name, input, name.as_deref(), t))
+        .or_else(|| shared.tool_title(&id));
     tracing::debug!(
         "permission request kind={kind} title={title:?} options={:?}",
         req.options.iter().map(|o| enum_str(&o.kind)).collect::<Vec<_>>()
     );
-    if run_state::is_own_tool(title.as_deref()) {
+    if shared.is_own_tool(raw_name, input, name.as_deref(), title.as_deref()) {
         return responder.respond(permission_response(pick_option(&req, "allow_always", "allow")));
     }
 
@@ -217,8 +307,12 @@ async fn handle_permission(
         write_paths.push(shared.state.resolve_path(Path::new(&d.path)));
     }
     let is_edit = diff.is_some() || policy::is_edit_kind(&kind);
+    if antigravity && kind == "read" && !is_edit && policy::all_inside(&write_paths, &shared.read_roots) {
+        return responder.respond(permission_response(pick_option(&req, "allow_once", "allow")));
+    }
     match shared.state.verdict(&kind, is_edit, &write_paths) {
         Verdict::Deny => {
+            shared.declined.store(true, Ordering::SeqCst);
             return responder.respond(permission_response(pick_option(&req, "reject_once", "reject")));
         }
         Verdict::Allow => {
@@ -228,6 +322,12 @@ async fn handle_permission(
             }
         }
         Verdict::Ask => {}
+    }
+    let tool = if is_edit { None } else { run_state::mcp_tool(&kind, title.as_deref()) };
+    if shared.state.tool_approved(tool.as_deref()) {
+        if let Some(allow) = pick_option(&req, "allow_once", "allow") {
+            return responder.respond(permission_response(Some(allow)));
+        }
     }
     let options: Vec<(String, String)> = req
         .options
@@ -247,6 +347,7 @@ async fn handle_permission(
             })
             .collect(),
         diff,
+        tool: tool.clone(),
     });
     let shared = shared.clone();
     cx.spawn(async move {
@@ -257,6 +358,11 @@ async fn handle_permission(
             .and_then(|id| options.iter().find(|(oid, _)| oid == id))
             .is_some_and(|(_, kind)| kind.starts_with("allow"));
         shared.state.settle(&request_id, allowed, &answer, is_edit, write_paths);
+        if allowed {
+            shared.state.approve_tool(tool.as_deref(), &answer);
+        } else {
+            shared.declined.store(true, Ordering::SeqCst);
+        }
         responder.respond(permission_response(answer.option))
     })
 }
@@ -331,6 +437,7 @@ async fn handle_write(
             old_text,
             new_text: req.content.clone(),
         }),
+        tool: None,
     });
     let shared = shared.clone();
     cx.spawn(async move {
@@ -422,8 +529,22 @@ fn host_launch(launch: &LaunchSpec) -> (String, Vec<String>, Vec<(String, String
 }
 
 impl AcpSession {
-    pub async fn start(config: SessionConfig) -> Result<Self> {
+    pub async fn start(mut config: SessionConfig) -> Result<Self> {
+        let mut read_roots = vec![config.cwd.clone()];
+        read_roots.extend(config.additional_dirs.iter().cloned());
+        let mut session_cwd = config.cwd.clone();
+        if config.agent == AgentKind::Antigravity && !policy::can_write_files(config.mode) {
+            let review = antigravity::review_home(&config.data_dir, antigravity::user_dir().as_deref())?;
+            config.launch.args.extend(["--gemini-dir".into(), review.home.to_string_lossy().into_owned()]);
+            config.additional_dirs.clear();
+            session_cwd = review.workspace;
+        }
         let shared = Arc::new(Shared {
+            agent: config.agent,
+            read_roots,
+            declined: AtomicBool::new(false),
+            mode: Mutex::new(None),
+            tool_names: Mutex::new(HashMap::new()),
             state: RunState::new(config.mode, config.cwd.clone(), config.broker.clone(), config.edit_rejected.clone()),
             tool_titles: Mutex::new(HashMap::new()),
             tool_diffs: Mutex::new(HashMap::new()),
@@ -462,7 +583,9 @@ impl AcpSession {
         let s_main = shared.clone();
         let s_err = shared.clone();
         let ready_main = ready_tx.clone();
-        let cwd = config.cwd.clone();
+        let cwd = session_cwd;
+        let client_files = config.agent != AgentKind::Antigravity;
+        let force_mode = config.agent == AgentKind::Antigravity;
         let extra_dirs = config.additional_dirs.clone();
         let resume = config.resume_session_id.clone();
         let meta = session_meta(config.agent, config.project_settings);
@@ -499,7 +622,7 @@ impl AcpSession {
                             InitializeRequest::new(ProtocolVersion::V1)
                                 .client_capabilities(
                                     ClientCapabilities::new()
-                                        .fs(FileSystemCapabilities::new().read_text_file(true).write_text_file(true))
+                                        .fs(FileSystemCapabilities::new().read_text_file(client_files).write_text_file(client_files))
                                         .terminal(false),
                                 )
                                 .client_info(Implementation::new("diffity", env!("CARGO_PKG_VERSION"))),
@@ -547,7 +670,9 @@ impl AcpSession {
                         let _ = tx.send(Ok(session_id.clone()));
                     }
 
-                    let mut current_mode = modes.as_ref().map(|m| m.current_mode_id.0.to_string());
+                    if let Some(modes) = &modes {
+                        s_main.set_mode(modes.current_mode_id.0.to_string());
+                    }
                     let available: Vec<String> = modes
                         .map(|m| m.available_modes.into_iter().map(|mode| mode.id.0.to_string()).collect())
                         .unwrap_or_default();
@@ -556,13 +681,13 @@ impl AcpSession {
                             continue;
                         };
                         apply_run_model(&cx, &session_id, &mut options, &model).await;
-                        let switched = match mode_switch(&available, current_mode.as_deref(), &options, mode_id) {
+                        let switched = match mode_switch(&available, s_main.mode().filter(|_| !force_mode).as_deref(), &options, mode_id) {
                             ModeSwitch::Keep => Ok(()),
                             ModeSwitch::SetMode => cx
                                 .send_request(SetSessionModeRequest::new(session_id.clone(), mode_id))
                                 .block_task()
                                 .await
-                                .map(|_| current_mode = Some(mode_id.to_string()))
+                                .map(|_| s_main.set_mode(mode_id.to_string()))
                                 .map_err(|e| format!("{e:?}")),
                             ModeSwitch::ConfigOption(option_id) => cx
                                 .send_request(SetSessionConfigOptionRequest::new(session_id.clone(), option_id, mode_id))
@@ -663,6 +788,7 @@ impl AcpSession {
         sink: EventSink,
     ) -> Result<Vec<AgentEvent>> {
         self.shared.state.begin_turn(run, sink)?;
+        self.shared.declined.store(false, Ordering::SeqCst);
         let mut guard = TurnGuard {
             session: self,
             finished: false,
@@ -691,6 +817,13 @@ impl AcpSession {
             (Ok(_), AgentKind::Codex) => self.shared.state.with_events(relayed_api_error).flatten(),
             _ => None,
         };
+        let stopped = matches!(&outcome, Ok(stop) if stop == "end_turn") && self.shared.declined.load(Ordering::SeqCst);
+        if stopped && self.agent == AgentKind::Antigravity {
+            self.shared.emit(AgentEvent::Text {
+                message_id: self.shared.state.fallback_message_id(),
+                delta: antigravity::DECLINED_NOTE.into(),
+            });
+        }
         let final_event = match &outcome {
             _ if relayed.is_some() => AgentEvent::Error {
                 code: "agent_failed".into(),
@@ -799,6 +932,9 @@ fn workspace_env(agent: AgentKind, project_settings: bool) -> Vec<(String, Strin
 }
 
 fn session_meta(agent: AgentKind, project_settings: bool) -> Option<serde_json::Map<String, serde_json::Value>> {
+    if agent == AgentKind::Antigravity {
+        return Some(antigravity::session_meta());
+    }
     if project_settings || agent != AgentKind::Claude {
         return None;
     }
@@ -955,6 +1091,19 @@ mod tests {
         assert_eq!(workspace_env(AgentKind::Gemini, false), vec![("GEMINI_CLI_TRUST_WORKSPACE".to_string(), "false".to_string())]);
         assert!(workspace_env(AgentKind::Gemini, true).is_empty());
         assert!(workspace_env(AgentKind::Claude, false).is_empty());
+    }
+
+    #[test]
+    fn claude_mcp_titles_keep_the_full_tool_name() {
+        let name = Some("mcp__diffity_app__add_comment");
+        assert_eq!(full_title(name, "diffity_app: add_comment".into()), "mcp__diffity_app__add_comment");
+        assert_eq!(full_title(name, "mcp__diffity_app__add_comment".into()), "mcp__diffity_app__add_comment");
+        assert_eq!(full_title(Some("Bash"), "diffity_app: add_comment".into()), "diffity_app: add_comment");
+        assert_eq!(full_title(None, "diffity_app: add_comment".into()), "diffity_app: add_comment");
+        let meta = serde_json::json!({ "claudeCode": { "toolName": "Bash" } });
+        assert_eq!(claude_tool_name(None, meta.as_object()).as_deref(), Some("Bash"));
+        assert_eq!(claude_tool_name(Some("Edit"), meta.as_object()).as_deref(), Some("Edit"));
+        assert_eq!(claude_tool_name(None, None), None);
     }
 
     #[test]

@@ -1,7 +1,7 @@
-// Mirror of `crate::core::mentions` (src-tauri): `@claude` / `@codex` / `@opencode` / `@pi` (case-insensitive, whole word) outside code.
+// Mirror of `crate::core::mentions` (src-tauri): `@claude` / `@codex` / `@opencode` / `@pi` / `@antigravity` (case-insensitive, whole word) outside code.
 
 /** Mention handles, one per agent id. */
-export const AGENT_HANDLES = ['claude', 'codex', 'opencode', 'pi'] as const;
+export const AGENT_HANDLES = ['claude', 'codex', 'opencode', 'pi', 'antigravity'] as const;
 
 export function stripCode(body: string): string {
   const out: string[] = [];

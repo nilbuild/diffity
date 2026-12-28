@@ -1,4 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { create } from 'zustand';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import dayjs from 'dayjs';
@@ -17,10 +18,10 @@ import { useCopy } from '../../hooks/use-copy';
 import { repoBase, useRepoNav } from '../../hooks/use-repo';
 import { gitStatusOptions, useDiffPr, useGitHubPr, useGitStatus, useRepoMeta } from '../../hooks/use-repo-state';
 import { closeReview, pullPrComments } from '../../features/pr/pr-checkout';
-import { CheckoutMenu } from '../../features/pr/checkout-menu';
+import { PrEditMenu } from '../../features/pr/pr-edit-menu';
 import { AuthorAvatar } from './commit-list';
 import { isAllChangesRef, isPrShapedRef, prDiffRef, rangeParts, shortBase, uncommittedTwin } from './ref-menu';
-import { CheckIcon, ChevronDownIcon, CopyIcon, GitCompareIcon, HistoryIcon, XIcon } from '../ui/icon';
+import { CheckIcon, ChevronDownIcon, CopyIcon, EyeIcon, GitCompareIcon, HistoryIcon, XIcon } from '../ui/icon';
 import { Popover } from '../ui/popover';
 import { CompareForm } from './compare-form';
 import { TaskRoundBar, useShowsRoundBar } from '../../features/tasks/round-bar';
@@ -94,6 +95,10 @@ function plural(count: number, word: string) {
 
 const NO_PATHS = new Set<string>();
 
+export function UncommittedRing() {
+  return <span className="shrink-0 size-[7px] rounded-full border-[1.5px] border-modified" aria-hidden />;
+}
+
 function uncommittedFilesOptions(signature: string) {
   return {
     queryKey: ['diff', 'uncommitted-files', signature],
@@ -112,7 +117,7 @@ function useUncommittedState(): { paths: Set<string> | null; settled: boolean; s
     placeholderData: (previous) => previous,
   });
   const { data } = filesQuery;
-  const paths = useMemo(() => (data ? new Set(data.files.map(getFilePath)) : null), [data]);
+  const paths = useMemo(() => (data ? new Set([...data.files.map(getFilePath), ...(data.hiddenFiles ?? [])]) : null), [data]);
   if (!status) {
     return { paths: null, settled: statusQuery.isError, signature };
   }
@@ -165,6 +170,35 @@ export function useUncommittedPathsReady(enabled: boolean) {
   throw pending.catch(() => undefined);
 }
 
+interface ShownUncommitted {
+  ref: string | null;
+  paths: Set<string>;
+  all: boolean;
+}
+
+const NONE = new Set<string>();
+const useShownUncommitted = create<ShownUncommitted>(() => ({ ref: null, paths: NONE, all: false }));
+
+/** Records which files of the diff shown at `ref` have uncommitted changes, so file rows and the note read one set. */
+export function useTrackShownUncommitted(ref: string, diffPaths: Set<string>, uncommitted: Set<string> | null) {
+  useEffect(() => {
+    if (!isAllChangesRef(ref) || !uncommitted) {
+      useShownUncommitted.setState({ ref, paths: NONE, all: false });
+      return;
+    }
+    const paths = new Set([...diffPaths].filter((path) => uncommitted.has(path)));
+    useShownUncommitted.setState({ ref, paths, all: paths.size > 0 && paths.size === diffPaths.size });
+  }, [ref, diffPaths, uncommitted]);
+}
+
+export function useShownUncommittedState(ref: string | null): { paths: Set<string>; all: boolean } {
+  const state = useShownUncommitted();
+  if (!ref || state.ref !== ref) {
+    return { paths: NONE, all: false };
+  }
+  return state;
+}
+
 /** Files with uncommitted changes (a file both staged and edited counts once); 0 when the tree is clean. */
 function useUncommittedFiles(): number {
   const { data: status } = useGitStatus();
@@ -212,8 +246,8 @@ function PrBehindNotice(props: { pr: PullRequest }) {
   };
 
   return (
-    <div className="flex items-center gap-2 h-9 px-3 rounded-lg border border-border bg-bg-secondary text-[13px] text-text-secondary">
-      <span className="w-1.5 h-1.5 rounded-full bg-deleted shrink-0" aria-hidden />
+    <div className="flex items-center gap-2 shrink-0 h-9 px-5 border-b border-border bg-modified/8 text-[13px] text-text-secondary">
+      <span className="w-1.5 h-1.5 rounded-full bg-modified shrink-0" aria-hidden />
       <span className="min-w-0 flex-1 truncate" title="Reviews and comments use your local copy, and GitHub only takes comments on the PR's latest commit">
         Your copy is at <code className="font-mono text-xs text-text">{local.slice(0, 7)}</code>, but #{pr.number} is at <code className="font-mono text-xs text-text">{pr.headSha.slice(0, 7)}</code>. This diff may be out of date.
       </span>
@@ -264,14 +298,16 @@ function PrViewNotice(props: { pr: PullRequest; diffRef: string }) {
   };
 
   return (
-    <div className="flex items-center gap-2 h-9 px-3 rounded-lg border border-border bg-bg-secondary text-[13px] text-text-secondary">
-      <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', behind ? 'bg-deleted' : 'bg-accent')} aria-hidden />
-      <span className="min-w-0 flex-1 truncate" title="Diffity fetched this pull request's commits without switching your branch. Your uncommitted changes and running agents are untouched.">
+    <div className={cn('flex items-center gap-2 shrink-0 h-9 px-5 border-b border-border text-[13px] text-text-secondary', behind ? 'bg-modified/8' : 'bg-accent/8')}>
+      {behind
+        ? <span className="w-1.5 h-1.5 rounded-full bg-modified shrink-0" aria-hidden />
+        : <EyeIcon size="xs" className="shrink-0 text-accent" />}
+      <span className="min-w-0 flex-1 truncate" title="Diffity fetched this pull request’s commits without switching your branch. Agents can review it and reply to comments, but can’t change it.">
         {behind
           ? <>#{pr.number} has new commits since you opened it. This diff shows <code className="font-mono text-xs text-text">{shown?.slice(0, 7)}</code>.</>
           : checkedOut
             ? <>Also checked out here, on {branchPr?.headRef ?? 'its branch'}.</>
-            : <>Read-only. Your branch stays as it is.</>}
+            : <>Read-only review. Your files don’t change.</>}
       </span>
       {behind && (
         <button onClick={() => void update()} disabled={busy} className={cn(buttonGhost, 'h-6 px-2 text-xs text-text')}>
@@ -280,7 +316,7 @@ function PrViewNotice(props: { pr: PullRequest; diffRef: string }) {
         </button>
       )}
       {!checkedOut && (
-        <CheckoutMenu repoPath={nav.repoPath} number={pr.number} stayOn={diffRef} title="Run the code, edit it or let an agent fix comments" />
+        <PrEditMenu repoPath={nav.repoPath} number={pr.number} stayOn={diffRef} />
       )}
       {!checkedOut && (
         <button
@@ -326,7 +362,7 @@ export function ChangesModeSwitch(props: { diffRef: string }) {
         {
           value: 'all',
           label: 'All changes',
-          icon: <span className="w-1.5 h-1.5 rounded-full bg-modified" aria-hidden />,
+          icon: <UncommittedRing />,
           title: `Commits on this branch plus ${count}`,
         },
         {
@@ -338,6 +374,38 @@ export function ChangesModeSwitch(props: { diffRef: string }) {
         },
       ]}
     />
+  );
+}
+
+function UncommittedNote(props: { diffRef: string }) {
+  const nav = useRepoNav();
+  const files = useUncommittedFiles();
+  const shown = useShownUncommittedState(props.diffRef);
+  const twin = uncommittedTwin(props.diffRef);
+
+  if (files === 0 || !twin) {
+    return null;
+  }
+  if (!isAllChangesRef(props.diffRef)) {
+    return (
+      <span className="shrink-0 text-text-muted">
+        ·{' '}
+        <button onClick={() => nav.toDiff(twin)} className="cursor-pointer underline decoration-dotted underline-offset-2 hover:text-text" title="Show All changes">
+          Uncommitted changes in {plural(files, 'file')} not shown
+        </button>
+      </span>
+    );
+  }
+  if (shown.paths.size === 0) {
+    return null;
+  }
+  if (shown.all) {
+    return <span className="shrink-0 inline-flex items-center gap-1.5">· <UncommittedRing /> Every file has uncommitted changes</span>;
+  }
+  return (
+    <span className="shrink-0 inline-flex items-center gap-1.5" title="Marked with a ring in the file list">
+      · <UncommittedRing /> {plural(shown.paths.size, 'uncommitted file')} included
+    </span>
   );
 }
 
@@ -381,6 +449,20 @@ function BasePicker(props: { diffRef: string; base: string }) {
 }
 
 /** A light header at the top of the diff for a commit or a compared range (not a sticky bar). */
+export function DiffBanner(props: { diffRef: string }) {
+  const { diffRef } = props;
+  const { details, viewing } = useDiffPr(diffRef);
+  const showsRoundBar = useShowsRoundBar(diffRef);
+
+  if (showsRoundBar || !details || diffRef !== prDiffRef(details)) {
+    return null;
+  }
+  if (viewing) {
+    return <PrViewNotice pr={details.pr} diffRef={diffRef} />;
+  }
+  return <PrBehindNotice pr={details.pr} />;
+}
+
 export function DiffContextHeader(props: { diffRef: string }) {
   const { diffRef } = props;
   const { details, loading: prLoading, viewing } = useDiffPr(diffRef);
@@ -407,15 +489,8 @@ export function DiffContextHeader(props: { diffRef: string }) {
   if (showsRoundBar) {
     return <TaskRoundBar diffRef={diffRef} />;
   }
-  if (viewing) {
-    return isPr && details ? <PrViewNotice pr={details.pr} diffRef={diffRef} /> : null;
-  }
-  if (isPr && details) {
-    return (
-      <>
-        <PrBehindNotice pr={details.pr} />
-      </>
-    );
+  if (viewing || isPr) {
+    return null;
   }
   if (mayBePr || (!diffRef.includes('..') && !isAllChangesRef(diffRef))) {
     return null;
@@ -431,6 +506,7 @@ export function DiffContextHeader(props: { diffRef: string }) {
           ? <>Every change after <code className="font-mono text-text">{base}</code>, up to <code className="font-mono text-text">{head}</code></>
           : <>Changes on <code className="font-mono text-text">{head}</code> since it split from <BasePicker diffRef={diffRef} base={base} /></>}
       </span>
+      <UncommittedNote diffRef={diffRef} />
     </div>
   );
 }

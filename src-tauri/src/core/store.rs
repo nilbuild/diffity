@@ -7,8 +7,8 @@ use crate::core::diff::WORKING_TREE_REFS;
 use crate::core::error::{AppError, Result};
 use crate::core::git;
 use crate::core::mentions;
-use crate::core::types::{
-    AuthorType, ClearedReview, Comment, Guide, GuideContent, NewThread, ProjectData, RecentRepo, Review, ReviewSession, ReviewState, ReviewVerdict, Severity, Side,
+use crate::core::types::{CodeState, 
+    AuthorType, ClearedReview, Comment, Guide, GuideContent, NewThread, ProjectData, RecentRepo, Review, ReviewSession, ReviewState, ReviewVerdict, Severity, Side, SummaryDraft,
     Thread, ThreadSnapshot, ThreadStatus, ViewedFile, TREE_REF,
 };
 
@@ -281,9 +281,23 @@ fn merge_sessions(conn: &Connection, from: &str, into: &str) -> Result<()> {
         )?;
         conn.execute("UPDATE agent_chat_sessions SET session_id = ?2 WHERE session_id = ?1", params![from, into])?;
     }
+    let has_summaries = conn.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'summary_drafts'")?.exists([])?;
+    if has_summaries {
+        conn.execute("UPDATE OR IGNORE summary_drafts SET session_id = ?2 WHERE session_id = ?1", params![from, into])?;
+        conn.execute("DELETE FROM summary_drafts WHERE session_id = ?1", [from])?;
+    }
     conn.execute("DELETE FROM review_sessions WHERE id = ?1", [from])?;
     Ok(())
 }
+
+const MIGRATION_V15: &str = r#"
+CREATE TABLE IF NOT EXISTS summary_drafts (
+  session_id TEXT PRIMARY KEY REFERENCES review_sessions(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  agent_name TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+"#;
 
 /// Guides an agent wrote for a review session, one per session.
 const MIGRATION_V6: &str = r#"
@@ -449,7 +463,17 @@ fn migrate_v14(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-const SCHEMA_VERSION: i64 = 14;
+fn migrate_v16(conn: &Connection) -> Result<()> {
+    let has_column = conn
+        .prepare("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'anchor_blob'")?
+        .exists([])?;
+    if !has_column {
+        conn.execute_batch("ALTER TABLE threads ADD COLUMN anchor_blob TEXT NULL;")?;
+    }
+    Ok(())
+}
+
+const SCHEMA_VERSION: i64 = 16;
 
 pub struct Store {
     conn: Mutex<Connection>,
@@ -529,6 +553,12 @@ impl Store {
             }
             if version < 14 {
                 migrate_v14(conn)?;
+            }
+            if version < 15 {
+                conn.execute_batch(MIGRATION_V15)?;
+            }
+            if version < 16 {
+                migrate_v16(conn)?;
             }
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             Ok(())
@@ -639,7 +669,7 @@ pub enum UpsertOutcome {
     Unchanged,
 }
 
-const THREAD_COLS: &str = "id, session_id, file_path, side, start_line, end_line, status, severity, anchor_content, github_thread_id, created_at, updated_at, review_id, view_ref, promoted_from, addressed_by";
+const THREAD_COLS: &str = "id, session_id, file_path, side, start_line, end_line, status, severity, anchor_content, github_thread_id, created_at, updated_at, review_id, view_ref, promoted_from, addressed_by, anchor_blob";
 const COMMENT_COLS: &str = "id, thread_id, author_type, author_name, body, github_comment_id, created_at, pending, review_id";
 const REVIEW_COLS: &str = "id, session_id, state, body, verdict, created_at, submitted_at";
 
@@ -666,6 +696,8 @@ fn row_to_thread(r: &Row) -> rusqlite::Result<Thread> {
         view_ref: r.get(13)?,
         promoted_from: r.get(14)?,
         addressed_by: r.get(15)?,
+        anchor_blob: r.get(16)?,
+        code: CodeState::Same,
     })
 }
 
@@ -886,6 +918,14 @@ fn touch_thread(conn: &Connection, thread_id: &str, ts: &str) -> Result<()> {
 }
 
 /// Records the GitHub ids of the threads matching `filter` (`?1` bound to `value`) as deleted in Diffity.
+fn load_summary_draft(conn: &Connection, session_id: &str) -> Result<Option<SummaryDraft>> {
+    Ok(conn
+        .query_row("SELECT session_id, body, agent_name, created_at FROM summary_drafts WHERE session_id = ?1", [session_id], |r| {
+            Ok(SummaryDraft { session_id: r.get(0)?, body: r.get(1)?, agent_name: r.get(2)?, created_at: r.get(3)? })
+        })
+        .optional()?)
+}
+
 fn load_guide(conn: &Connection, session_id: &str) -> Result<Option<Guide>> {
     let row = conn
         .query_row(
@@ -1130,7 +1170,7 @@ impl Store {
              WHERE s.repo_path = ?1 ORDER BY t.updated_at DESC, t.rowid DESC"
         ))?;
         let rows = stmt
-            .query_map([repo_path], |r| Ok((row_to_thread(r)?, r.get::<_, String>(16)?, r.get::<_, String>(17)?)))?
+            .query_map([repo_path], |r| Ok((row_to_thread(r)?, r.get::<_, String>(17)?, r.get::<_, String>(18)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows.into_iter()
             .map(|(thread, r#ref, scope)| {
@@ -1222,8 +1262,8 @@ impl Store {
             None
         };
         tx.execute(
-            "INSERT INTO threads (id, session_id, file_path, side, start_line, end_line, status, severity, anchor_content, created_at, updated_at, review_id, view_ref, promoted_from)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'open', ?7, ?8, ?9, ?9, ?10, COALESCE(?11, (SELECT ref FROM review_sessions WHERE id = ?2)), ?12)",
+            "INSERT INTO threads (id, session_id, file_path, side, start_line, end_line, status, severity, anchor_content, created_at, updated_at, review_id, view_ref, promoted_from, anchor_blob)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'open', ?7, ?8, ?9, ?9, ?10, COALESCE(?11, (SELECT ref FROM review_sessions WHERE id = ?2)), ?12, ?13)",
             params![
                 id,
                 input.session_id,
@@ -1236,7 +1276,8 @@ impl Store {
                 ts,
                 review_id,
                 input.view_ref,
-                input.promoted_from
+                input.promoted_from,
+                input.anchor_blob
             ],
         )?;
         let author_name = input
@@ -1431,8 +1472,8 @@ impl Store {
         let promoted_from = t.promoted_from.as_deref().filter(|id| exists("threads", Some(id)).unwrap_or(false));
         tx.execute(
             "INSERT INTO threads (id, session_id, file_path, side, start_line, end_line, status, severity, anchor_content,
-               github_thread_id, github_comment_id, created_at, updated_at, review_id, view_ref, promoted_from, addressed_by)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+               github_thread_id, github_comment_id, created_at, updated_at, review_id, view_ref, promoted_from, addressed_by, anchor_blob)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
             params![
                 t.id,
                 t.session_id,
@@ -1451,6 +1492,7 @@ impl Store {
                 t.view_ref,
                 promoted_from,
                 t.addressed_by,
+                t.anchor_blob,
             ],
         )?;
         for c in &t.comments {
@@ -1504,12 +1546,14 @@ impl Store {
             .query_map([session_id], |r| Ok(ViewedFile { file_path: r.get(0)?, content_hash: r.get(1)?, blob_id: r.get(2)? }))?
             .collect::<rusqlite::Result<_>>()?;
         let guide = load_guide(&tx, session_id)?;
+        let summary_draft = load_summary_draft(&tx, session_id)?;
         remember_deleted_github(&tx, "session_id = ?1", session_id)?;
         tx.execute("DELETE FROM threads WHERE session_id = ?1", [session_id])?;
         tx.execute("DELETE FROM viewed_files WHERE session_id = ?1", [session_id])?;
         tx.execute("DELETE FROM guides WHERE session_id = ?1", [session_id])?;
+        tx.execute("DELETE FROM summary_drafts WHERE session_id = ?1", [session_id])?;
         tx.commit()?;
-        Ok(ClearedReview { session_id: session_id.to_string(), threads, viewed, guide })
+        Ok(ClearedReview { session_id: session_id.to_string(), threads, viewed, guide, summary_draft })
     }
 
     pub fn restore_review(&self, cleared: &ClearedReview) -> Result<()> {
@@ -1539,10 +1583,45 @@ impl Store {
                 self.save_guide(guide)?;
             }
         }
+        if let Some(draft) = &cleared.summary_draft {
+            if self.get_summary_draft(&cleared.session_id)?.is_none() {
+                self.save_summary_draft(draft)?;
+            }
+        }
         match first_error {
             Some(error) => Err(error),
             None => Ok(()),
         }
+    }
+
+    pub fn save_summary_draft(&self, draft: &SummaryDraft) -> Result<()> {
+        self.conn()?.execute(
+            "INSERT INTO summary_drafts (session_id, body, agent_name, created_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(session_id) DO UPDATE SET body = excluded.body, agent_name = excluded.agent_name, created_at = excluded.created_at",
+            params![draft.session_id, draft.body, draft.agent_name, draft.created_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_summary_draft(&self, session_id: &str) -> Result<Option<SummaryDraft>> {
+        let conn = self.conn()?;
+        load_summary_draft(&conn, session_id)
+    }
+
+    pub fn delete_summary_draft(&self, session_id: &str, created_at: &str) -> Result<bool> {
+        let removed = self
+            .conn()?
+            .execute("DELETE FROM summary_drafts WHERE session_id = ?1 AND created_at = ?2", params![session_id, created_at])?;
+        Ok(removed > 0)
+    }
+
+    pub fn range_views(&self, repo_path: &str) -> Result<Vec<String>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT ref FROM review_sessions WHERE repo_path = ?1 AND ref LIKE '%...%' GROUP BY ref ORDER BY max(created_at) DESC LIMIT 5",
+        )?;
+        let rows = stmt.query_map([repo_path], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     /// Marks a reviewer's thread as handled by an agent: it stays open (the reviewer resolves it) and gets the
@@ -2027,7 +2106,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(n, 13);
+        assert_eq!(n, 14);
     }
 
     #[test]
@@ -2042,6 +2121,28 @@ mod tests {
         store.reset_all_data(&[]).unwrap();
         assert_eq!(store.get_setting("pr.return:/b").unwrap(), None);
         assert_eq!(store.get_setting("theme").unwrap().as_deref(), Some("dark"));
+    }
+
+    #[test]
+    fn summary_drafts_replace_clear_and_follow_merges() {
+        let store = Store::open_in_memory().unwrap();
+        let from = store.get_or_create_session("/r", "origin/main...refs/diffity/pr/12").unwrap();
+        let into = store.get_or_create_session("/r", "origin/main...HEAD").unwrap();
+        let draft = |body: &str, at: &str| SummaryDraft { session_id: from.id.clone(), body: body.into(), agent_name: "Pi (terminal)".into(), created_at: at.into() };
+        store.save_summary_draft(&draft("one", "1")).unwrap();
+        store.save_summary_draft(&draft("two", "2")).unwrap();
+        assert!(!store.delete_summary_draft(&from.id, "1").unwrap());
+        assert_eq!(store.get_summary_draft(&from.id).unwrap().unwrap().body, "two");
+
+        let cleared = store.clear_review(&from.id).unwrap();
+        assert!(store.get_summary_draft(&from.id).unwrap().is_none());
+        store.restore_review(&cleared).unwrap();
+        assert_eq!(store.get_summary_draft(&from.id).unwrap().unwrap().body, "two");
+
+        merge_sessions(&store.conn().unwrap(), &from.id, &into.id).unwrap();
+        assert_eq!(store.get_summary_draft(&into.id).unwrap().unwrap().body, "two");
+        assert!(store.delete_summary_draft(&into.id, "2").unwrap());
+        assert_eq!(store.range_views("/r").unwrap(), vec!["origin/main...HEAD"]);
     }
 
     #[test]

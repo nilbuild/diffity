@@ -9,7 +9,7 @@ import type { Branch, PullRequest } from '../../lib/types';
 import { PopoverSearch } from '../../components/ui/popover-search';
 import { Spinner } from '../../components/icons/spinner';
 import { ChecksStatus, PrStateIcon } from './pr-meta';
-import { labelFor, openPullRequestIn, localNameFor, parsePrInput, switchBranch, useCheckoutState } from './pr-checkout';
+import { choosePrOpen, labelFor, localNameFor, parsePrInput, switchBranch, useCheckoutState } from './pr-checkout';
 import { usePullRequests } from './pull-requests-dialog';
 import { CheckIcon, ChevronUpDownIcon, GitBranchIcon, GitPullRequestIcon } from '../../components/ui/icon';
 import { Popover } from '../../components/ui/popover';
@@ -107,9 +107,9 @@ function BranchSwitcherPanel(props: { current: string | null; onDone: () => void
     void switchBranch(nav.repoPath, localNameFor(branch.name, branch.isRemote), nav);
   };
 
-  const pickPr = (input: string) => {
+  const pickPr = (input: string, pr?: PullRequest) => {
     onDone();
-    void openPullRequestIn(nav.repoPath, input, nav);
+    void choosePrOpen(nav.repoPath, input, nav, { title: pr?.title, state: pr?.state });
   };
 
   useEffect(() => {
@@ -279,7 +279,7 @@ function BranchSwitcherPanel(props: { current: string | null; onDone: () => void
             tooltip={`${pr.title}\n${pr.author} · ${pr.headRef} → ${pr.baseRef}`}
             selected={details?.prNumber === pr.number}
             meta={<ChecksStatus checks={pr.checks} />}
-            onClick={() => pickPr(String(pr.number))}
+            onClick={() => pickPr(String(pr.number), pr)}
           />
         ))}
       </div>
