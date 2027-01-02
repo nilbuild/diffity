@@ -212,29 +212,9 @@ fn own_bundle() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// Runs the app installed next to this binary with the link: a running Diffity gets it from that second copy
-/// (single-instance), so this install's app opens it rather than whichever one is registered for the scheme.
 #[cfg(not(target_os = "macos"))]
 fn launch(url: &str) -> Result<(), String> {
-    use std::os::unix::process::CommandExt;
-    use std::process::Stdio;
-
-    let Some(app) = linux_app::installed_app() else {
-        let status = Command::new("xdg-open").arg(url).status().map_err(|e| format!("could not run xdg-open: {e}"))?;
-        if !status.success() {
-            return Err("could not open Diffity. Is it installed?".into());
-        }
-        return Ok(());
-    };
-    Command::new(&app)
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()
-        .map_err(|e| format!("could not start {}: {e}", app.display()))?;
-    Ok(())
+    linux_app::open_link(linux_app::installed_app().as_deref(), url).map_err(|e| format!("could not open Diffity: {e}"))
 }
 
 #[cfg(target_os = "macos")]

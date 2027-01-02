@@ -82,7 +82,7 @@ fn app_bundle() -> Option<PathBuf> {
 
 /// Starts the app in the background, so a terminal agent's call reaches it.
 #[cfg(target_os = "macos")]
-async fn launch_app() -> Result<(), String> {
+async fn launch_app() -> Result<impl FnMut() -> Result<(), String>, String> {
     let Some(bundle) = app_bundle() else {
         return Err("Diffity isn't running. Open it and try again.".into());
     };
@@ -90,7 +90,7 @@ async fn launch_app() -> Result<(), String> {
     if !launched.is_ok_and(|s| s.success()) {
         return Err("Couldn't start Diffity. Is it installed?".into());
     }
-    Ok(())
+    Ok(|| Ok(()))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -107,41 +107,32 @@ fn sibling_app() -> Option<PathBuf> {
     linux_app::app_in(dir.as_deref()?)
 }
 
-/// Runs the app on its own: a second copy hands its arguments to the running one and quits (single-instance).
 #[cfg(not(target_os = "macos"))]
-fn spawn_app(app: &Path, args: &[&str]) -> std::io::Result<()> {
-    use std::os::unix::process::CommandExt;
-    let mut child = std::process::Command::new(app)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .process_group(0)
-        .spawn()?;
-    std::thread::spawn(move || child.wait());
+async fn launch_app() -> Result<impl FnMut() -> Result<(), String>, String> {
+    let Some(app) = sibling_app() else {
+        return Err("Diffity isn't running. Open it and try again.".into());
+    };
+    let failed = |e: String| format!("Couldn't start Diffity ({e}). Open it and try again.");
+    let exit = linux_app::start(&app, &[]).map_err(failed)?;
+    Ok(move || exit.try_recv().unwrap_or(Ok(())).map_err(failed))
+}
+
+#[cfg(target_os = "macos")]
+async fn open_link(link: &str) -> Result<(), String> {
+    let opened = tokio::process::Command::new("open").arg(link).status().await;
+    if !opened.is_ok_and(|s| s.success()) {
+        return Err("Couldn't open Diffity. Is it installed?".into());
+    }
     Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn launch_app() -> Result<(), String> {
-    let Some(app) = sibling_app() else {
-        return Err("Diffity isn't running. Open it and try again.".into());
-    };
-    spawn_app(&app, &[]).map_err(|_| "Couldn't start Diffity. Is it installed?".to_string())
-}
-
-#[cfg(target_os = "macos")]
-async fn open_link(link: &str) -> bool {
-    tokio::process::Command::new("open").arg(link).status().await.is_ok_and(|s| s.success())
-}
-
-/// Hands the link to this install's app when it can, so it never opens another copy registered for the scheme.
-#[cfg(not(target_os = "macos"))]
-async fn open_link(link: &str) -> bool {
-    if let Some(app) = sibling_app() {
-        return spawn_app(&app, &[link]).is_ok();
-    }
-    tokio::process::Command::new("xdg-open").arg(link).status().await.is_ok_and(|s| s.success())
+async fn open_link(link: &str) -> Result<(), String> {
+    let link = link.to_string();
+    tokio::task::spawn_blocking(move || linux_app::open_link(sibling_app().as_deref(), &link))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Couldn't open Diffity: {e}"))
 }
 
 impl Bridge {
@@ -167,13 +158,14 @@ impl Bridge {
             Err(e) if !launch => return Err(format!("Diffity app is not reachable ({e}). Is it still running?")),
             Err(_) => {}
         }
-        launch_app().await?;
+        let mut still_starting = launch_app().await?;
         let tries = if cfg!(target_os = "macos") { 50 } else { 150 };
         for _ in 0..tries {
             tokio::time::sleep(Duration::from_millis(200)).await;
             if let Ok(stream) = UnixStream::connect(&self.socket).await {
                 return Ok(split(stream));
             }
+            still_starting()?;
         }
         Err("Diffity started but didn't answer. Try again in a moment.".into())
     }
@@ -285,9 +277,7 @@ impl Server {
         if let Some(r) = r#ref.map(str::trim).filter(|r| !r.is_empty()) {
             link.push_str(&format!("&ref={}", query_escape(r)));
         }
-        if !open_link(&link).await {
-            return Err("Couldn't open Diffity. Is it installed?".into());
-        }
+        open_link(&link).await?;
         let name = Path::new(repo).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         Ok(format!("Opened {name} in Diffity."))
     }
