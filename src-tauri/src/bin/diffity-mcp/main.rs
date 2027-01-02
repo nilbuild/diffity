@@ -82,7 +82,7 @@ fn app_bundle() -> Option<PathBuf> {
 
 /// Starts the app in the background, so a terminal agent's call reaches it.
 #[cfg(target_os = "macos")]
-async fn launch_app() -> Result<(), String> {
+async fn launch_app() -> Result<impl FnMut() -> Result<(), String>, String> {
     let Some(bundle) = app_bundle() else {
         return Err("Diffity isn't running. Open it and try again.".into());
     };
@@ -90,7 +90,7 @@ async fn launch_app() -> Result<(), String> {
     if !launched.is_ok_and(|s| s.success()) {
         return Err("Couldn't start Diffity. Is it installed?".into());
     }
-    Ok(())
+    Ok(|| Ok(()))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -107,66 +107,32 @@ fn sibling_app() -> Option<PathBuf> {
     linux_app::app_in(dir.as_deref()?)
 }
 
-/// Runs the app on its own: a second copy hands its arguments to the running one and quits (single-instance).
-/// Fails when it quits with an error instead, e.g. an AppImage in a container without FUSE, so a call doesn't
-/// report success for an app that never started.
 #[cfg(not(target_os = "macos"))]
-async fn spawn_app(app: &Path, args: &[&str]) -> Result<(), String> {
-    use std::os::unix::process::CommandExt;
-    let mut child = std::process::Command::new(app)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .process_group(0)
-        .spawn()
-        .map_err(|e| format!("couldn't run {}: {e}", app.display()))?;
-    for _ in 0..30 {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(status)) => return Err(format!("{} quit with {status}", app.display())),
-            Ok(None) => tokio::time::sleep(Duration::from_millis(100)).await,
-            Err(e) => return Err(e.to_string()),
-        }
+async fn launch_app() -> Result<impl FnMut() -> Result<(), String>, String> {
+    let Some(app) = sibling_app() else {
+        return Err("Diffity isn't running. Open it and try again.".into());
+    };
+    let failed = |e: String| format!("Couldn't start Diffity ({e}). Open it and try again.");
+    let exit = linux_app::start(&app, &[]).map_err(failed)?;
+    Ok(move || exit.try_recv().unwrap_or(Ok(())).map_err(failed))
+}
+
+#[cfg(target_os = "macos")]
+async fn open_link(link: &str) -> Result<(), String> {
+    let opened = tokio::process::Command::new("open").arg(link).status().await;
+    if !opened.is_ok_and(|s| s.success()) {
+        return Err("Couldn't open Diffity. Is it installed?".into());
     }
-    // Still running: no Diffity was open, so this copy is the app now.
-    std::thread::spawn(move || child.wait());
     Ok(())
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn launch_app() -> Result<(), String> {
-    let Some(app) = sibling_app() else {
-        return Err("Diffity isn't running. Open it and try again.".into());
-    };
-    spawn_app(&app, &[]).await.map_err(|e| format!("Couldn't start Diffity ({e}). Open it and try again."))
-}
-
-#[cfg(target_os = "macos")]
-async fn open_link(link: &str) -> bool {
-    tokio::process::Command::new("open").arg(link).status().await.is_ok_and(|s| s.success())
-}
-
-/// Hands the link to the desktop's registered handler first: from a container or sandbox this install's app
-/// may not start (an AppImage needs FUSE), while the handler reaches the app the user runs. Falls back to the
-/// app installed next to this sidecar when no handler is registered.
-#[cfg(not(target_os = "macos"))]
-async fn open_link(link: &str) -> bool {
-    let opened = tokio::process::Command::new("xdg-open")
-        .arg(link)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
+async fn open_link(link: &str) -> Result<(), String> {
+    let link = link.to_string();
+    tokio::task::spawn_blocking(move || linux_app::open_link(sibling_app().as_deref(), &link))
         .await
-        .is_ok_and(|s| s.success());
-    if opened {
-        return true;
-    }
-    match sibling_app() {
-        Some(app) => spawn_app(&app, &[link]).await.is_ok(),
-        None => false,
-    }
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Couldn't open Diffity: {e}"))
 }
 
 impl Bridge {
@@ -192,13 +158,14 @@ impl Bridge {
             Err(e) if !launch => return Err(format!("Diffity app is not reachable ({e}). Is it still running?")),
             Err(_) => {}
         }
-        launch_app().await?;
+        let mut still_starting = launch_app().await?;
         let tries = if cfg!(target_os = "macos") { 50 } else { 150 };
         for _ in 0..tries {
             tokio::time::sleep(Duration::from_millis(200)).await;
             if let Ok(stream) = UnixStream::connect(&self.socket).await {
                 return Ok(split(stream));
             }
+            still_starting()?;
         }
         Err("Diffity started but didn't answer. Try again in a moment.".into())
     }
@@ -310,9 +277,7 @@ impl Server {
         if let Some(r) = r#ref.map(str::trim).filter(|r| !r.is_empty()) {
             link.push_str(&format!("&ref={}", query_escape(r)));
         }
-        if !open_link(&link).await {
-            return Err("Couldn't open Diffity. Is it installed?".into());
-        }
+        open_link(&link).await?;
         let name = Path::new(repo).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         Ok(format!("Opened {name} in Diffity."))
     }
@@ -437,18 +402,4 @@ async fn main() -> anyhow::Result<()> {
     let service = server.serve(rmcp::transport::stdio()).await?;
     service.waiting().await?;
     Ok(())
-}
-
-#[cfg(all(test, not(target_os = "macos")))]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn spawn_app_reports_how_the_app_quit() {
-        assert!(spawn_app(Path::new("/bin/true"), &[]).await.is_ok());
-        assert!(spawn_app(Path::new("/bin/false"), &[]).await.is_err());
-        assert!(spawn_app(Path::new("/nonexistent/diffity-desktop"), &[]).await.is_err());
-        // A copy that keeps running became the app.
-        assert!(spawn_app(Path::new("/bin/sleep"), &["5"]).await.is_ok());
-    }
 }
